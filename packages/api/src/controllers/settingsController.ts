@@ -4,7 +4,7 @@ import { getOrCreateWriteKey, getWriteKeys } from "backend-lib/src/auth";
 import { db, upsert } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
 import { upsertEmailProvider } from "backend-lib/src/messaging/email";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, notInArray } from "drizzle-orm";
 import { FastifyInstance } from "fastify";
 import { schemaValidate } from "isomorphic-lib/src/resultHandling/schemaValidation";
 import {
@@ -156,6 +156,19 @@ export default async function settingsController(fastify: FastifyInstance) {
           and(
             eq(schema.secret.workspaceId, workspaceId),
             eq(schema.secret.name, writeKeyName),
+            inArray(
+              schema.secret.id,
+              db()
+                .select({ id: schema.writeKey.secretId })
+                .from(schema.writeKey)
+                .where(eq(schema.writeKey.workspaceId, workspaceId)),
+            ),
+            notInArray(
+              schema.secret.id,
+              db()
+                .select({ id: schema.adminApiKey.secretId })
+                .from(schema.adminApiKey),
+            ),
           ),
         )
         .returning();

@@ -3,6 +3,7 @@ import {
   classifyApiOperation,
   requiredApiScopes,
 } from "isomorphic-lib/src/apiOperations";
+import { MANUAL_SEGMENT_APPEND_HEADER } from "isomorphic-lib/src/constants";
 
 describe("machine API operation policy", () => {
   it.each([
@@ -46,6 +47,65 @@ describe("machine API operation policy", () => {
   ])("does not reinterpret %s %s as a read", (method, path) => {
     expect(classifyApiOperation(method, `/api/admin${path}`)).toBe("write");
     expect(requiredApiScopes(method, `/api/admin${path}`)).toEqual(["write"]);
+  });
+
+  it.each([
+    "/publications/infrastructure/accounts/inspect",
+    "/publications/infrastructure/connections/inspect",
+  ])("requires a non-read grant for persisting inspection %s", (path) => {
+    expect(classifyApiOperation("POST", `/api/admin${path}`)).toBe("write");
+    expect(requiredApiScopes("POST", `/api/admin${path}`)).toEqual(["write"]);
+  });
+
+  describe("manual segment replacement", () => {
+    const update = "/api/admin/segments/manual-segment/update";
+    const upload = "/api/admin/segments/upload-csv";
+
+    it.each([
+      [{}],
+      [{ append: false }],
+      [{ append: undefined }],
+      [{ append: "true" }],
+      [null],
+      [undefined],
+    ])("requires destructive for update body %j", (body) => {
+      expect(requiredApiScopes("POST", update, { body })).toEqual([
+        "destructive",
+      ]);
+    });
+
+    it("keeps explicit append updates at write", () => {
+      expect(
+        requiredApiScopes("POST", update, { body: { append: true } }),
+      ).toEqual(["write"]);
+    });
+
+    it.each([[undefined], ["false"], ["0"], ["no"], [""]])(
+      "requires destructive for CSV append header %j",
+      (value) => {
+        const headers: Record<string, unknown> = {};
+        if (value !== undefined) headers[MANUAL_SEGMENT_APPEND_HEADER] = value;
+        expect(requiredApiScopes("POST", upload, { headers })).toEqual([
+          "destructive",
+        ]);
+      },
+    );
+
+    it.each(["true", "TRUE", "1", "yes", "append"])(
+      "keeps CSV append header %s at write",
+      (value) => {
+        expect(
+          requiredApiScopes("POST", upload, {
+            headers: { [MANUAL_SEGMENT_APPEND_HEADER]: value },
+          }),
+        ).toEqual(["write"]);
+      },
+    );
+
+    it("leaves static discovery at write without request fields", () => {
+      expect(requiredApiScopes("POST", update)).toEqual(["write"]);
+      expect(requiredApiScopes("POST", upload)).toEqual(["write"]);
+    });
   });
 
   it.each([

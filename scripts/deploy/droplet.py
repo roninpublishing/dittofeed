@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,8 @@ import time
 CONTAINER = 'dittofeed-production-lite-1'
 RELEASES = Path('/opt/dittofeed-releases')
 RUNTIME = Path('/etc/dittofeed/runtime.env')
+KEEP_RELEASES = 10
+RELEASE_DIR = re.compile(r'[0-9a-f]{40}-.+')
 
 
 def docker(*args, **kwargs):
@@ -31,12 +34,60 @@ def healthy(revision):
             result = subprocess.run(['curl', '--silent', '--fail', '--max-time', '4',
                                      'http://127.0.0.1:3000/api/'],
                                     capture_output=True, text=True, timeout=6)
-            if result.returncode == 0 and json.loads(result.stdout).get('version') == revision:
+            body = json.loads(result.stdout) if result.returncode == 0 else None
+            if isinstance(body, dict) and body.get('version') == revision:
                 return True
         except (ValueError, subprocess.TimeoutExpired):
             pass
         time.sleep(5)
     return False
+
+
+def release_images(release):
+    images = set()
+    for name in ('compose.production.json', 'compose.rollback.json'):
+        try:
+            images.add(json.loads((release / name).read_text())['services']['lite']['image'])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return images
+
+
+def image_id(ref):
+    try:
+        return json.loads(docker('image', 'inspect', ref))[0].get('Id')
+    except (RuntimeError, ValueError, IndexError, KeyError, AttributeError, TypeError):
+        return None
+
+
+def prune(protected_names, protected_images):
+    # release pruning
+    releases = sorted((p for p in RELEASES.iterdir()
+                       if RELEASE_DIR.fullmatch(p.name) and p.is_dir() and not p.is_symlink()),
+                      key=lambda p: (p.stat().st_mtime_ns, p.name), reverse=True)
+    kept = [p for i, p in enumerate(releases) if i < KEEP_RELEASES or p.name in protected_names]
+    stale = [p for p in releases if p not in kept]
+    kept_refs = set(protected_images)
+    for p in kept:
+        kept_refs |= release_images(p)
+    stale_refs = set()
+    for p in stale:
+        stale_refs |= release_images(p)
+        shutil.rmtree(p, ignore_errors=True)
+    # image pruning
+    containers = docker('ps', '-a', '-q').split()
+    busy = set(docker('inspect', '--format', '{{.Image}}', *containers).split()) if containers else set()
+    keep_ids = {image_id(ref) for ref in kept_refs} | busy
+    removable = {}
+    for ref in sorted(stale_refs):
+        found = image_id(ref)
+        if found and found not in keep_ids:
+            removable.setdefault(found, ref)
+    for ref in removable.values():
+        try:
+            docker('image', 'rm', ref)
+        except RuntimeError:
+            pass
 
 
 def compose(path):
@@ -100,6 +151,14 @@ def deploy(request):
         except Exception:
             raise RuntimeError('Activation failed; rollback failed, operator required') from None
         raise RuntimeError('Activation failed; previous image restored and healthy') from None
+    try:
+        names = {release.name}
+        if previous.parent.parent == RELEASES:
+            names.add(previous.parent.name)
+        prune(names, {image, current['Image']})
+    except Exception:
+        # best-effort pruning
+        pass
     print(json.dumps({'revision': revision, 'image': image, 'previous_compose': str(previous),
                       'runtime_sha256': hashlib.sha256(before).hexdigest(), 'healthy': True}))
 

@@ -1,11 +1,13 @@
 # Manual app-only deployment
 
 GitHub Actions: **Deploy Dittofeed**, `.github/workflows/deploy.yaml`.
-Select **Run workflow** on `main`; optional `revision` is a fork ref or full SHA
-(default `main`). **Deploy** defaults to enabled; disable it for a build-only
+Select **Run workflow** on `main`; optional `revision` is `main` or a full 40-character
+SHA reachable from `main` (default `main`). Branches, tags and pull-request refs are
+rejected, and the `CI` workflow must have succeeded for the exact resolved SHA.
+**Deploy** defaults to enabled; disable it for a build-only
 verification that publishes the image without activating production.
-Pushes and releases do not trigger this workflow. No environment approval gate is
-configured. One concurrency group serializes app deployments without cancellation.
+Pushes and releases do not trigger this workflow. The job runs in the `production`
+environment, whose protection rules gate it. One concurrency group serializes app deployments without cancellation.
 
 CLI (always name the fork explicitly; `gh` can otherwise select upstream):
 
@@ -50,7 +52,7 @@ restricted endpoint below; its image comes from the hosted build.
 
 ## Access and preserved state
 
-Repository Actions secrets:
+`production` environment secrets:
 
 - `DITTOFEED_DEPLOY_SSH_KEY`: dedicated Ed25519 identity, not an operator/master key.
 - `DITTOFEED_DEPLOY_KNOWN_HOSTS`: existing verified host pin, not `ssh-keyscan` output.
@@ -85,7 +87,9 @@ No ClickHouse recreation, Neon/Temporal configuration changes, teardown, prune,
 volume deletion, explicit migration, bootstrap or email test is included. A failed
 activation or `/api/` version check restores the **previous running image ID**
 and Compose contract, then checks its previous revision. Rollback failure is
-reported distinctly, requiring an operator. Releases/rollback images are retained.
+reported distinctly, requiring an operator. After a successful activation the newest
+10 release directories are kept (always including the active and rollback releases)
+and older ones are removed, together with their images when no container uses them.
 An in-host lock also prevents concurrent endpoint invocations.
 
 ## Migration and health boundaries
@@ -117,7 +121,8 @@ actionlint .github/workflows/deploy.yaml
 ```
 
 Fixtures are hermetic: success, failed activation, failed health/rollback,
-registry failure, exact-revision health, same-SHA repeat releases, input validation,
+registry failure, exact-revision health, malformed health responses, release pruning,
+same-SHA repeat releases, input validation,
 pinned SSH and preservation of the prior contract/runtime/data.
 
 The first live manual workflow succeeded in run `45500318016`, deploying full

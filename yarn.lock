@@ -15639,7 +15639,6 @@ __metadata:
     pino-pretty: "npm:11.2.1"
     prettier: "npm:3.2.5"
     remeda: "npm:^1.56.0"
-    sns-payload-validator: "npm:^2.1.0"
     ts-jest: "npm:^29.2.5"
     ts-node: "npm:10.9.1"
     typescript: "npm:5.6.3"
@@ -24110,7 +24109,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"lru-cache@npm:^7.14.1, lru-cache@npm:^7.7.1":
+"lru-cache@npm:^7.7.1":
   version: 7.18.3
   resolution: "lru-cache@npm:7.18.3"
   checksum: 10/6029ca5aba3aacb554e919d7ef804fffd4adfc4c83db00fac8248c7c78811fb6d4b6f70f7fd9d55032b3823446546a007edaa66ad1f2377ae833bd983fac5d98
@@ -29788,15 +29787,6 @@ __metadata:
     dot-case: "npm:^3.0.4"
     tslib: "npm:^2.0.3"
   checksum: 10/0a7a79900bbb36f8aaa922cf111702a3647ac6165736d5dc96d3ef367efc50465cac70c53cd172c382b022dac72ec91710608e5393de71f76d7142e6fd80e8a3
-  languageName: node
-  linkType: hard
-
-"sns-payload-validator@npm:^2.1.0":
-  version: 2.1.0
-  resolution: "sns-payload-validator@npm:2.1.0"
-  dependencies:
-    lru-cache: "npm:^7.14.1"
-  checksum: 10/d16c72d07526c2378a6f9048da8c1e9f33ed6d73adb762485ab3203497e1adfd2551150d319cd274ace59da42eb1ed12e1da066a06722072efe1391da442f0ea
   languageName: node
   linkType: hard
 

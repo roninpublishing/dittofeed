@@ -11,11 +11,6 @@ import {
   telnyxEmailReceipt,
   workspace,
 } from "backend-lib/src/db/schema";
-import * as amazonSes from "backend-lib/src/destinations/amazonses";
-import {
-  AmazonSNSEventTypes,
-  AmazonSNSNotificationEvent,
-} from "backend-lib/src/types";
 import { createWorkspace } from "backend-lib/src/workspaces";
 import { generateKeyPairSync, randomUUID, sign } from "crypto";
 import { eq } from "drizzle-orm";
@@ -23,7 +18,6 @@ import fastify, { FastifyInstance } from "fastify";
 import { SecretNames } from "isomorphic-lib/src/constants";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import { EmailProviderType } from "isomorphic-lib/src/types";
-import { err, ok } from "neverthrow";
 
 import webhooksController from "./webhooksController";
 
@@ -302,22 +296,8 @@ describe("native Telnyx webhook authentication and durable receipt", () => {
   });
 });
 
-describe("SES webhook signature boundary", () => {
+describe("removed Amazon SES webhook", () => {
   let app: FastifyInstance;
-
-  function notification(): AmazonSNSNotificationEvent {
-    return {
-      Type: AmazonSNSEventTypes.Notification,
-      Message: JSON.stringify({ privateRecipient: "recipient@example.com" }),
-      MessageId: randomUUID(),
-      TopicArn: "arn:aws:sns:us-east-1:123456789012:email-events",
-      Timestamp: "2026-11-20T12:30:00Z",
-      SignatureVersion: "1",
-      Signature: "signature",
-      SigningCertURL: "https://sns.us-east-1.amazonaws.com/cert.pem",
-      UnsubscribeURL: "https://sns.us-east-1.amazonaws.com/unsubscribe",
-    };
-  }
 
   beforeEach(async () => {
     app = fastify();
@@ -327,56 +307,20 @@ describe("SES webhook signature boundary", () => {
 
   afterEach(async () => {
     await app.close();
-    jest.restoreAllMocks();
   });
 
-  it("does not process notification identities before signature verification succeeds", async () => {
-    const body = notification();
-    const validate = jest
-      .spyOn(amazonSes, "validSNSSignature")
-      .mockResolvedValue(err(new Error("invalid")));
-    const process = jest
-      .spyOn(amazonSes, "handleSesNotification")
-      .mockResolvedValue(ok(undefined));
-    const response = await app.inject({
-      method: "POST",
-      url: "/amazon-ses",
-      payload: JSON.stringify(body),
-      headers: { "content-type": "text/plain" },
-    });
-    expect(response.statusCode).toBe(401);
-    expect(validate).toHaveBeenCalledWith(body);
-    expect(process).not.toHaveBeenCalled();
-  });
-
-  it("passes the original SNS MessageId through the verified envelope, including retries", async () => {
-    const body = notification();
-    const calls: string[] = [];
-    jest.spyOn(amazonSes, "validSNSSignature").mockImplementation((payload) => {
-      calls.push("verified");
-      return Promise.resolve(ok(payload));
-    });
-    const process = jest
-      .spyOn(amazonSes, "handleSesNotification")
-      .mockImplementation(() => {
-        calls.push("processed");
-        return Promise.resolve(ok(undefined));
-      });
-    const request = async () => {
+  it.each(["application/json", "text/plain"])(
+    "does not register /amazon-ses (%s)",
+    async (contentType) => {
       const response = await app.inject({
         method: "POST",
         url: "/amazon-ses",
-        payload: JSON.stringify(body),
-        headers: { "content-type": "text/plain" },
+        payload: JSON.stringify({ Type: "Notification" }),
+        headers: { "content-type": contentType },
       });
-      expect(response.statusCode).toBe(200);
-    };
-    // The retry must begin only after the first verified notification is processed.
-    await request();
-    await request();
-    expect(calls).toEqual(["verified", "processed", "verified", "processed"]);
-    expect(process.mock.calls).toEqual([[body], [body]]);
-  });
+      expect(response.statusCode).toBe(404);
+    },
+  );
 });
 
 describe("SendGrid native signed callback bytes", () => {

@@ -1,11 +1,19 @@
+import { db } from "backend-lib/src/db";
+import { journey, messageTemplate } from "backend-lib/src/db/schema";
 import * as messaging from "backend-lib/src/messaging";
 import { NewsletterInfrastructureError } from "backend-lib/src/newsletterInfrastructure";
+import { createWorkspace } from "backend-lib/src/workspaces";
 import { randomUUID } from "crypto";
+import { eq } from "drizzle-orm";
 import fastify from "fastify";
+import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
+import { schemaValidateWithErr } from "isomorphic-lib/src/resultHandling/schemaValidation";
 import { TYPE_REFS } from "isomorphic-lib/src/typeRefs";
 import {
   ChannelType,
   InternalEventType,
+  JourneyDefinition,
+  JourneyNodeType,
   JsonResultType,
   RenderMessageTemplateType,
 } from "isomorphic-lib/src/types";
@@ -264,5 +272,111 @@ describe("ESP selection send API consumers", () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe("template reset journey ownership", () => {
+  let ownWorkspaceId: string;
+  let foreignWorkspaceId: string;
+  let foreignJourneyId: string;
+  let ownJourneyId: string;
+  const nodeId = "message-node";
+
+  function definition(type: ChannelType) {
+    return {
+      entryNode: {
+        type: JourneyNodeType.EventEntryNode,
+        event: "Welcome",
+        child: nodeId,
+      },
+      nodes: [
+        {
+          id: nodeId,
+          type: JourneyNodeType.MessageNode,
+          variant: { type, templateId: randomUUID() },
+          child: JourneyNodeType.ExitNode,
+        },
+      ],
+      exitNode: { type: JourneyNodeType.ExitNode },
+    };
+  }
+
+  async function journeyVariantType(journeyId: string) {
+    const [row] = await db()
+      .select()
+      .from(journey)
+      .where(eq(journey.id, journeyId));
+    const parsed = unwrap(
+      schemaValidateWithErr(row?.definition, JourneyDefinition),
+    );
+    const node = parsed.nodes[0];
+    return node?.type === JourneyNodeType.MessageNode
+      ? node.variant.type
+      : undefined;
+  }
+
+  beforeEach(async () => {
+    ownWorkspaceId = (
+      await createWorkspace({ name: randomUUID() }).then(unwrap)
+    ).id;
+    foreignWorkspaceId = (
+      await createWorkspace({ name: randomUUID() }).then(unwrap)
+    ).id;
+    const rows = await db()
+      .insert(journey)
+      .values([
+        {
+          workspaceId: foreignWorkspaceId,
+          name: randomUUID(),
+          definition: definition(ChannelType.Webhook),
+        },
+        {
+          workspaceId: ownWorkspaceId,
+          name: randomUUID(),
+          definition: definition(ChannelType.Webhook),
+        },
+      ])
+      .returning();
+    foreignJourneyId = rows[0]?.id ?? "";
+    ownJourneyId = rows[1]?.id ?? "";
+  });
+
+  async function reset(journeyId: string) {
+    const app = fastify();
+    TYPE_REFS.forEach((schema) => app.addSchema(schema));
+    await app.register(contentController);
+    try {
+      return await app.inject({
+        method: "PUT",
+        url: "/templates/reset",
+        payload: {
+          workspaceId: ownWorkspaceId,
+          name: randomUUID(),
+          type: ChannelType.Email,
+          journeyMetadata: { journeyId, nodeId },
+        },
+      });
+    } finally {
+      await app.close();
+    }
+  }
+
+  it("rejects a foreign journey before resetting or touching it", async () => {
+    const response = await reset(foreignJourneyId);
+    expect(response.statusCode).toBe(400);
+    expect(await journeyVariantType(foreignJourneyId)).toBe(
+      ChannelType.Webhook,
+    );
+    const templates = await db()
+      .select()
+      .from(messageTemplate)
+      .where(eq(messageTemplate.workspaceId, ownWorkspaceId));
+    expect(templates).toEqual([]);
+  });
+
+  it("updates the channel of an owned journey node", async () => {
+    const response = await reset(ownJourneyId);
+    expect(response.statusCode).toBe(200);
+    expect(await journeyVariantType(ownJourneyId)).toBe(ChannelType.Email);
   });
 });

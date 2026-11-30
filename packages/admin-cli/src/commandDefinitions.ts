@@ -33,7 +33,7 @@ import {
   findDueWorkspaceMaxTos,
   findDueWorkspaceMinTos,
 } from "backend-lib/src/computedProperties/periods";
-import backendConfig, { SECRETS } from "backend-lib/src/config";
+import backendConfig, { redactConfigSecrets } from "backend-lib/src/config";
 import { db } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
 import { workspace as dbWorkspace } from "backend-lib/src/db/schema";
@@ -91,7 +91,6 @@ import {
 } from "isomorphic-lib/src/types";
 import path from "path";
 import readline from "readline";
-import * as R from "remeda";
 import { validate as validateUuid } from "uuid";
 import { Argv } from "yargs";
 
@@ -667,13 +666,7 @@ export function createCommands(yargs: Argv): Argv {
       "Prints the backend config used by dittofeed aplications.",
       (y) => y,
       () => {
-        const config = backendConfig();
-        const redactedConfig = R.mapValues(config, (value, key) => {
-          // Cast key to satisfy type checker with SECRETS set
-          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-          const k = key as keyof typeof config;
-          return SECRETS.has(k) ? "****" : value;
-        });
+        const redactedConfig = redactConfigSecrets(backendConfig());
         logger().info(redactedConfig, "Backend Config (redacted)");
       },
     )

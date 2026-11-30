@@ -281,11 +281,9 @@
             "pages": [
               "api-reference/auto/webhooks/post-apiwebhookssendgrid",
               "api-reference/auto/webhooks/post-apiwebhookssendgridconnections",
-              "api-reference/auto/webhooks/post-apiwebhooksamazon-ses",
               "api-reference/auto/webhooks/post-apiwebhookstelnyx",
               "api-reference/auto/webhooks/post-apipublicwebhookssendgrid",
               "api-reference/auto/webhooks/post-apipublicwebhookssendgridconnections",
-              "api-reference/auto/webhooks/post-apipublicwebhooksamazon-ses",
               "api-reference/auto/webhooks/post-apipublicwebhookstelnyx"
             ]
           },

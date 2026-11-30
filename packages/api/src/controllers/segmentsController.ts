@@ -21,6 +21,7 @@ import { randomUUID } from "crypto";
 import csvParser from "csv-parser";
 import { and, eq, inArray } from "drizzle-orm";
 import { FastifyInstance } from "fastify";
+import { isManualSegmentAppendHeader } from "isomorphic-lib/src/apiOperations";
 import {
   DataSources,
   MANUAL_SEGMENT_APPEND_HEADER,
@@ -319,11 +320,9 @@ export default async function segmentsController(fastify: FastifyInstance) {
       const csvStream = file;
       const workspaceId = request.headers[WORKSPACE_ID_HEADER];
       const segmentId = request.headers[SEGMENT_ID_HEADER];
-      const appendHeader = request.headers[MANUAL_SEGMENT_APPEND_HEADER];
-      const append =
-        typeof appendHeader === "string"
-          ? ["1", "true", "yes", "append"].includes(appendHeader.toLowerCase())
-          : appendHeader === true;
+      const append = isManualSegmentAppendHeader(
+        request.headers[MANUAL_SEGMENT_APPEND_HEADER],
+      );
 
       // Parse the CSV stream into a JavaScript object with an array of rows
       const csvPromise = new Promise<CsvParseResult>((resolve) => {

@@ -7,7 +7,7 @@ import fastify, { FastifyInstance } from "fastify";
 import { IncomingMessage } from "http";
 
 import { GoogleAccountPrincipal, resolveAccountSession } from "./accounts";
-import config, { Config, DEFAULT_BACKEND_CONFIG } from "./config";
+import config, { Config, PUBLISHED_SECRET_KEYS } from "./config";
 
 export const GOOGLE_ACCOUNT_SESSION_NAME = "googleAccountSession";
 export const GOOGLE_ACCOUNT_COOKIE_NAME = "dittofeed_google_account";
@@ -65,7 +65,7 @@ export function googleSessionPluginOptions(
 ): (SecureSessionPluginOptions & { sessionName: string })[] {
   if (
     !settings.secretKey ||
-    settings.secretKey === DEFAULT_BACKEND_CONFIG.secretKey ||
+    PUBLISHED_SECRET_KEYS.has(settings.secretKey) ||
     Buffer.byteLength(settings.secretKey) < 32
   ) {
     throw new Error(

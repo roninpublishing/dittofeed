@@ -394,9 +394,20 @@ export const SECRETS = new Set<keyof Config>([
   "blobStorageAccessKeyId",
   "blobStorageSecretAccessKey",
   "hyperDxApiKey",
+  "temporalApiKey",
   "databaseUrl", // Contains password
   "dashboardWriteKey", // Potentially sensitive
 ]);
+
+export function redactConfigSecrets(value: Config): Record<string, unknown> {
+  const secretNames: ReadonlySet<string> = SECRETS;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      secretNames.has(key) ? "****" : entry,
+    ]),
+  );
+}
 
 const defaultDbParams: Record<string, string> = {
   connect_timeout: "60",
@@ -408,6 +419,11 @@ export const DEFAULT_BACKEND_CONFIG = {
   password: "password",
   secretKey: "o/UopmFUqiYriIzOCXnzZXGbcYTWuE3iVx2822jC0fY=",
 } as const;
+
+export const PUBLISHED_SECRET_KEYS: ReadonlySet<string> = new Set([
+  DEFAULT_BACKEND_CONFIG.secretKey,
+  "GEGL1RHjFVOxIO80Dp8+ODlZPOjm2IDBJB/UunHlf3c=",
+]);
 
 function parseDatabaseUrl(
   rawConfig: RawConfig,

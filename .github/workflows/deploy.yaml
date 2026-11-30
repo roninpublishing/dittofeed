@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       revision:
-        description: Fork ref or full commit SHA to build (defaults to main)
+        description: Full 40-character commit SHA on main, or main (defaults to main)
         required: false
         default: main
         type: string
@@ -15,6 +15,7 @@ on:
         type: boolean
 
 permissions:
+  actions: read
   contents: read
   packages: write
 
@@ -26,30 +27,68 @@ jobs:
   deploy:
     name: Build lite and deploy app only
     runs-on: ubuntu-latest
+    environment: production
     timeout-minutes: 60
     steps:
       - name: Checkout deployment tooling
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: main
           path: control
           persist-credentials: false
       - name: Test deployment fixtures
         run: python3 -m unittest discover -s control/scripts/deploy -p 'test_*.py' -v
-      - name: Checkout selected application revision
-        uses: actions/checkout@v4
+      - name: Validate requested revision
+        env:
+          REQUESTED_REVISION: ${{ inputs.revision || 'main' }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REQUESTED_REVISION" =~ ^(main|[0-9a-f]{40})$ ]]; then
+            echo "::error::revision must be main or a full 40-character lowercase commit SHA"
+            exit 1
+          fi
+      - name: Checkout main history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.revision || 'main' }}
+          ref: main
           path: source
+          fetch-depth: 0
           persist-credentials: false
       - name: Resolve immutable source revision
         id: source
         working-directory: source
+        env:
+          REQUESTED_REVISION: ${{ inputs.revision || 'main' }}
         run: |
           set -euo pipefail
-          revision=$(git rev-parse HEAD)
+          main_tip=$(git rev-parse --verify refs/remotes/origin/main)
+          if [[ "$REQUESTED_REVISION" == main ]]; then
+            revision="$main_tip"
+          else
+            revision=$(git rev-parse --verify --quiet "${REQUESTED_REVISION}^{commit}") || {
+              echo "::error::commit not found in the fetched main history"
+              exit 1
+            }
+            if [[ "$revision" != "$REQUESTED_REVISION" ]] || ! git merge-base --is-ancestor "$revision" "$main_tip"; then
+              echo "::error::revision is not reachable from main"
+              exit 1
+            fi
+          fi
           [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          git checkout --quiet --detach "$revision"
           printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+      - name: Require successful CI for the exact revision
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REVISION: ${{ steps.source.outputs.revision }}
+        run: |
+          set -euo pipefail
+          passed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs?head_sha=${REVISION}&status=success&per_page=100" \
+            --jq '[.workflow_runs[] | select(.head_sha == env.REVISION and .conclusion == "success")] | length')
+          if [[ "$passed" -lt 1 ]]; then
+            echo "::error::no successful CI run found for ${REVISION}; deployment refused"
+            exit 1
+          fi
       - name: Check restricted deployment access before building
         if: ${{ inputs.deploy }}
         env:
@@ -57,20 +96,20 @@ jobs:
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DITTOFEED_DEPLOY_KNOWN_HOSTS }}
         run: python3 control/scripts/deploy/client.py --check
       - name: Set up bounded Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: |
             memory=6g
             cpu-quota=400000
       - name: Authenticate Ronin registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and publish only lite
         id: image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: source
           file: source/packages/lite/Dockerfile

@@ -3,7 +3,7 @@ title: "Hubspot Destination"
 description: "Sync information back into Hubspot."
 ---
 
-HubSpot's backend integration is retained, but its dashboard connection and configuration UI are hidden. Existing integration records, OAuth callbacks, token refresh, and synchronization workflows remain available to the backend. There is no dashboard onboarding or configuration entry point.
+HubSpot's backend integration is retained, but its dashboard connection and configuration UI are hidden. The OAuth callback and the integrations API are unavailable unless `HUBSPOT_ENABLED=true` (default `false`); the callback always requires a valid `state`. Existing integration records, token refresh, and synchronization workflows remain available to the backend. There is no dashboard onboarding or configuration entry point.
 
 This integration allows you to sync segments as Hubspot lists, and user emails as Hubspot engagements.
 

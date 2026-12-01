@@ -10,9 +10,11 @@ import {
   ParsedWebhookBody,
   WebhookTemplateResource,
 } from "isomorphic-lib/src/types";
+import { installNewsletterSecretFixture } from "../test/newsletterSecretFixture";
 
 import config from "./config";
-import { insert } from "./db";
+import { db, insert } from "./db";
+import { newsletter, publisher } from "./db/publisherSchema";
 import { getStoredEmailForViewInBrowser } from "./viewInBrowser";
 import {
   messageTemplate as dbMessageTemplate,
@@ -33,6 +35,7 @@ import { NewsletterEmailInput } from "./newsletterDelivery";
 import { ResolvedNewsletterSelection } from "./newsletterInfrastructure";
 import * as newsletterInfrastructure from "./newsletterInfrastructure";
 import {
+  updateUserSubscriptions,
   upsertSubscriptionGroup,
   upsertSubscriptionSecret,
 } from "./subscriptionGroups";
@@ -180,6 +183,114 @@ describe("messaging", () => {
       expect(sent.variant.body).not.toContain("not-the-recipient");
     },
   );
+
+  describe("newsletter default subscription group", () => {
+    let defaultGroup: SubscriptionGroup;
+    let restoreSecret: () => void;
+    let templateId: string;
+    const assignments = { email: "reader@example.com" };
+
+    beforeEach(async () => {
+      restoreSecret = installNewsletterSecretFixture();
+      const setup = await setupEmailTemplate(workspace);
+      templateId = setup.template.id;
+      defaultGroup = setup.subscriptionGroup;
+      const parent = unwrap(
+        await insert({
+          table: dbWorkspace,
+          values: {
+            id: randomUUID(),
+            name: `publisher-${randomUUID()}`,
+            updatedAt: new Date(),
+            createdAt: new Date(),
+          },
+        }),
+      );
+      await db().insert(publisher).values({ workspaceId: parent.id });
+      await db().insert(newsletter).values({
+        workspaceId: workspace.id,
+        publisherId: parent.id,
+        slug: randomUUID(),
+        subscriptionGroupId: defaultGroup.id,
+        status: "active",
+      });
+    });
+
+    afterEach(() => restoreSecret());
+
+    function send(
+      userId: string,
+      subscriptionGroupDetails?: SendMessageParametersEmail["subscriptionGroupDetails"],
+    ) {
+      return sendEmail({
+        workspaceId: workspace.id,
+        templateId,
+        userId,
+        useDraft: false,
+        userPropertyAssignments: assignments,
+        subscriptionGroupDetails,
+        messageTags: { messageId: randomUUID() },
+        providerOverride: EmailProviderType.SendGrid,
+      });
+    }
+
+    it("generates native unsubscribe headers and queues with the resolved group when the node omits one", async () => {
+      const result = await send(randomUUID());
+      expect(result.isOk()).toBe(true);
+      const queued = queue.mock.lastCall?.[0];
+      expect(queued?.subscriptionGroupId).toBe(defaultGroup.id);
+      const headers = queued?.mailData.headers;
+      expect(headers?.["List-Unsubscribe-Post"]).toBe(
+        "List-Unsubscribe=One-Click",
+      );
+      const url = new URL(
+        headers?.["List-Unsubscribe"]?.replace(/^<|>$/g, "") ?? "",
+      );
+      expect(url.searchParams.get("s")).toBe(defaultGroup.id);
+      expect(url.searchParams.get("sub")).toBe("0");
+      expect(headers?.["List-ID"]).toContain(defaultGroup.id);
+    });
+
+    it("skips an unsubscribed recipient before queueing", async () => {
+      const userId = randomUUID();
+      await updateUserSubscriptions({
+        workspaceId: workspace.id,
+        userUpdates: [{ userId, changes: { [defaultGroup.id]: false } }],
+      });
+      const result = await send(userId);
+      expect(result.isErr()).toBe(true);
+      if (result.isOk()) {
+        throw new Error("Expected skipped send");
+      }
+      expect(result.error.type).toBe(InternalEventType.MessageSkipped);
+      expect(queue).not.toHaveBeenCalled();
+    });
+
+    it("keeps an explicit custom group", async () => {
+      const custom = unwrap(
+        await upsertSubscriptionGroup({
+          workspaceId: workspace.id,
+          name: `custom-${randomUUID()}`,
+          type: SubscriptionGroupType.OptOut,
+          channel: ChannelType.Email,
+        }),
+      );
+      const result = await send(randomUUID(), {
+        id: custom.id,
+        name: custom.name,
+        type: SubscriptionGroupType.OptOut,
+        action: null,
+      });
+      expect(result.isOk()).toBe(true);
+      const queued = queue.mock.lastCall?.[0];
+      expect(queued?.subscriptionGroupId).toBe(custom.id);
+      const url = new URL(
+        queued?.mailData.headers?.["List-Unsubscribe"]?.replace(/^<|>$/g, "") ??
+          "",
+      );
+      expect(url.searchParams.get("s")).toBe(custom.id);
+    });
+  });
 
   describe("sendEmail", () => {
     it.each(["PostMark", "MailChimp", "UnknownProvider", ""])(

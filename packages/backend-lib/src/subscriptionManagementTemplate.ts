@@ -10,7 +10,6 @@ import { SubscriptionManagementTemplateContext } from "./types";
  * These classes are used by the inline JavaScript to attach behavior:
  * - df-subscription-form: Main form container
  * - df-subscription-checkbox: Individual subscription checkboxes (data-subscription-id, data-channel)
- * - df-channel-toggle: Channel-level toggle (data-channel)
  * - df-save-button: Save preferences button
  * - df-success-message: Success notification container
  * - df-error-message: Error notification container
@@ -74,7 +73,7 @@ export const DEFAULT_SUBSCRIPTION_TEMPLATE = `<!DOCTYPE html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Subscription Preferences - {{ workspaceName }}</title>
+  <title>Subscription Preferences - {{ workspaceName | escape }}</title>
   <style>
     * {
       box-sizing: border-box;
@@ -145,23 +144,11 @@ export const DEFAULT_SUBSCRIPTION_TEMPLATE = `<!DOCTYPE html>
     .channel-group {
       margin-bottom: 12px;
     }
-    .channel-label {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      cursor: pointer;
-      padding: 4px 0;
-    }
-    .channel-label input[type="checkbox"] {
-      width: 18px;
-      height: 18px;
-      cursor: pointer;
-      accent-color: #0858D9;
-    }
-    .channel-label span {
+    .channel-name {
       font-size: 1rem;
       font-weight: 500;
       color: #0a0a0a;
+      padding: 4px 0;
     }
     .subscriptions {
       margin-left: 36px;
@@ -210,6 +197,11 @@ export const DEFAULT_SUBSCRIPTION_TEMPLATE = `<!DOCTYPE html>
     .btn-outline:hover {
       background: #f5f5f5;
     }
+    a.btn {
+      display: inline-block;
+      text-align: center;
+      text-decoration: none;
+    }
     .btn-primary {
       background: #0858D9;
       border: 1px solid #0858D9;
@@ -242,6 +234,12 @@ export const DEFAULT_SUBSCRIPTION_TEMPLATE = `<!DOCTYPE html>
       color: #991b1b;
       font-size: 0.875rem;
     }
+    .pending-change {
+      border-bottom: 1px solid #e5e5e5;
+    }
+    .pending-change .btn {
+      width: 100%;
+    }
   </style>
 </head>
 <body>
@@ -256,29 +254,64 @@ export const DEFAULT_SUBSCRIPTION_TEMPLATE = `<!DOCTYPE html>
         </div>
         <div class="header-text">
           <h1>
-            {% if subscriptionChange %}
+            {% if cancelled %}
+              No changes made
+            {% elsif subscriptionChange %}
               {% if subscriptionChange == "Subscribe" %}
-                You have subscribed to {{ changedSubscriptionName }}
+                You have subscribed to {{ changedSubscriptionName | escape }}
               {% else %}
-                You have unsubscribed from all {{ changedSubscriptionChannel }} messages
+                You have unsubscribed from {{ changedSubscriptionName | escape }}
+              {% endif %}
+            {% elsif pendingSubscriptionChange %}
+              {% if pendingSubscriptionChange == "Subscribe" %}
+                Subscribe to {{ changedSubscriptionName | escape }}
+              {% else %}
+                Unsubscribe from {{ changedSubscriptionName | escape }}
               {% endif %}
             {% else %}
-              Manage your preferences for {{ workspaceName }}
+              Manage your preferences for {{ workspaceName | escape }}
             {% endif %}
           </h1>
-          <p>Manage your communication preferences below</p>
+          <p>
+            {% if cancelled %}
+              {% if cancelledSubscribed %}You're still subscribed{% else %}You're not subscribed{% endif %}{% if changedSubscriptionName %} to {{ changedSubscriptionName | escape }}{% endif %}. You can close this page.
+            {% else %}
+              Manage your communication preferences below
+            {% endif %}
+          </p>
         </div>
       </div>
     </div>
+
+    {% unless cancelled %}
+    {% if pendingSubscriptionChange %}
+    <form class="df-subscription-change-form" method="POST">
+      {% subscription_hidden_fields %}
+      <input type="hidden" name="s" value="{{ pendingSubscriptionId | escape }}">
+      <input type="hidden" name="sub" value="{% if pendingSubscriptionChange == "Subscribe" %}1{% else %}0{% endif %}">
+      <div class="card-content pending-change">
+        {% if error %}
+        <div class="df-error-message">
+          Failed to save preferences. Please try again.
+        </div>
+        {% endif %}
+        <button type="submit" class="btn btn-primary df-change-button">
+          {% if pendingSubscriptionChange == "Subscribe" %}Subscribe to {{ changedSubscriptionName | escape }}{% else %}Unsubscribe from {{ changedSubscriptionName | escape }}{% endif %}
+        </button>
+      </div>
+    </form>
+    {% endif %}
 
     <form class="df-subscription-form" method="POST">
       {% subscription_hidden_fields %}
 
       <div class="card-content">
         {% if success %}
+        {% unless subscriptionChange %}
         <div class="df-success-message">
           Preferences saved successfully!
         </div>
+        {% endunless %}
         {% endif %}
 
         {% if previewSubmitted %}
@@ -288,33 +321,30 @@ export const DEFAULT_SUBSCRIPTION_TEMPLATE = `<!DOCTYPE html>
         {% endif %}
 
         {% if error %}
+        {% unless pendingSubscriptionChange %}
         <div class="df-error-message">
           Failed to save preferences. Please try again.
         </div>
+        {% endunless %}
         {% endif %}
 
         <div class="section-label">Communication Channels</div>
 
         {% for channel in channels %}
         <div class="channel-group">
-          <label class="channel-label">
-            <input type="checkbox"
-                   class="df-channel-toggle"
-                   data-channel="{{ channel.name }}" />
-            <span>{{ channel.name }}</span>
-          </label>
+          <h2 class="channel-name">{{ channel.name | escape }}</h2>
 
           <div class="subscriptions">
             {% for subscription in channel.subscriptions %}
             <label class="subscription-label">
               <input type="checkbox"
                      class="df-subscription-checkbox"
-                     name="sub_{{ subscription.id }}"
+                     name="sub_{{ subscription.id | escape }}"
                      value="true"
-                     data-subscription-id="{{ subscription.id }}"
-                     data-channel="{{ channel.name }}"
+                     data-subscription-id="{{ subscription.id | escape }}"
+                     data-channel="{{ channel.name | escape }}"
                      {% if subscription.isSubscribed %}checked{% endif %} />
-              <span>{{ subscription.name }}</span>
+              <span>{{ subscription.name | escape }}</span>
             </label>
             {% endfor %}
           </div>
@@ -323,99 +353,27 @@ export const DEFAULT_SUBSCRIPTION_TEMPLATE = `<!DOCTYPE html>
       </div>
 
       <div class="card-footer">
-        <button type="button" class="btn btn-outline" onclick="window.history.back()">Cancel</button>
+        <a class="btn btn-outline df-cancel-link" href="{{ cancelUrl | escape }}">Cancel</a>
         <button type="submit" class="btn btn-primary df-save-button">Save Preferences</button>
       </div>
     </form>
+    {% endunless %}
   </div>
 </body>
 </html>`;
-
-/**
- * Inline JavaScript that attaches behavior to the subscription management page.
- * This script provides optional channel toggle UX - the form works without JS.
- */
-export const SUBSCRIPTION_PAGE_SCRIPT = `
-<script>
-(function() {
-  var channelToggles = document.querySelectorAll('.df-channel-toggle');
-  var subscriptionCheckboxes = document.querySelectorAll('.df-subscription-checkbox');
-
-  // Initialize channel toggle states based on subscriptions
-  function initializeChannelStates() {
-    channelToggles.forEach(function(toggle) {
-      var channel = toggle.getAttribute('data-channel');
-      var channelCheckboxes = document.querySelectorAll(
-        '.df-subscription-checkbox[data-channel="' + channel + '"]'
-      );
-      var anyChecked = Array.from(channelCheckboxes).some(function(cb) {
-        return cb.checked;
-      });
-      toggle.checked = anyChecked;
-    });
-  }
-
-  // Handle channel toggle change - check/uncheck all subscriptions in channel
-  function handleChannelToggle(event) {
-    var channel = event.target.getAttribute('data-channel');
-    var isChecked = event.target.checked;
-    var channelCheckboxes = document.querySelectorAll(
-      '.df-subscription-checkbox[data-channel="' + channel + '"]'
-    );
-    channelCheckboxes.forEach(function(cb) {
-      cb.checked = isChecked;
-    });
-  }
-
-  // Handle individual subscription checkbox change - update channel toggle state
-  function handleSubscriptionChange(event) {
-    var channel = event.target.getAttribute('data-channel');
-    var channelCheckboxes = document.querySelectorAll(
-      '.df-subscription-checkbox[data-channel="' + channel + '"]'
-    );
-    var channelToggle = document.querySelector(
-      '.df-channel-toggle[data-channel="' + channel + '"]'
-    );
-    if (channelToggle) {
-      var anyChecked = Array.from(channelCheckboxes).some(function(cb) {
-        return cb.checked;
-      });
-      channelToggle.checked = anyChecked;
-    }
-  }
-
-  // Attach event listeners
-  channelToggles.forEach(function(toggle) {
-    toggle.addEventListener('change', handleChannelToggle);
-  });
-
-  subscriptionCheckboxes.forEach(function(cb) {
-    cb.addEventListener('change', handleSubscriptionChange);
-  });
-
-  // Initialize
-  initializeChannelStates();
-})();
-</script>`;
 
 /**
  * Renders a subscription management page using a Liquid template.
  *
  * @param context - The data to render into the template
  * @param template - Optional custom Liquid template. Uses default if not provided.
- * @returns The rendered HTML string with inline JavaScript for channel toggle UX
+ * @returns The rendered HTML string
  */
 export function renderSubscriptionManagementPage(
   context: SubscriptionManagementTemplateContext,
   template: string = DEFAULT_SUBSCRIPTION_TEMPLATE,
 ): string {
   // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-  const renderedTemplate = liquid.parseAndRenderSync(template, context);
-
-  // Inject the behavior script before closing body tag for channel toggle UX
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call
-  return renderedTemplate.replace(
-    "</body>",
-    `${SUBSCRIPTION_PAGE_SCRIPT}</body>`,
-  );
+  const renderedTemplate: string = liquid.parseAndRenderSync(template, context);
+  return renderedTemplate;
 }

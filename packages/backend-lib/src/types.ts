@@ -801,6 +801,11 @@ export interface SubscriptionManagementTemplateContext {
   channels: SubscriptionManagementChannel[];
   subscriptionChange?: "Subscribe" | "Unsubscribe";
   changedSubscriptionName?: string;
+  pendingSubscriptionChange?: "Subscribe" | "Unsubscribe";
+  pendingSubscriptionId?: string;
+  cancelled?: boolean;
+  cancelledSubscribed?: boolean;
+  cancelUrl?: string;
   changedSubscriptionChannel?: string;
   hash: string;
   identifier: string;

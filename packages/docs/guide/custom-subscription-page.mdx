@@ -25,16 +25,29 @@ GET /api/public/subscription-management/page
 | `i` | Yes | User identifier value |
 | `ik` | Yes | Identifier key (e.g., `email`, `userId`) |
 | `h` | Yes | Cryptographic hash for authentication |
-| `s` | No | Subscription group ID (for single subscription change on load) |
+| `s` | No | Subscription group ID for a pending subscription change |
 | `sub` | No | Subscription action: `1` to subscribe, `0` to unsubscribe |
-| `isPreview` | No | Set to `true` to preview the page without making changes |
+| `isPreview` | No | Set to `true` to preview the page without making changes. Requires an authenticated dashboard user with access to the workspace. |
+| `cancelled` | No | Set to `true` to show the "No changes made" confirmation. Changes nothing; `s` may be included to name the subscription. |
 
 ### Response
 
 The endpoint returns a complete HTML page (`Content-Type: text/html`) with:
 - Inline CSS for styling
-- Inline JavaScript for interactivity
+- Inline JavaScript, which the sandbox policy below does not run
 - Server-rendered subscription data
+
+### Subscription Changes
+
+A GET request never changes consent, including the unsubscribe link in the `List-Unsubscribe` header. When `s` and `sub` are present, the page shows a button that submits the change. Consent changes only when that button, the preference form, or an RFC 8058 one-click POST is submitted.
+
+The Cancel button of the default template is a plain link, so it works without JavaScript. It opens the same page with `cancelled=true` and the signed parameters, which shows "No changes made" and whether the contact is still subscribed. It never changes consent.
+
+In the dashboard settings preview (`isPreview=true`), a form POST answers with a static "Preview only" page that says changes are not saved. It requires no session, redirects nowhere, reads no data and writes nothing. The preview Cancel link answers the same way without data.
+
+### Page Security
+
+Every HTML response is served with `Content-Security-Policy: sandbox allow-forms`. Scripts do not run and the page has no access to the dashboard origin. Forms still submit. The default template escapes every data value. Custom templates are author-controlled HTML; use the `escape` filter on data values.
 
 ### Example URL
 
@@ -83,10 +96,15 @@ Your Liquid template has access to the following variables:
 |----------|------|-------------|
 | `workspaceName` | string | Name of the workspace |
 | `channels` | array | Array of channel objects |
-| `subscriptionChange` | string | `"Subscribe"` or `"Unsubscribe"` if a change occurred |
+| `subscriptionChange` | string | `"Subscribe"` or `"Unsubscribe"` after the change was submitted |
 | `changedSubscriptionName` | string | Name of the subscription that changed |
 | `changedSubscriptionChannel` | string | Channel of the subscription that changed |
+| `pendingSubscriptionChange` | string | `"Subscribe"` or `"Unsubscribe"` when the page was opened with `s` and `sub` and the change is awaiting confirmation |
+| `pendingSubscriptionId` | string | Subscription group ID of the pending change |
 | `isPreview` | boolean | Whether this is a preview render |
+| `cancelled` | boolean | `true` when the page is the Cancel confirmation |
+| `cancelledSubscribed` | boolean | In the Cancel confirmation, whether the contact is subscribed (to `changedSubscriptionName` when set, otherwise to any group) |
+| `cancelUrl` | string | Relative link to the Cancel confirmation, including the signed parameters |
 | `subscriptionDataJson` | string | JSON data for JavaScript initialization |
 
 ### Channel Object
@@ -116,6 +134,10 @@ The `subscription_hidden_fields` tag is a custom Liquid tag available only in su
 
 This tag is **required** in your custom template for form submissions to work. Place it inside your `<form>` element.
 
+To offer the confirmation button in a custom template, render a separate form containing the tag, a hidden `s` input set to `pendingSubscriptionId`, a hidden `sub` input (`1` to subscribe, `0` to unsubscribe) and a submit button when `pendingSubscriptionChange` is set.
+
+For a Cancel link, use `<a href="{{ cancelUrl | escape }}">Cancel</a>`. When `cancelled` is set, render a "No changes made" message instead of the forms.
+
 The tag renders:
 
 ```html
@@ -137,7 +159,6 @@ The JavaScript behavior attaches to specific CSS classes. Your custom template m
 |-------|---------|-------------|
 | `df-subscription-form` | `<form>` | Main form container. Handles form submission. |
 | `df-subscription-checkbox` | `<input type="checkbox">` | Individual subscription checkboxes. Requires `data-subscription-id` and `data-channel` attributes. |
-| `df-channel-toggle` | `<input type="checkbox">` | Channel-level toggle. Requires `data-channel` attribute. Toggles all subscriptions in the channel. |
 | `df-save-button` | `<button>` | Save button. Triggers API call to save preferences. |
 | `df-loading-indicator` | any | Shown while saving. Hidden by default. |
 | `df-success-message` | any | Shown on successful save. Hidden by default. |
@@ -148,20 +169,15 @@ The JavaScript behavior attaches to specific CSS classes. Your custom template m
 | Attribute | Used On | Description |
 |-----------|---------|-------------|
 | `data-subscription-id` | `df-subscription-checkbox` | The subscription group UUID |
-| `data-channel` | `df-subscription-checkbox`, `df-channel-toggle` | The channel name (e.g., "Email", "MobilePush") |
+| `data-channel` | `df-subscription-checkbox` | The channel name (e.g., "Email", "MobilePush") |
 
 ### Example HTML Structure
 
 ```html
 <form class="df-subscription-form">
-  <!-- Channel-level toggle -->
+  <!-- Channel heading -->
   <div class="channel-group">
-    <label>
-      <input type="checkbox"
-             class="df-channel-toggle"
-             data-channel="Email" />
-      Email
-    </label>
+    <h2>Email</h2>
 
     <!-- Individual subscription checkboxes -->
     <div class="subscriptions">
@@ -202,25 +218,9 @@ The JavaScript behavior attaches to specific CSS classes. Your custom template m
 </form>
 ```
 
-## JavaScript Behavior
+## JavaScript
 
-The page automatically initializes subscription data from `window.__SUBSCRIPTION_DATA__`. Your template should include this at the bottom of the body:
-
-```html
-<script>
-  window.__SUBSCRIPTION_DATA__ = {{ subscriptionDataJson }};
-</script>
-```
-
-The injected JavaScript handles:
-
-1. **Channel Toggle Logic**: When a channel toggle is checked/unchecked, all subscriptions in that channel are updated accordingly.
-
-2. **Individual Subscription Logic**: When an individual subscription is toggled, the channel toggle is updated (checked if all subscriptions are checked, unchecked otherwise).
-
-3. **Save Functionality**: Clicking the save button or submitting the form sends a PUT request to `/api/public/subscription-management/user-subscriptions` with the updated subscription states.
-
-4. **UI Feedback**: Loading, success, and error indicators are shown/hidden automatically during the save process.
+The page injects no JavaScript and the sandbox policy blocks scripts. Forms submit natively, and the default template has no channel-level master checkbox: each channel name is a plain heading above its subscription checkboxes.
 
 ## Default Template Reference
 
@@ -303,23 +303,11 @@ Below is the default template that Dittofeed uses when no custom template is con
     .channel-group {
       margin-bottom: 12px;
     }
-    .channel-label {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      cursor: pointer;
-      padding: 4px 0;
-    }
-    .channel-label input[type="checkbox"] {
-      width: 18px;
-      height: 18px;
-      cursor: pointer;
-      accent-color: #0858D9;
-    }
-    .channel-label span {
+    .channel-name {
       font-size: 1rem;
       font-weight: 500;
       color: #0a0a0a;
+      padding: 4px 0;
     }
     .subscriptions {
       margin-left: 36px;
@@ -367,6 +355,11 @@ Below is the default template that Dittofeed uses when no custom template is con
     }
     .btn-outline:hover {
       background: #f5f5f5;
+    }
+    a.btn {
+      display: inline-block;
+      text-align: center;
+      text-decoration: none;
     }
     .btn-primary {
       background: #0858D9;
@@ -416,9 +409,9 @@ Below is the default template that Dittofeed uses when no custom template is con
           <h1>
             {% if subscriptionChange %}
               {% if subscriptionChange == "Subscribe" %}
-                You have subscribed to {{ changedSubscriptionChannel }} from {{ workspaceName }}
+                You have subscribed to {{ changedSubscriptionName }}
               {% else %}
-                You have unsubscribed from {{ changedSubscriptionChannel }} from {{ workspaceName }}
+                You have unsubscribed from {{ changedSubscriptionName }}
               {% endif %}
             {% else %}
               Manage your preferences for {{ workspaceName }}
@@ -455,12 +448,7 @@ Below is the default template that Dittofeed uses when no custom template is con
 
         {% for channel in channels %}
         <div class="channel-group">
-          <label class="channel-label">
-            <input type="checkbox"
-                   class="df-channel-toggle"
-                   data-channel="{{ channel.name }}" />
-            <span>{{ channel.name }}</span>
-          </label>
+          <h2 class="channel-name">{{ channel.name }}</h2>
 
           <div class="subscriptions">
             {% for subscription in channel.subscriptions %}
@@ -481,7 +469,7 @@ Below is the default template that Dittofeed uses when no custom template is con
       </div>
 
       <div class="card-footer">
-        <button type="button" class="btn btn-outline" onclick="window.history.back()">Cancel</button>
+        <a class="btn btn-outline df-cancel-link" href="{{ cancelUrl }}">Cancel</a>
         <button type="submit" class="btn btn-primary df-save-button">Save Preferences</button>
       </div>
     </form>
@@ -517,7 +505,7 @@ Below is a simpler custom template example that you can use as a starting point:
     }
     h1 { margin-top: 0; color: #333; }
     .channel-group { margin: 20px 0; }
-    .channel-toggle { font-weight: bold; }
+    .channel-name { font-weight: bold; }
     .subscriptions { margin-left: 24px; }
     label { display: block; margin: 8px 0; cursor: pointer; }
     .df-save-button {
@@ -550,7 +538,7 @@ Below is a simpler custom template example that you can use as a starting point:
       {% if subscriptionChange == "Subscribe" %}
         You have subscribed to {{ changedSubscriptionName }}.
       {% else %}
-        You have unsubscribed from all {{ changedSubscriptionChannel }} messages.
+        You have unsubscribed from {{ changedSubscriptionName }}.
       {% endif %}
     </div>
     {% endif %}
@@ -560,12 +548,7 @@ Below is a simpler custom template example that you can use as a starting point:
 
       {% for channel in channels %}
       <div class="channel-group">
-        <label class="channel-toggle">
-          <input type="checkbox"
-                 class="df-channel-toggle"
-                 data-channel="{{ channel.name }}" />
-          {{ channel.name }}
-        </label>
+        <h2 class="channel-name">{{ channel.name }}</h2>
 
         <div class="subscriptions">
           {% for subscription in channel.subscriptions %}

@@ -155,6 +155,13 @@
       "when": 1795651300000,
       "tag": "0021_development_pixel_erasure",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795651400000,
+      "tag": "0022_receipt_negative_flag",
+      "breakpoints": true
     }
   ]
 }

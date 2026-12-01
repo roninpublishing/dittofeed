@@ -182,6 +182,8 @@ Ordinary unsubscribe stays newsletter-specific. Spam complaints block workspace-
 
 Signed callbacks use `/api/public/webhooks/sendgrid/connections/{connectionId}`. Verification uses exact raw bytes, bounded timestamp replay checks and retained verification-key generations. Durable receipts correlate provider IDs with stored newsletter/send/recipient ownership; callback-supplied tenant/contact metadata is not authority. Duplicate or early callbacks are retained/reconciled rather than guessed. The existing legacy callback remains for non-opted-in workspaces.
 
+Receipts for unsubscribe, group unsubscribe, spam report and invalid-address bounce events are flagged negative when received. While one is unprocessed for a recipient mailbox on any connection of the workspace, queued mail to that mailbox is deferred, not sent or cancelled, and resumes or is suppressed once the receipt is processed. A receipt that cannot be processed keeps deferring until the 24-hour expiry ends the send; each deferral is logged, and the delivery health response reports `pendingNegativeReceipts` and `negativeReceiptDeferred`.
+
 Native per-send/contact observed opens/clicks, signed subscription links, current explicit RoninConv-compatible Liquid URL tokens/field/hash rendering, and owned open evidence remain intact. Literal URLs are not automatically rewritten. Opens/scanner clicks remain unqualified observations. Contact erasure removes encrypted send/source evidence and retains hash-only/opaque retry barriers; do not silently resurrect erased subscribers through late callbacks or automation replay.
 
 Delivery health distinguishes acceptance, delivery, bounce, complaint and observed

@@ -512,6 +512,65 @@ async function isSuppressed(
     .limit(1);
   return !!localBlock;
 }
+// negative receipt fence
+const NEGATIVE_RECEIPT_DEFERRAL = "Pending negative consent receipt";
+const NEGATIVE_RECEIPT_ALERT_ATTEMPTS = 8;
+
+async function pendingNegativeReceipt(tx: Tx, row: Send, envelope: Envelope) {
+  const [receipt] = await tx
+    .select({
+      id: newsletterWebhookReceipt.id,
+      attempts: newsletterWebhookReceipt.attempts,
+      receivedAt: newsletterWebhookReceipt.receivedAt,
+    })
+    .from(newsletterWebhookReceipt)
+    .innerJoin(
+      sendingConnection,
+      eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+    )
+    .where(
+      and(
+        eq(sendingConnection.publisherId, row.publisherId),
+        eq(newsletterWebhookReceipt.negative, true),
+        isNull(newsletterWebhookReceipt.processedAt),
+        inArray(
+          newsletterWebhookReceipt.mailboxHash,
+          envelope.recipients.map(newsletterMailboxHash),
+        ),
+      ),
+    )
+    .orderBy(newsletterWebhookReceipt.receivedAt)
+    .limit(1);
+  return receipt;
+}
+
+async function deferForNegativeReceipt(
+  tx: Tx,
+  sendId: string,
+  receipt: { id: string; attempts: number; receivedAt: Date },
+): Promise<void> {
+  const now = new Date();
+  logger().warn(
+    {
+      sendId,
+      receiptId: receipt.id,
+      attempts: receipt.attempts,
+      ageSeconds: Math.round((now.getTime() - receipt.receivedAt.getTime()) / 1000),
+      stuck: receipt.attempts >= NEGATIVE_RECEIPT_ALERT_ATTEMPTS,
+    },
+    "Newsletter send deferred by pending negative consent receipt",
+  );
+  await tx
+    .update(newsletterSend)
+    .set({
+      state: "queued",
+      error: NEGATIVE_RECEIPT_DEFERRAL,
+      nextAttemptAt: new Date(now.getTime() + 60_000),
+      updatedAt: now,
+    })
+    .where(eq(newsletterSend.id, sendId));
+}
+
 async function eligible(
   row: Send,
   envelope: Envelope,
@@ -837,6 +896,11 @@ async function attemptNewsletterSend(id: string): Promise<void> {
         .where(eq(newsletterSend.id, id));
       return false;
     }
+    const fence = await pendingNegativeReceipt(tx, row, envelope);
+    if (fence) {
+      await deferForNegativeReceipt(tx, row.id, fence);
+      return false;
+    }
     if (!openTrackingReady(row, envelope)) {
       await tx.update(newsletterSend).set({
         error: "Open tracking unavailable",
@@ -996,6 +1060,11 @@ async function attemptNewsletterSend(id: string): Promise<void> {
           updatedAt: new Date(),
         })
         .where(eq(newsletterSend.id, id));
+      return;
+    }
+    const submitFence = await pendingNegativeReceipt(tx, row, envelope);
+    if (submitFence) {
+      await deferForNegativeReceipt(tx, row.id, submitFence);
       return;
     }
     if (submitStatus === "paused") {
@@ -1270,7 +1339,38 @@ export async function getNewsletterDeliveryHealth(publisherId: string, accountId
         isNull(newsletterWebhookReceipt.processedAt),
       ),
     );
-  return { states, pendingReceipts: receipts[0]?.count ?? 0 };
+  const [negativeReceipts] = await db()
+    .select({ count: count() })
+    .from(newsletterWebhookReceipt)
+    .innerJoin(
+      sendingConnection,
+      eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+    )
+    .where(
+      and(
+        eq(sendingConnection.publisherId, publisherId),
+        accountId ? eq(sendingConnection.accountId, accountId) : undefined,
+        eq(newsletterWebhookReceipt.negative, true),
+        isNull(newsletterWebhookReceipt.processedAt),
+      ),
+    );
+  const [negativeDeferred] = await db()
+    .select({ count: count() })
+    .from(newsletterSend)
+    .where(
+      and(
+        eq(newsletterSend.publisherId, publisherId),
+        accountId ? eq(newsletterSend.accountId, accountId) : undefined,
+        eq(newsletterSend.state, "queued"),
+        eq(newsletterSend.error, NEGATIVE_RECEIPT_DEFERRAL),
+      ),
+    );
+  return {
+    states,
+    pendingReceipts: receipts[0]?.count ?? 0,
+    pendingNegativeReceipts: negativeReceipts?.count ?? 0,
+    negativeReceiptDeferred: negativeDeferred?.count ?? 0,
+  };
 }
 
 export async function drainNewsletterSends(): Promise<void> {
@@ -1600,6 +1700,9 @@ export async function receiveNewsletterWebhook(input: {
           eventId: eventIdentity(event),
           sendId: row?.id,
           mailboxHash,
+          negative:
+            ["unsubscribe", "group_unsubscribe"].includes(event.event) ||
+            newsletterSuppressionReason(event) !== null,
           encryptedPayload: erased ? null : encrypt(JSON.stringify(event)),
           processedAt: erased ? new Date() : null,
         })

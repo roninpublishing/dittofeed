@@ -397,6 +397,7 @@ export function buildDeliverySearchQueryBody({
           user_or_anonymous_id,
           processing_time,
           message_id,
+          if(origin_message_id != '', origin_message_id, message_id) AS send_id,
           event_time,
           triggering_message_id
         FROM internal_events
@@ -417,7 +418,7 @@ export function buildDeliverySearchQueryBody({
       WHERE
         ${statusEventsConditions.join(" AND ")}
         AND origin_message_id IN (
-          SELECT message_id FROM message_sends
+          SELECT send_id FROM message_sends
         )
       GROUP BY workspace_id, user_or_anonymous_id, origin_message_id`;
 
@@ -431,7 +432,7 @@ export function buildDeliverySearchQueryBody({
       WHERE workspace_id = ${workspaceIdParam}
         AND event = '${InternalEventType.EmailClicked}'
         AND (workspace_id, user_or_anonymous_id, origin_message_id) IN (
-          SELECT workspace_id, user_or_anonymous_id, message_id FROM message_sends
+          SELECT workspace_id, user_or_anonymous_id, send_id FROM message_sends
         )
       GROUP BY workspace_id, user_or_anonymous_id, origin_message_id`;
 
@@ -443,7 +444,7 @@ export function buildDeliverySearchQueryBody({
       WHERE workspace_id = ${workspaceIdParam}
         AND event = '${InternalEventType.EmailOpened}'
         AND (workspace_id, user_or_anonymous_id, origin_message_id) IN (
-          SELECT workspace_id, user_or_anonymous_id, message_id FROM message_sends
+          SELECT workspace_id, user_or_anonymous_id, send_id FROM message_sends
         )
       GROUP BY workspace_id, user_or_anonymous_id, origin_message_id`;
 
@@ -466,15 +467,15 @@ export function buildDeliverySearchQueryBody({
     FROM message_sends ms
     LEFT JOIN status_events se ON
       ms.workspace_id = se.workspace_id
-      AND ms.message_id = se.origin_message_id
+      AND ms.send_id = se.origin_message_id
       AND ms.user_or_anonymous_id = se.user_or_anonymous_id
     LEFT JOIN click_events ce ON
       ms.workspace_id = ce.workspace_id
-      AND ms.message_id = ce.origin_message_id
+      AND ms.send_id = ce.origin_message_id
       AND ms.user_or_anonymous_id = ce.user_or_anonymous_id
     LEFT JOIN open_events oe ON
       ms.workspace_id = oe.workspace_id
-      AND ms.message_id = oe.origin_message_id
+      AND ms.send_id = oe.origin_message_id
       AND ms.user_or_anonymous_id = oe.user_or_anonymous_id
     INNER JOIN (
       SELECT DISTINCT
@@ -617,7 +618,7 @@ ${queryBody.triggeringEventsCte}
       oe.last_opened_at as last_opened_at,
       oe.open_count as open_count,
       ms.user_or_anonymous_id as user_or_anonymous_id,
-      ms.message_id as origin_message_id,
+      ms.send_id as origin_message_id,
       ms.triggering_message_id as triggering_message_id,
       ms.workspace_id as workspace_id,
       if(uev.anonymous_id != '', 1, 0) as is_anonymous
@@ -1066,10 +1067,8 @@ export async function getDeliveryBody({
   }
 
   if (typeof rest.messageId === "string") {
-    messageIdClause = `message_id = ${qb.addQueryValue(
-      rest.messageId,
-      "String",
-    )}`;
+    const messageIdParam = qb.addQueryValue(rest.messageId, "String");
+    messageIdClause = `(message_id = ${messageIdParam} OR JSONExtractString(properties, 'messageId') = ${messageIdParam})`;
     conditions.push(`(${messageIdClause})`);
   }
 

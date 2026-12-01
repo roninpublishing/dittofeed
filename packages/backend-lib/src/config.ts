@@ -107,6 +107,7 @@ const BaseRawConfigProps = {
   dashboardApiProtocol: Type.Optional(Type.String()),
   dashboardApiPort: Type.Optional(Type.String()),
   enableMobilePush: Type.Optional(BoolStr),
+  hubspotEnabled: Type.Optional(BoolStr),
   hubspotClientId: Type.Optional(Type.String()),
   hubspotClientSecret: Type.Optional(Type.String()),
   readQueryPageSize: Type.Optional(Type.String({ format: "naturalNumber" })),
@@ -320,6 +321,7 @@ export type Config = Overwrite<
     enableAdditionalDashboardSettings: boolean;
     enableBlobStorage: boolean;
     enableMobilePush: boolean;
+    hubspotEnabled: boolean;
     enableSourceControl: boolean;
     enableOpenTracking: boolean;
     enableOpenTrackingDevLake: boolean;
@@ -760,6 +762,7 @@ function parseRawConfig(rawConfig: RawConfig): Config {
     apiBase,
     trackDashboard: rawConfig.trackDashboard === "true",
     enableMobilePush: rawConfig.enableMobilePush === "true",
+    hubspotEnabled: rawConfig.hubspotEnabled === "true",
     readQueryPageSize: rawConfig.readQueryPageSize
       ? parseInt(rawConfig.readQueryPageSize)
       : 1000,

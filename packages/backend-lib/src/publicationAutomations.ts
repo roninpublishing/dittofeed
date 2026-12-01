@@ -602,14 +602,38 @@ async function subscribeNative(input: {
   ]);
 }
 
-async function executeAction(
-  client: PoolClient,
+async function recordEvaluationFailure(
   rule: Rule,
   source: SourceEvent,
   event: NativeEvent,
-  traits: Record<string, unknown>,
-  budget: { remaining: number },
+  failure: PublicationAutomationError,
 ): Promise<void> {
+  await db()
+    .insert(actions)
+    .values({
+      ruleId: rule.id,
+      sourceEventId: source.eventId,
+      sourceUserId: event.userId,
+      dedupeKey: createHash("sha256")
+        .update(JSON.stringify(["evaluation-failure", source.eventId]))
+        .digest("hex"),
+      disposition: "blocked",
+      error: failure.message,
+      state: {
+        sourceOutboxId: source.id,
+        sourceNewsletterId: rule.sourceNewsletterId,
+        destinationNewsletterId: rule.destinationNewsletterId,
+        evaluationFailure: true,
+      },
+    })
+    .onConflictDoNothing({ target: [actions.ruleId, actions.dedupeKey] });
+}
+
+async function findOrCreateAction(
+  rule: Rule,
+  source: SourceEvent,
+  event: NativeEvent,
+): Promise<Action | undefined> {
   const definition = definitionOf(rule.definition);
   const dedupeKey = automationDedupeKey(
     definition,
@@ -649,9 +673,23 @@ async function executeAction(
     action.disposition === "completed" ||
     action.disposition === "blocked"
   )
-    return;
+    return undefined;
   // A repeated click must not substitute new values/consent for the original action.
-  if (action.sourceEventId !== source.eventId) return;
+  if (action.sourceEventId !== source.eventId) return undefined;
+  return action;
+}
+
+async function executeAction(
+  client: PoolClient,
+  rule: Rule,
+  source: SourceEvent,
+  event: NativeEvent,
+  traits: Record<string, unknown>,
+  budget: { remaining: number },
+  resumed?: Action,
+): Promise<void> {
+  const action = resumed ?? (await findOrCreateAction(rule, source, event));
+  if (!action) return;
   if (budget.remaining <= 0) throw new Error("Automation action limit reached");
   budget.remaining -= 1;
   const state = { ...action.state };
@@ -814,6 +852,9 @@ async function executeAction(
       }
       created = !destinationUserId;
       destinationUserId = destinationUserId ?? randomUUID();
+      state.destinationUserId = destinationUserId;
+      state.created = state.created ?? created;
+      await saveAction(action, state);
       await db().insert(identities).values({
         newsletterId: rule.destinationNewsletterId,
         mailboxHash,
@@ -1097,17 +1138,83 @@ export async function drainPublicationAutomations(): Promise<{
               isNull(rules.deletedAt),
             ),
           );
-        const traits = candidates.length
-          ? await nativeTraits(source.sourceNewsletterId, event.userId)
-          : {};
-        for (const rule of candidates) {
-          if (
-            lineage.includes(rule.id) ||
-            !automationMatches(definitionOf(rule.definition), event, traits)
-          )
-            continue;
-          await executeAction(client, rule, current, event, traits, budget);
+        // unfinished action resume
+        const unfinished = await db()
+          .select({ action: actions, rule: rules })
+          .from(actions)
+          .innerJoin(rules, eq(actions.ruleId, rules.id))
+          .where(
+            and(
+              eq(actions.sourceEventId, current.eventId),
+              eq(actions.sourceUserId, event.userId),
+              inArray(actions.disposition, ["pending", "error"]),
+              sql`${actions.state}->>'sourceOutboxId' = ${current.id}`,
+            ),
+          );
+        const traits =
+          candidates.length || unfinished.length
+            ? await nativeTraits(source.sourceNewsletterId, event.userId)
+            : {};
+        const resumed = new Set<string>();
+        let deferred: unknown;
+        for (const entry of unfinished) {
+          resumed.add(entry.rule.id);
+          try {
+            // retired rule handling
+            let retired: string | undefined;
+            if (entry.rule.deletedAt) retired = "Rule deleted";
+            else if (!entry.rule.enabled) retired = "Rule disabled";
+            if (
+              retired &&
+              typeof entry.action.state.destinationUserId !== "string"
+            ) {
+              await saveAction(
+                entry.action,
+                entry.action.state,
+                "blocked",
+                retired,
+              );
+              continue;
+            }
+            await executeAction(
+              client,
+              entry.rule,
+              current,
+              event,
+              traits,
+              budget,
+              entry.action,
+            );
+          } catch (error) {
+            deferred ??= error;
+          }
         }
+        for (const rule of candidates) {
+          if (lineage.includes(rule.id) || resumed.has(rule.id)) continue;
+          // per-rule isolation
+          try {
+            if (
+              !automationMatches(definitionOf(rule.definition), event, traits)
+            )
+              continue;
+          } catch (error) {
+            if (error instanceof PublicationAutomationError) {
+              await recordEvaluationFailure(rule, current, event, error);
+            } else {
+              deferred ??= error;
+            }
+            continue;
+          }
+          try {
+            await executeAction(client, rule, current, event, traits, budget);
+          } catch (error) {
+            deferred ??= error;
+          }
+        }
+        if (deferred !== undefined)
+          throw deferred instanceof Error
+            ? deferred
+            : new Error("Automation step failed");
       }
       await db()
         .update(outbox)

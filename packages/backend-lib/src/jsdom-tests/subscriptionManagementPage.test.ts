@@ -5,7 +5,6 @@
 import {
   DEFAULT_SUBSCRIPTION_TEMPLATE,
   renderSubscriptionManagementPage,
-  SUBSCRIPTION_PAGE_SCRIPT,
 } from "../subscriptionManagementTemplate";
 import { SubscriptionManagementTemplateContext } from "../types";
 
@@ -56,14 +55,13 @@ describe("subscriptionManagementPage", () => {
       expect(DEFAULT_SUBSCRIPTION_TEMPLATE).toContain(
         "df-subscription-checkbox",
       );
-      expect(DEFAULT_SUBSCRIPTION_TEMPLATE).toContain("df-channel-toggle");
+      expect(DEFAULT_SUBSCRIPTION_TEMPLATE).not.toContain("df-channel-toggle");
       expect(DEFAULT_SUBSCRIPTION_TEMPLATE).toContain("df-save-button");
       expect(DEFAULT_SUBSCRIPTION_TEMPLATE).toContain("df-success-message");
       expect(DEFAULT_SUBSCRIPTION_TEMPLATE).toContain("df-error-message");
     });
 
     it("should contain liquid template variables", () => {
-      expect(DEFAULT_SUBSCRIPTION_TEMPLATE).toContain("{{ workspaceName }}");
       expect(DEFAULT_SUBSCRIPTION_TEMPLATE).toContain(
         "{% for channel in channels %}",
       );
@@ -77,25 +75,6 @@ describe("subscriptionManagementPage", () => {
       expect(DEFAULT_SUBSCRIPTION_TEMPLATE).toContain(
         "{% subscription_hidden_fields %}",
       );
-    });
-
-    it("should have name attributes on checkboxes for form submission", () => {
-      expect(DEFAULT_SUBSCRIPTION_TEMPLATE).toContain(
-        'name="sub_{{ subscription.id }}"',
-      );
-    });
-  });
-
-  describe("SUBSCRIPTION_PAGE_SCRIPT", () => {
-    it("should contain channel toggle UX code", () => {
-      expect(SUBSCRIPTION_PAGE_SCRIPT).toContain("initializeChannelStates");
-      expect(SUBSCRIPTION_PAGE_SCRIPT).toContain("handleChannelToggle");
-      expect(SUBSCRIPTION_PAGE_SCRIPT).toContain("handleSubscriptionChange");
-    });
-
-    it("should not contain AJAX fetch code (using form submission instead)", () => {
-      expect(SUBSCRIPTION_PAGE_SCRIPT).not.toContain("fetch(");
-      expect(SUBSCRIPTION_PAGE_SCRIPT).not.toContain("handleSubmit");
     });
   });
 
@@ -140,12 +119,12 @@ describe("subscriptionManagementPage", () => {
       expect(identifierKeyInput.value).toBe("email");
     });
 
-    it("should inject the channel toggle UX script", () => {
+    it("should not inject any script", () => {
       const context = createTestContext();
       const html = renderSubscriptionManagementPage(context);
 
-      expect(html).toContain("initializeChannelStates");
-      expect(html).toContain("handleChannelToggle");
+      expect(html).not.toContain("<script");
+      expect(html).not.toContain("onclick");
     });
 
     it("should render subscription change message when provided", () => {
@@ -158,14 +137,15 @@ describe("subscriptionManagementPage", () => {
       expect(html).toContain("You have subscribed to Newsletter");
     });
 
-    it("should render unsubscribe message with channel when provided", () => {
+    it("should render unsubscribe message with the subscription name when provided", () => {
       const context = createTestContext({
         subscriptionChange: "Unsubscribe",
+        changedSubscriptionName: "Newsletter",
         changedSubscriptionChannel: "Email",
       });
       const html = renderSubscriptionManagementPage(context);
 
-      expect(html).toContain("You have unsubscribed from all Email messages");
+      expect(html).toContain("You have unsubscribed from Newsletter");
     });
 
     it("should render checkboxes with correct checked state", async () => {
@@ -193,128 +173,26 @@ describe("subscriptionManagementPage", () => {
       expect(sub3Checkbox.hasAttribute("checked")).toBe(true);
     });
 
-    it("should render channel groups correctly", async () => {
+    it("should render a plain heading per channel without a master toggle", async () => {
       const context = createTestContext();
       const html = renderSubscriptionManagementPage(context);
 
       const doc = await parseHTML(html);
 
-      const emailToggle = doc.querySelector(
-        '.df-channel-toggle[data-channel="Email"]',
-      );
-      const pushToggle = doc.querySelector(
-        '.df-channel-toggle[data-channel="Mobile Push"]',
-      );
-
-      expect(emailToggle).not.toBeNull();
-      expect(pushToggle).not.toBeNull();
-    });
-  });
-
-  describe("JavaScript behavior", () => {
-    it("should initialize channel toggle states based on subscriptions", async () => {
-      const context = createTestContext();
-      const html = renderSubscriptionManagementPage(context);
-
-      const dom = await createJSDOM(html, { runScripts: "dangerously" });
-      const document = dom.window.document;
-
-      // The script runs synchronously, so channel states should be set
-      const emailToggle = document.querySelector(
-        '.df-channel-toggle[data-channel="Email"]',
-      ) as HTMLInputElement;
-      const pushToggle = document.querySelector(
-        '.df-channel-toggle[data-channel="Mobile Push"]',
-      ) as HTMLInputElement;
-
-      // Email channel has at least one checked subscription (Newsletter)
-      expect(emailToggle.checked).toBe(true);
-      // Mobile push channel has one checked subscription (Alerts).
-      expect(pushToggle.checked).toBe(true);
-    });
-
-    it("should update all channel subscriptions when channel toggle is changed", async () => {
-      const context = createTestContext();
-      const html = renderSubscriptionManagementPage(context);
-
-      const dom = await createJSDOM(html, { runScripts: "dangerously" });
-      const document = dom.window.document;
-
-      const emailToggle = document.querySelector(
-        '.df-channel-toggle[data-channel="Email"]',
-      ) as HTMLInputElement;
-      const sub1Checkbox = document.querySelector(
-        'input[data-subscription-id="sub-1"]',
-      ) as HTMLInputElement;
-      const sub2Checkbox = document.querySelector(
-        'input[data-subscription-id="sub-2"]',
-      ) as HTMLInputElement;
-
-      // Uncheck the email channel toggle
-      emailToggle.checked = false;
-      emailToggle.dispatchEvent(new dom.window.Event("change"));
-
-      // Both email subscriptions should now be unchecked
-      expect(sub1Checkbox.checked).toBe(false);
-      expect(sub2Checkbox.checked).toBe(false);
-
-      // Check the email channel toggle again
-      emailToggle.checked = true;
-      emailToggle.dispatchEvent(new dom.window.Event("change"));
-
-      // Both email subscriptions should now be checked
-      expect(sub1Checkbox.checked).toBe(true);
-      expect(sub2Checkbox.checked).toBe(true);
-    });
-
-    it("should update channel toggle when individual subscription is changed", async () => {
-      const context = createTestContext({
-        channels: [
-          {
-            name: "Email",
-            subscriptions: [
-              { id: "sub-1", name: "Newsletter", isSubscribed: false },
-              { id: "sub-2", name: "Marketing", isSubscribed: false },
-            ],
-          },
-        ],
-      });
-      const html = renderSubscriptionManagementPage(context);
-
-      const dom = await createJSDOM(html, { runScripts: "dangerously" });
-      const document = dom.window.document;
-
-      const emailToggle = document.querySelector(
-        '.df-channel-toggle[data-channel="Email"]',
-      ) as HTMLInputElement;
-      const sub1Checkbox = document.querySelector(
-        'input[data-subscription-id="sub-1"]',
-      ) as HTMLInputElement;
-
-      // Initially, channel toggle should be unchecked (no subscriptions checked)
-      expect(emailToggle.checked).toBe(false);
-
-      // Check one subscription
-      sub1Checkbox.checked = true;
-      sub1Checkbox.dispatchEvent(new dom.window.Event("change"));
-
-      // Channel toggle should now be checked
-      expect(emailToggle.checked).toBe(true);
-
-      // Uncheck the subscription
-      sub1Checkbox.checked = false;
-      sub1Checkbox.dispatchEvent(new dom.window.Event("change"));
-
-      // Channel toggle should be unchecked again
-      expect(emailToggle.checked).toBe(false);
+      expect(doc.querySelector(".df-channel-toggle")).toBeNull();
+      const headings = Array.from(
+        doc.querySelectorAll(".channel-group h2"),
+      ).map((heading) => heading.textContent);
+      expect(headings).toEqual(["Email", "Mobile Push"]);
+      expect(doc.querySelectorAll(".channel-group h2 input")).toHaveLength(0);
+      expect(doc.querySelectorAll(".df-subscription-checkbox")).toHaveLength(3);
     });
 
     it("should have form element with POST method", async () => {
       const context = createTestContext();
       const html = renderSubscriptionManagementPage(context);
 
-      const dom = await createJSDOM(html, { runScripts: "dangerously" });
-      const document = dom.window.document;
+      const document = await parseHTML(html);
 
       const form = document.querySelector(
         ".df-subscription-form",
@@ -324,6 +202,71 @@ describe("subscriptionManagementPage", () => {
 
       const saveButton = document.querySelector(".df-save-button");
       expect(saveButton).not.toBeNull();
+    });
+  });
+
+  describe("cancel", () => {
+    const cancelUrl = "?w=workspace-123&i=test%40example.com&cancelled=true";
+
+    it("should render a plain Cancel link on the preference view", async () => {
+      const html = renderSubscriptionManagementPage(
+        createTestContext({ cancelUrl }),
+      );
+      const doc = await parseHTML(html);
+      const link = doc.querySelector(".df-subscription-form a.df-cancel-link");
+      expect(link).not.toBeNull();
+      expect(link?.textContent).toBe("Cancel");
+      expect(link?.getAttribute("href")).toBe(cancelUrl);
+      expect(link?.hasAttribute("onclick")).toBe(false);
+    });
+
+    it("should render the Cancel link on the pending unsubscribe view", async () => {
+      const html = renderSubscriptionManagementPage(
+        createTestContext({
+          cancelUrl,
+          pendingSubscriptionChange: "Unsubscribe",
+          pendingSubscriptionId: "sub-1",
+          changedSubscriptionName: "Newsletter",
+        }),
+      );
+      const doc = await parseHTML(html);
+      expect(doc.querySelector(".df-subscription-change-form")).not.toBeNull();
+      expect(doc.querySelector("a.df-cancel-link")).not.toBeNull();
+    });
+
+    it("should render the confirmation state without forms while subscribed", async () => {
+      const html = renderSubscriptionManagementPage(
+        createTestContext({
+          cancelUrl,
+          cancelled: true,
+          cancelledSubscribed: true,
+          changedSubscriptionName: "Newsletter",
+        }),
+      );
+      const doc = await parseHTML(html);
+      expect(doc.querySelector("h1")?.textContent?.trim()).toBe(
+        "No changes made",
+      );
+      expect(doc.querySelector("p")?.textContent).toContain(
+        "You're still subscribed to Newsletter. You can close this page.",
+      );
+      expect(doc.querySelector("form")).toBeNull();
+      expect(doc.querySelector("a.df-cancel-link")).toBeNull();
+    });
+
+    it("should adapt the confirmation when already unsubscribed", async () => {
+      const html = renderSubscriptionManagementPage(
+        createTestContext({
+          cancelled: true,
+          cancelledSubscribed: false,
+          changedSubscriptionName: "Newsletter",
+        }),
+      );
+      const doc = await parseHTML(html);
+      expect(doc.querySelector("p")?.textContent).toContain(
+        "You're not subscribed to Newsletter. You can close this page.",
+      );
+      expect(html).not.toContain("still subscribed");
     });
   });
 
@@ -368,6 +311,82 @@ describe("subscriptionManagementPage", () => {
       expect(isPreviewInput).not.toBeNull();
       expect(isPreviewInput.value).toBe("true");
     });
+
+    it("should escape data values in the default template", async () => {
+      const payload = "<script>alert(1)</script>";
+      const context = createTestContext({
+        workspaceName: payload,
+        subscriptionChange: "Subscribe",
+        changedSubscriptionName: payload,
+        channels: [
+          {
+            name: `"><img src=x onerror=alert(2)>`,
+            subscriptions: [
+              { id: `"><b>`, name: payload, isSubscribed: true },
+            ],
+          },
+        ],
+      });
+      const html = renderSubscriptionManagementPage(context);
+
+      expect(html).not.toContain(payload);
+      expect(html).not.toContain("<img");
+      expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+
+      const doc = await parseHTML(html);
+      expect(doc.querySelectorAll("script")).toHaveLength(0);
+      expect(doc.querySelector("h1")?.textContent).toContain(payload);
+      expect(doc.querySelector("img")).toBeNull();
+      const checkbox = doc.querySelector(
+        ".df-subscription-checkbox",
+      ) as HTMLInputElement;
+      expect(checkbox.getAttribute("name")).toBe(`sub_"><b>`);
+      expect(checkbox.getAttribute("data-channel")).toBe(
+        `"><img src=x onerror=alert(2)>`,
+      );
+    });
+  });
+
+  describe("pending subscription change", () => {
+    it("should render an explicit unsubscribe button without a result message", async () => {
+      const context = createTestContext({
+        pendingSubscriptionChange: "Unsubscribe",
+        pendingSubscriptionId: "sub-1",
+        changedSubscriptionName: "Newsletter",
+        changedSubscriptionChannel: "Email",
+      });
+      const html = renderSubscriptionManagementPage(context);
+
+      const doc = await parseHTML(html);
+      const form = doc.querySelector(".df-subscription-change-form");
+      expect(form).not.toBeNull();
+      expect(
+        (form?.querySelector('input[name="s"]') as HTMLInputElement).value,
+      ).toBe("sub-1");
+      expect(
+        (form?.querySelector('input[name="sub"]') as HTMLInputElement).value,
+      ).toBe("0");
+      expect(form?.querySelector('input[name="w"]')).not.toBeNull();
+      expect(form?.querySelector("button")?.textContent).toContain(
+        "Unsubscribe from Newsletter",
+      );
+      expect(html).not.toContain("You have unsubscribed");
+    });
+
+    it("should not render the button once the change is complete", async () => {
+      const context = createTestContext({
+        subscriptionChange: "Unsubscribe",
+        changedSubscriptionName: "Newsletter",
+        changedSubscriptionChannel: "Email",
+        success: true,
+      });
+      const html = renderSubscriptionManagementPage(context);
+
+      const doc = await parseHTML(html);
+      expect(doc.querySelector(".df-subscription-change-form")).toBeNull();
+      expect(html).toContain("You have unsubscribed from Newsletter");
+      expect(doc.querySelectorAll(".df-success-message")).toHaveLength(0);
+    });
   });
 
   describe("custom templates", () => {
@@ -396,8 +415,6 @@ describe("subscriptionManagementPage", () => {
       // Should render hidden form fields
       expect(html).toContain('name="w"');
       expect(html).toContain('value="workspace-123"');
-      // Should still inject behavior script
-      expect(html).toContain("initializeChannelStates");
     });
   });
 });

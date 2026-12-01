@@ -2915,6 +2915,11 @@ export const SubscriptionParams = Type.Object(
         description: "Form submitted in preview mode flag.",
       }),
     ),
+    cancelled: Type.Optional(
+      Type.String({
+        description: "Cancel confirmation state flag, no changes made.",
+      }),
+    ),
   },
   {
     description:

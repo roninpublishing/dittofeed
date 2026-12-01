@@ -21,6 +21,7 @@ import {
   PublicationAutomationDefinition,
 } from "./publicationAutomationDefinition";
 import {
+  deletePublicationAutomation,
   deletePublicationAutomationData,
   drainPublicationAutomations,
   enqueuePublicationAutomationEvents,
@@ -339,6 +340,258 @@ describe("publication automation native actions", () => {
       messageIds: [automationNativeId(completed!.id, "subscribe")],
     });
     expect(subscriptions).toHaveLength(1);
+  });
+
+  async function retrySource(eventId: string) {
+    await db()
+      .update(publicationAutomationEvent)
+      .set({ nextAttemptAt: new Date(0) })
+      .where(
+        and(
+          eq(publicationAutomationEvent.sourceNewsletterId, sourceId),
+          eq(publicationAutomationEvent.eventId, eventId),
+        ),
+      );
+  }
+
+  async function sourceRow(eventId: string) {
+    const [row] = await db()
+      .select()
+      .from(publicationAutomationEvent)
+      .where(
+        and(
+          eq(publicationAutomationEvent.sourceNewsletterId, sourceId),
+          eq(publicationAutomationEvent.eventId, eventId),
+        ),
+      );
+    return row;
+  }
+
+  it.each(["disabled", "changed condition"] as const)(
+    "resumes an unfinished action with its captured definition when the rule is %s before retry",
+    async (change) => {
+      startWorkflow.mockRejectedValueOnce(new Error("Temporal unavailable"));
+      const event = await click();
+      await drainPublicationAutomations();
+      const [failed] = await actionRows();
+      expect(failed?.disposition).toBe("error");
+      expect((await sourceRow(event.messageId))?.processedAt).toBeNull();
+      await upsertPublicationAutomation({
+        publisherId: parentId,
+        id: ruleId,
+        name: "A click to B",
+        sourceNewsletterId: sourceId,
+        destinationNewsletterId: destinationId,
+        enabled: change !== "disabled",
+        definition: {
+          ...definition,
+          source: {
+            ...definition.source,
+            conditions:
+              change === "changed condition"
+                ? [
+                    {
+                      source: "event",
+                      path: "properties.offer",
+                      operator: "equals",
+                      value: "never",
+                    },
+                  ]
+                : undefined,
+          },
+        },
+      });
+      await retrySource(event.messageId);
+      await drainPublicationAutomations();
+      const rows = await actionRows();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.id).toBe(failed?.id);
+      expect(rows[0]?.disposition).toBe("completed");
+      expect(startWorkflow).toHaveBeenCalledTimes(2);
+      expect((await sourceRow(event.messageId))?.processedAt).not.toBeNull();
+    },
+  );
+
+  it("keeps an unfinished action retryable instead of processing its source", async () => {
+    startWorkflow
+      .mockRejectedValueOnce(new Error("Temporal unavailable"))
+      .mockRejectedValueOnce(new Error("Temporal unavailable"));
+    const event = await click();
+    await drainPublicationAutomations();
+    await retrySource(event.messageId);
+    const result = await drainPublicationAutomations();
+    expect(result.retried).toBeGreaterThan(0);
+    expect((await actionRows())[0]?.disposition).toBe("error");
+    expect((await sourceRow(event.messageId))?.processedAt).toBeNull();
+  });
+
+  async function retireRule(kind: "disabled" | "deleted") {
+    if (kind === "deleted") {
+      await deletePublicationAutomation({ publisherId: parentId, id: ruleId });
+      return;
+    }
+    await upsertPublicationAutomation({
+      publisherId: parentId,
+      id: ruleId,
+      name: "A click to B",
+      sourceNewsletterId: sourceId,
+      destinationNewsletterId: destinationId,
+      enabled: false,
+      definition,
+    });
+  }
+
+  async function insertUnstartedAction(eventId: string) {
+    const source = await sourceRow(eventId);
+    if (!source) throw new Error("Expected durable source row");
+    await db()
+      .insert(publicationAutomationAction)
+      .values({
+        ruleId,
+        sourceEventId: eventId,
+        sourceUserId,
+        dedupeKey: randomUUID(),
+        disposition: "error",
+        error: "Automation step failed; retry scheduled",
+        state: {
+          sourceOutboxId: source.id,
+          ruleDefinition: definition,
+          sourceNewsletterId: sourceId,
+          destinationNewsletterId: destinationId,
+          lineage: [ruleId],
+        },
+      });
+  }
+
+  async function destinationEventCount(actionId: string) {
+    const found = await findUserEventsById({
+      workspaceId: destinationId,
+      messageIds: [
+        automationNativeId(actionId, "identify"),
+        automationNativeId(actionId, "subscribe"),
+        automationNativeId(actionId, "welcome"),
+      ],
+    });
+    return found.length;
+  }
+
+  it.each(["disabled", "deleted"] as const)(
+    "cancels a never-started action when its rule is %s and processes the source",
+    async (kind) => {
+      const event = await click();
+      await insertUnstartedAction(event.messageId);
+      await retireRule(kind);
+      const result = await drainPublicationAutomations();
+      expect(result.retried).toBe(0);
+      const rows = await actionRows();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.disposition).toBe("blocked");
+      expect(rows[0]?.error).toBe(
+        kind === "deleted" ? "Rule deleted" : "Rule disabled",
+      );
+      expect(rows[0]?.destinationUserId).toBeNull();
+      expect(startWorkflow).not.toHaveBeenCalled();
+      expect(await destinationEventCount(rows[0]?.id ?? "")).toBe(0);
+      expect((await sourceRow(event.messageId))?.processedAt).not.toBeNull();
+    },
+  );
+
+  it.each(["disabled", "deleted"] as const)(
+    "finishes a started action when its rule is %s",
+    async (kind) => {
+      startWorkflow.mockRejectedValueOnce(new Error("Temporal unavailable"));
+      const event = await click();
+      await drainPublicationAutomations();
+      const [failed] = await actionRows();
+      expect(failed?.disposition).toBe("error");
+      expect(failed?.destinationUserId).not.toBeNull();
+      await retireRule(kind);
+      await retrySource(event.messageId);
+      await drainPublicationAutomations();
+      const rows = await actionRows();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.id).toBe(failed?.id);
+      expect(rows[0]?.disposition).toBe("completed");
+      expect(startWorkflow).toHaveBeenCalledTimes(2);
+      expect((await sourceRow(event.messageId))?.processedAt).not.toBeNull();
+    },
+  );
+
+  it("runs a never-started action while its rule is still enabled", async () => {
+    const event = await click();
+    await insertUnstartedAction(event.messageId);
+    await drainPublicationAutomations();
+    const rows = await actionRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.disposition).toBe("completed");
+    expect(startWorkflow).toHaveBeenCalledTimes(1);
+    expect((await sourceRow(event.messageId))?.processedAt).not.toBeNull();
+  });
+
+  it("records a permanent operand failure for one rule and still runs its other rules", async () => {
+    const typed = await upsertPublicationAutomation({
+      publisherId: parentId,
+      name: "Numeric score",
+      sourceNewsletterId: sourceId,
+      destinationNewsletterId: destinationId,
+      enabled: true,
+      definition: {
+        source: {
+          ...definition.source,
+          conditions: [
+            {
+              source: "traits",
+              path: "score",
+              operator: "greaterThan",
+              value: 10,
+            },
+          ],
+        },
+        destination: { ...definition.destination, welcomeJourneyId: undefined },
+      },
+    });
+    if (!typed) throw new Error("Expected typed rule");
+    const identifyId = randomUUID();
+    await insertUserEvents({
+      workspaceId: sourceId,
+      userEvents: [
+        {
+          messageId: identifyId,
+          messageRaw: {
+            type: EventType.Identify,
+            userId: sourceUserId,
+            messageId: identifyId,
+            traits: { score: "high" },
+          },
+        },
+      ],
+    });
+    const event = await click();
+    const first = await drainPublicationAutomations();
+    expect(first.retried).toBe(0);
+    expect((await actionRows())[0]?.disposition).toBe("completed");
+    const failures = await db()
+      .select()
+      .from(publicationAutomationAction)
+      .where(eq(publicationAutomationAction.ruleId, typed.id));
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.disposition).toBe("blocked");
+    expect(failures[0]?.error).toBe(
+      "Numeric conditions require finite numeric field values",
+    );
+    expect((await sourceRow(event.messageId))?.processedAt).not.toBeNull();
+    await retrySource(event.messageId);
+    await db()
+      .update(publicationAutomationEvent)
+      .set({ processedAt: null })
+      .where(eq(publicationAutomationEvent.eventId, event.messageId));
+    await drainPublicationAutomations();
+    expect(
+      await db()
+        .select()
+        .from(publicationAutomationAction)
+        .where(eq(publicationAutomationAction.ruleId, typed.id)),
+    ).toHaveLength(1);
   });
 
   it("preserves a destination profile and unsubscribe instead of silently opting it in", async () => {

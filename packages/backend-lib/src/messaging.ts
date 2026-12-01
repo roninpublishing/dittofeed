@@ -39,6 +39,7 @@ import { getNewsletterEmailContext, NewsletterEmailContext, sendNewsletterEmail 
 import { NewsletterInfrastructureError, resolveNewsletterSelection } from "./newsletterInfrastructure";
 import { withSpan } from "./openTelemetry";
 import {
+  getNewsletterSubscriptionGroupDetails,
   getSubscriptionGroupDetails,
   getSubscriptionGroupsWithAssignments,
   inSubscriptionGroup,
@@ -622,7 +623,7 @@ export async function sendEmail({
   workspaceId,
   templateId,
   userPropertyAssignments,
-  subscriptionGroupDetails,
+  subscriptionGroupDetails: explicitSubscriptionGroupDetails,
   messageTags,
   userId,
   providerOverride,
@@ -673,6 +674,10 @@ export async function sendEmail({
       },
     });
   }
+  // newsletter default group
+  const subscriptionGroupDetails =
+    explicitSubscriptionGroupDetails ??
+    (await getNewsletterSubscriptionGroupDetails({ workspaceId, userId }));
   const [getSendModelsResult, viewInBrowserSecretRecord] =
     await Promise.all([
       getSendMessageModels({

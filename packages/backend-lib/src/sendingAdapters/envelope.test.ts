@@ -232,7 +232,7 @@ describe("stored newsletter envelopes", () => {
       Record<string, unknown>;
     expect(stored.version).toBe(2);
     expect(stored.newsletterSendId).toBe(sendId);
-    expect(stored.lane).toEqual({ providerPoolName: "physical-ip-envelope" });
+    expect(stored).not.toHaveProperty("lane");
     expect(stored).not.toHaveProperty("region");
     expect(stored.mailData).not.toHaveProperty("ipPoolName");
     expect(stored.mailData).not.toHaveProperty("customArgs");
@@ -265,6 +265,11 @@ describe("stored newsletter envelopes", () => {
     });
     const sent = await sendRow(sendId);
     expect(sent.state).toBe("accepted");
+    const [attempt] = await db()
+      .select()
+      .from(tables.newsletterSendAttempt)
+      .where(eq(tables.newsletterSendAttempt.sendId, sendId));
+    expect(attempt?.providerPoolName).toBe("physical-ip-envelope");
     expect(sent.providerMessageId).not.toContain(".");
     expect(projection).toHaveBeenCalledWith(
       expect.objectContaining({

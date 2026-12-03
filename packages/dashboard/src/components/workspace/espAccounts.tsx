@@ -439,6 +439,11 @@ function EspAccountsContent(props: InfrastructureProps) {
       summary,
     ]),
   );
+  const unrouted = health.data?.unrouted;
+  const tableRows =
+    typeof unrouted === "number" && unrouted > 0
+      ? [...accounts, { id: "unrouted", name: "Unrouted", unrouted }]
+      : accounts;
   if (accountId) {
     if (!selected)
       return <Alert severity="warning">ESP account not found</Alert>;
@@ -476,30 +481,46 @@ function EspAccountsContent(props: InfrastructureProps) {
       )}
       <DataTable
         label="Workspace ESP accounts"
-        data={accounts}
+        data={tableRows}
         columns={[
           {
             label: "Account",
-            render: (account) => (
-              <Link href={`/workspace/esp-accounts/${text(account.id)}`}>
-                {text(account.name)}
-              </Link>
-            ),
+            render: (account) =>
+              typeof account.unrouted === "number" ? (
+                text(account.name)
+              ) : (
+                <Link href={`/workspace/esp-accounts/${text(account.id)}`}>
+                  {text(account.name)}
+                </Link>
+              ),
           },
           { label: "Provider", render: (account) => text(account.provider) },
           {
             label: "Connection",
-            render: (account) => <Readiness account={account} />,
+            render: (account) =>
+              typeof account.unrouted === "number" ? (
+                ""
+              ) : (
+                <Readiness account={account} />
+              ),
           },
-          { label: "Added", render: (account) => date(account.createdAt) },
+          {
+            label: "Added",
+            render: (account) =>
+              typeof account.unrouted === "number"
+                ? ""
+                : date(account.createdAt),
+          },
           {
             label: "Attempts (30d)",
             render: (account) =>
-              deliveryMetricValue(
-                summaries.get(text(account.id)),
-                "sends",
-                healthState,
-              ),
+              typeof account.unrouted === "number"
+                ? account.unrouted.toLocaleString()
+                : deliveryMetricValue(
+                    summaries.get(text(account.id)),
+                    "sends",
+                    healthState,
+                  ),
           },
           {
             label: "Delivered (30d)",

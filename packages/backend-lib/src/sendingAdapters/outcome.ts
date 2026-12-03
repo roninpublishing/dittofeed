@@ -56,3 +56,62 @@ export function submitOutcomeUpdate(
       }
   }
 }
+
+export interface AttemptOutcome {
+  state: "accepted" | "refused" | "rejected" | "unknown";
+  failoverClass: SubmitOutcome["kind"];
+  providerStatus: number | null;
+  providerCode: string | null;
+  providerMessageId: string | null;
+  release: boolean;
+  requeue: boolean;
+}
+
+// attempt ledger mapping
+export function attemptOutcome(outcome: SubmitOutcome): AttemptOutcome {
+  const base = {
+    failoverClass: outcome.kind,
+    providerCode: null,
+    providerMessageId: null,
+    release: false,
+    requeue: false,
+  };
+  switch (outcome.kind) {
+    case "accepted":
+      return {
+        ...base,
+        state: "accepted",
+        providerStatus: 202,
+        providerMessageId: outcome.providerMessageId,
+      };
+    case "rate_limited":
+      return {
+        ...base,
+        state: "refused",
+        providerStatus: outcome.status,
+        requeue: true,
+      };
+    case "refused_truck":
+    case "refused_scope":
+      return {
+        ...base,
+        state: "refused",
+        providerStatus: outcome.status,
+        release: true,
+      };
+    case "rejected_message":
+      return { ...base, state: "rejected", providerStatus: outcome.status };
+    case "unknown":
+      return {
+        ...base,
+        state: "unknown",
+        providerCode: outcome.reason,
+        providerStatus:
+          outcome.reason === "provider_status" ? outcome.status ?? null : null,
+        providerMessageId:
+          outcome.reason === "unexpected_response"
+            ? outcome.providerMessageId
+            : null,
+      };
+  }
+}

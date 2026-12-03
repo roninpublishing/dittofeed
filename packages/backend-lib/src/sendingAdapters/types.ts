@@ -2,6 +2,7 @@ import { MailDataRequired } from "@sendgrid/mail";
 
 import { Db } from "../db";
 import {
+  AttemptCharge,
   newsletterSend,
   publisherSendgridAccount,
   sendingConnection,
@@ -106,11 +107,24 @@ export type SubmitOutcome =
   | { kind: "unknown"; reason: "uncertain" };
 
 export interface CapacityReservation {
+  charges: AttemptCharge[];
   commit(tx: Tx): Promise<void>;
 }
 export interface CapacityScope {
   kind: "ip";
-  check(tx: Tx, now: Date): Promise<CapacityReservation | null>;
+  check(
+    tx: Tx,
+    now: Date,
+    held: AttemptCharge[],
+  ): Promise<CapacityReservation | null>;
+}
+
+// claimed route
+export interface RoutedSend {
+  publisherId: string;
+  recipientCount: number;
+  accountId: string;
+  candidateIpIds: string[];
 }
 
 export interface WebhookSignatureInput {
@@ -150,7 +164,11 @@ export interface SendingAdapter {
     providerMessageId: string | null,
   ): EmailServiceProviderSuccess;
   failure(status: number, body: string): EmailServiceProviderFailure;
-  capacityScopes(row: Send, truck: SendingTruck, now: Date): CapacityScope[];
+  capacityScopes(
+    row: RoutedSend,
+    truck: SendingTruck,
+    now: Date,
+  ): CapacityScope[];
   inbound: { verify(input: WebhookSignatureInput): boolean };
   settings: SettingsDescriptor;
 }

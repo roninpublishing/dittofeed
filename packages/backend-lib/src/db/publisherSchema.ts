@@ -5,6 +5,7 @@ import type { EspSelection } from "isomorphic-lib/src/publications";
 import { broadcast, journey, subscriptionGroup, workspace } from "./schema";
 
 export type NewsletterCiphertext = { iv: string; encryptedData: string; authTag: string };
+export type AttemptCharge = { scopeKind: "ip"; scopeKey: string; windowStart: string; windowSeconds: number; amount: number };
 const createdAt = () => timestamp({ withTimezone: true, mode: "date" }).defaultNow().notNull();
 const updatedAt = () => createdAt().$onUpdate(() => new Date());
 const encrypted = () => jsonb().$type<NewsletterCiphertext>();
@@ -151,14 +152,14 @@ export const publisherSuppression = pgTable("PublisherSuppression", {
 export const newsletterSend = pgTable("NewsletterSend", {
   id: uuid().primaryKey().defaultRandom(),
   publisherId: uuid().notNull().references(() => publisher.workspaceId, { onDelete: "cascade" }),
-  accountId: uuid().notNull().references(() => publisherSendgridAccount.id, { onDelete: "restrict" }),
-  accountRevision: integer().notNull(),
-  selection: jsonb().$type<EspSelection>().notNull(),
-  candidateIpIds: jsonb().$type<string[]>().notNull(),
+  accountId: uuid().references(() => publisherSendgridAccount.id, { onDelete: "restrict" }),
+  accountRevision: integer(),
+  selection: jsonb().$type<EspSelection>(),
+  candidateIpIds: jsonb().$type<string[]>(),
   actualIp: text(),
   workspaceId: uuid().notNull().references(() => newsletter.workspaceId, { onDelete: "cascade" }),
-  connectionId: uuid().notNull().references(() => sendingConnection.id, { onDelete: "restrict" }),
-  connectionRevision: integer().notNull(),
+  connectionId: uuid().references(() => sendingConnection.id, { onDelete: "restrict" }),
+  connectionRevision: integer(),
   ipId: uuid().references(() => sendingIp.id, { onDelete: "restrict" }),
   poolId: uuid().references(() => sendingPool.id, { onDelete: "restrict" }),
   routeVersion: integer(),
@@ -188,7 +189,48 @@ export const newsletterSend = pgTable("NewsletterSend", {
   nextAttemptAt: createdAt(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [unique().on(t.workspaceId, t.logicalMessageId), uniqueIndex("NewsletterSend_openTrackingTokenHash_unique").on(t.openTrackingTokenHash).where(sql`${t.openTrackingTokenHash} is not null`), index().on(t.state, t.nextAttemptAt), index().on(t.workspaceId, t.userId), index().on(t.connectionId, t.providerMessageId), index().on(t.connectionId, t.providerSmtpId), index().on(t.workspaceId, t.broadcastId, t.state), index().on(t.workspaceId, t.journeyId, t.state), index("NewsletterSend_publisher_period_sender_idx").on(t.publisherId, t.createdAt, t.accountId, t.senderDomain)]);
+  routingOverride: jsonb().$type<{ pin: EspSelection } | null>(),
+}, (t) => [
+  unique().on(t.workspaceId, t.logicalMessageId),
+  uniqueIndex("NewsletterSend_openTrackingTokenHash_unique").on(t.openTrackingTokenHash).where(sql`${t.openTrackingTokenHash} is not null`),
+  index().on(t.state, t.nextAttemptAt),
+  index().on(t.workspaceId, t.userId),
+  index().on(t.connectionId, t.providerMessageId),
+  index().on(t.connectionId, t.providerSmtpId),
+  index().on(t.workspaceId, t.broadcastId, t.state),
+  index().on(t.workspaceId, t.journeyId, t.state),
+  index("NewsletterSend_publisher_period_sender_idx").on(t.publisherId, t.createdAt, t.accountId, t.senderDomain),
+  check("NewsletterSend_route_mirror_check", sql`(${t.accountId} is null) = (${t.connectionId} is null) and (${t.accountId} is null) = (${t.accountRevision} is null) and (${t.accountId} is null) = (${t.connectionRevision} is null) and (${t.accountId} is null) = (${t.selection} is null) and (${t.accountId} is null) = (${t.candidateIpIds} is null)`),
+  check("NewsletterSend_route_state_check", sql`${t.state} not in ('submitting', 'accepted', 'unknown') or ${t.accountId} is not null`),
+]);
+
+export const newsletterSendAttempt = pgTable("NewsletterSendAttempt", {
+  id: uuid().primaryKey().defaultRandom(),
+  sendId: uuid().notNull().references(() => newsletterSend.id, { onDelete: "cascade" }),
+  attemptNo: integer().notNull(),
+  accountId: uuid().notNull().references(() => publisherSendgridAccount.id, { onDelete: "restrict" }),
+  connectionId: uuid().notNull().references(() => sendingConnection.id, { onDelete: "restrict" }),
+  accountRevision: integer().notNull(),
+  connectionRevision: integer().notNull(),
+  provider: text().notNull(),
+  lane: jsonb().$type<EspSelection>().notNull(),
+  candidateIpIds: jsonb().$type<string[]>().notNull(),
+  providerPoolName: text(),
+  state: text().$type<"reserved" | "submitting" | "accepted" | "refused" | "rejected" | "unknown" | "released">().notNull(),
+  failoverClass: text(),
+  providerStatus: integer(),
+  providerCode: text(),
+  providerMessageId: text(),
+  reservation: jsonb().$type<AttemptCharge[]>().default([]).notNull(),
+  routeDecision: jsonb().$type<Record<string, unknown>>(),
+  startedAt: createdAt(),
+  endedAt: timestamp({ withTimezone: true, mode: "date" }),
+}, (t) => [
+  unique().on(t.sendId, t.attemptNo),
+  index("NewsletterSendAttempt_accountId_idx").on(t.accountId),
+  index("NewsletterSendAttempt_connectionId_idx").on(t.connectionId),
+  check("NewsletterSendAttempt_state_check", sql`${t.state} in ('reserved', 'submitting', 'accepted', 'refused', 'rejected', 'unknown', 'released')`),
+]);
 
 export const sendingIpBudget = pgTable("SendingIpBudget", {
   ipId: uuid().notNull().references(() => sendingIp.id, { onDelete: "cascade" }),

@@ -6,16 +6,16 @@ import {
   sendingIpBudget,
 } from "../db/publisherSchema";
 import { newsletterCapacityLimits, windowStart } from "./capacity";
-import { CapacityScope, Send } from "./types";
+import { CapacityScope, RoutedSend } from "./types";
 
 /**
  * A provider may choose any candidate. Charge the entire message to every
  * physical budget, never a divided/summed approximation of pool capacity.
  */
-export function ipCapacityScope(row: Send): CapacityScope {
+export function ipCapacityScope(row: RoutedSend): CapacityScope {
   return {
     kind: "ip",
-    async check(tx, now) {
+    async check(tx, now, held) {
       if (!row.candidateIpIds.length || row.recipientCount <= 0) return null;
       const candidates = await tx
         .select()
@@ -93,10 +93,14 @@ export function ipCapacityScope(row: Send): CapacityScope {
         ];
         for (const w of windows) {
           const start = windowStart(now, w.seconds);
-          // A non-accepting retry retains every existing same-window reservation.
+          // held charge
           if (
-            row.reservedAt &&
-            windowStart(row.reservedAt, w.seconds).getTime() === start.getTime()
+            held.some(
+              (charge) =>
+                charge.scopeKey === ipId &&
+                charge.windowSeconds === w.seconds &&
+                charge.windowStart === start.toISOString(),
+            )
           )
             continue;
           // eslint-disable-next-line no-await-in-loop
@@ -118,6 +122,13 @@ export function ipCapacityScope(row: Send): CapacityScope {
       }
       // Write only after ALL candidates/windows pass: deferral consumes nothing.
       return {
+        charges: reservations.map((reservation) => ({
+          scopeKind: "ip" as const,
+          scopeKey: reservation.ipId,
+          windowStart: reservation.start.toISOString(),
+          windowSeconds: reservation.seconds,
+          amount: row.recipientCount,
+        })),
         async commit(writer) {
           for (const reservation of reservations) {
             // eslint-disable-next-line no-await-in-loop

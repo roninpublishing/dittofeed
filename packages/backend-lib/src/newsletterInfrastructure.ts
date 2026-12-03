@@ -1503,6 +1503,23 @@ export async function resolveNewsletterSelection(input: {
   await verifyResolvedSelection(resolved);
   return resolved;
 }
+
+// local route lookup
+export async function resolveSendRoute(input: {
+  publisherId: string;
+  newsletterId: string;
+  pin?: EspSelection | null;
+}): Promise<ResolvedNewsletterSelection & { source: "pin" | "default" }> {
+  const selection =
+    input.pin ??
+    (await getNewsletterDefaultSelection({
+      publisherId: input.publisherId,
+      newsletterId: input.newsletterId,
+    }));
+  if (!selection) fail("esp_selection_required", 400);
+  const resolved = await selectionResources(input.publisherId, selection);
+  return { ...resolved, source: input.pin ? "pin" : "default" };
+}
 async function verifyResolvedSelection(resolved: ResolvedNewsletterSelection) {
   const { account, connection, selection, ips, providerPoolName } = resolved;
   if (!ips.length) fail("provider_capacity_inventory_required");

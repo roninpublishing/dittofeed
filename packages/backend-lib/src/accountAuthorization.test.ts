@@ -141,6 +141,34 @@ describe("Google browser authorization boundaries", () => {
     ).toBe(RoleEnum.WorkspaceManager);
   });
 
+  it("lets Viewers read held mailboxes while requiring a manager to release, suppress or configure them", () => {
+    for (const path of [
+      "/api/publications/held-mailboxes",
+      "/api/publications/held-mailboxes/settings",
+    ])
+      expect(requiredGoogleApiRole("GET", path)).toBe(RoleEnum.Viewer);
+    for (const [method, path] of [
+      ["POST", "/api/publications/held-mailboxes/release"],
+      ["POST", "/api/publications/held-mailboxes/suppress"],
+      ["PUT", "/api/publications/held-mailboxes/settings"],
+    ] as const)
+      expect(requiredGoogleApiRole(method, path)).toBe(
+        RoleEnum.WorkspaceManager,
+      );
+  });
+
+  it("requires a manager to read the publisher change history", () => {
+    expect(requiredGoogleApiRole("GET", "/api/publications/history")).toBe(
+      RoleEnum.WorkspaceManager,
+    );
+    expect(
+      requiredGoogleApiRole(
+        "GET",
+        "/dashboard/api/publications/history?workspaceId=a",
+      ),
+    ).toBe(RoleEnum.WorkspaceManager);
+  });
+
   it("recognizes OAuth secrets even on malformed or unmatched callback URLs", () => {
     expect(
       googleAuthSensitiveUrl(

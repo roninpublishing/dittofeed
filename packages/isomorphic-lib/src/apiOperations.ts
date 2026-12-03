@@ -31,6 +31,11 @@ function isTrackingDomainAdministration(method: string, path: string): boolean {
     /^\/api\/publications\/tracking-domains(?:\/(?:provision|verify))?$/.test(normalizeApiPath(path));
 }
 
+function isHeldMailboxMutation(method: string, path: string): boolean {
+  return !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()) &&
+    /^\/api\/publications\/held-mailboxes(?:\/(?:release|suppress|settings))?$/.test(normalizeApiPath(path));
+}
+
 const readPostPaths: Record<string, true | undefined> = {
   "/api/users": true,
   "/api/users/count": true,
@@ -69,7 +74,8 @@ export function classifyApiOperation(
     normalizedPath === "/api/content/templates/reset" ||
     normalizedPath === "/api/broadcasts/archive" ||
     normalizedPath === "/api/broadcasts/cancel" ||
-    normalizedPath === "/api/publications/suppressions/deactivate"
+    normalizedPath === "/api/publications/suppressions/deactivate" ||
+    isHeldMailboxMutation(normalizedMethod, normalizedPath)
   ) {
     return "destructive";
   }

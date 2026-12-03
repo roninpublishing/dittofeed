@@ -55,6 +55,9 @@ describe("machine API operation policy", () => {
     ["PUT", "/content/templates/reset"],
     ["PUT", "/broadcasts/archive"],
     ["PUT", "/broadcasts/cancel"],
+    ["POST", "/publications/held-mailboxes/release"],
+    ["POST", "/publications/held-mailboxes/suppress"],
+    ["PUT", "/publications/held-mailboxes/settings"],
   ])("requires an explicit destructive grant for %s %s", (method, path) => {
     expect(classifyApiOperation(method, `/api/admin${path}`)).toBe(
       "destructive",
@@ -62,6 +65,25 @@ describe("machine API operation policy", () => {
     expect(requiredApiScopes(method, `/api/admin${path}`)).toEqual([
       "destructive",
     ]);
+  });
+
+  it.each([
+    "/api/publications/held-mailboxes",
+    "/api/publications/held-mailboxes/settings",
+  ])("keeps held mailbox reads on the read grant at %s", (path) => {
+    expect(requiredApiScopes("GET", path)).toEqual(["read"]);
+    expect(requiredApiScopes("GET", `/api/admin${path.slice(4)}`)).toEqual([
+      "read",
+    ]);
+  });
+
+  it("keeps the publisher change history on the read grant", () => {
+    expect(requiredApiScopes("GET", "/api/publications/history")).toEqual([
+      "read",
+    ]);
+    expect(requiredApiScopes("GET", "/api/admin/publications/history")).toEqual(
+      ["read"],
+    );
   });
 
   it.each([

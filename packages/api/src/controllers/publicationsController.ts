@@ -2,8 +2,13 @@ import { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
 import {
   deactivatePublisherSuppression,
+  getHeldMailboxSettings,
+  listHeldMailboxes,
   listNewsletterSends,
   listPublisherSuppressions,
+  releaseHeldMailbox,
+  suppressHeldMailbox,
+  updateHeldMailboxSettings,
   upsertPublisherSuppression,
 } from "backend-lib/src/newsletterDelivery";
 import {
@@ -52,6 +57,7 @@ import {
   listPublicationAutomations,
   upsertPublicationAutomation,
 } from "backend-lib/src/publicationAutomations";
+import { listPublisherAudit } from "backend-lib/src/publisherAudit";
 import { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import * as contracts from "isomorphic-lib/src/publications";
 
@@ -130,6 +136,12 @@ async function trackingPublisher(
     }
   }
   return publisher(workspaceId);
+}
+
+function heldMailboxActor(request: FastifyRequest): string {
+  if (request.adminApiKeyId) return `api-key:${request.adminApiKeyId}`;
+  const memberId = request.requestContext.get("member")?.id;
+  return memberId ? `member:${memberId}` : "unknown";
 }
 
 /** Registered identically for browser sessions and scoped workspace bearer keys. */
@@ -726,6 +738,116 @@ export default async function publicationsController(fastify: FastifyInstance) {
           ...body,
           publisherId: await publisher(workspaceId),
         });
+      }),
+  );
+  f.get(
+    "/held-mailboxes",
+    {
+      schema: {
+        ...base,
+        description:
+          "List mailboxes held by an unresolved negative provider receipt (failed, unmatched within one hour, or pending) with masked address, newsletter, reason, held-since time and receipt status.",
+        querystring: contracts.HeldMailboxQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...options } = request.query;
+        return listHeldMailboxes(await publisher(workspaceId), options);
+      }),
+  );
+  f.post(
+    "/held-mailboxes/release",
+    {
+      schema: {
+        ...base,
+        description:
+          "Lift the send fence for one held receipt so queued mail to the mailbox may go out. Marks the receipt resolved by the operator; a still-processing receipt continues to apply its consent change.",
+        body: contracts.HeldMailboxActionRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, receiptId } = request.body;
+        return releaseHeldMailbox({
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          receiptId,
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.post(
+    "/held-mailboxes/suppress",
+    {
+      schema: {
+        ...base,
+        description:
+          "Add a manual publisher suppression for one held receipt's mailbox, ending its queued mail through the suppression check. Marks the receipt resolved by the operator.",
+        body: contracts.HeldMailboxActionRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, receiptId } = request.body;
+        return suppressHeldMailbox({
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          receiptId,
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.get(
+    "/held-mailboxes/settings",
+    {
+      schema: {
+        ...base,
+        description:
+          "Read the workspace default and per-newsletter overrides for automatic handling of held mailboxes. A null newsletter value inherits the workspace default.",
+        querystring: contracts.PublisherQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () =>
+        getHeldMailboxSettings(await publisher(request.query.workspaceId)),
+      ),
+  );
+  f.put(
+    "/held-mailboxes/settings",
+    {
+      schema: {
+        ...base,
+        description:
+          "Set automatic handling of held mailboxes: off (default), suppress after N hours, or release after N hours. Omit newsletterId for the workspace default; with newsletterId, null mode or hours inherits the default.",
+        body: contracts.HeldMailboxSettingsRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...body } = request.body;
+        return updateHeldMailboxSettings({
+          ...body,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.get(
+    "/history",
+    {
+      schema: {
+        ...base,
+        description:
+          "Read the publisher change history, newest first: actor, action, target and previous and next values. Filter by newsletterId or action prefix; page with the before cursor from nextCursor. Never contains mailbox addresses.",
+        querystring: contracts.PublisherHistoryQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...options } = request.query;
+        return listPublisherAudit(
+          await trackingPublisher(request, workspaceId, true),
+          options,
+        );
       }),
   );
   f.get(

@@ -39,6 +39,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAppStorePick } from "../../lib/appStore";
 import useWorkspaceSwitch from "../../lib/useWorkspaceSwitch";
+import { HeldMailboxes, HeldMailboxSettings } from "../workspace/heldMailboxes";
+import { PublisherHistory } from "../workspace/publisherHistory";
 import { useWorkspaceNavigation } from "../workspace/navigation";
 import CreateNewsletterDialog from "./createNewsletterDialog";
 import CreateWorkspaceForm from "./createWorkspaceForm";
@@ -1247,6 +1249,16 @@ export default function PublicationManagement({
                 Pending webhook receipts:{" "}
                 {text(record(data.health).pendingReceipts)}
               </Typography>
+              <Typography color="text.secondary">
+                Failed webhook receipts:{" "}
+                {text(record(data.health).failedReceipts)}
+              </Typography>
+              <HeldMailboxes workspaceId={workspaceId} apiBase={apiBase} />
+              <HeldMailboxSettings
+                workspaceId={workspaceId}
+                apiBase={apiBase}
+              />
+              <PublisherHistory workspaceId={workspaceId} apiBase={apiBase} />
               <DataTable
                 data={record(data.sends).sends ?? data.sends}
                 columns={[

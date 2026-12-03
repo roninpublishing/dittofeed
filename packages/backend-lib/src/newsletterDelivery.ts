@@ -25,17 +25,14 @@ import {
   newsletter,
   publisherSendgridAccount,
   sendingConnection,
-  sendingIp,
   publisherSuppression,
   newsletterSend,
-  sendingIpBudget,
   newsletterSuppression,
   newsletterWebhookReceipt,
   newsletterErasure,
 } from "./db/publisherSchema";
 import logger from "./logger";
-import { verifyTimestampedSignature } from "./crypto";
-import { sendMail, sendgridEventToDF } from "./destinations/sendgrid";
+import { sendgridEventToDF } from "./destinations/sendgrid";
 import {
   NewsletterInfrastructureError,
   resolveNewsletterSelection,
@@ -64,26 +61,32 @@ import {
   EventType,
   InternalEventType,
   MessageTags,
-  MessageSuccess,
   SendgridEvent,
   SubscriptionChange,
 } from "./types";
+import { sendingAdapterFor } from "./sendingAdapters/registry";
+import { reserveCapacity, windowStart } from "./sendingAdapters/capacity";
+import {
+  acceptedTemplate,
+  acceptedVariant,
+  envelopeLane,
+  isEnvelopeV2,
+  neutralMessage,
+  normalizeEnvelope,
+} from "./sendingAdapters/envelope";
+import { submitOutcomeUpdate } from "./sendingAdapters/outcome";
+import { sendgridAdapter } from "./sendingAdapters/sendgrid";
+import {
+  AcceptedMessage,
+  EnvelopeV2,
+  NeutralMessage,
+  StoredEnvelope,
+  WebhookSignatureInput,
+} from "./sendingAdapters/types";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Send = typeof newsletterSend.$inferSelect;
-type AcceptedMessage = Extract<
-  MessageSuccess,
-  { type: InternalEventType.MessageSent }
->;
-type Envelope = {
-  mailData: MailDataRequired;
-  success: AcceptedMessage;
-  tags: Record<string, string>;
-  recipients: string[];
-  subscriptionGroupId?: string;
-  providerPoolName?: string;
-  region: "global" | "eu";
-};
+type Envelope = StoredEnvelope;
 type SuppressionReason =
   | "complaint"
   | "publisher_optout"
@@ -138,6 +141,19 @@ function requireSingleRecipient(mailData: MailDataRequired, recipients: readonly
   if (typeof mailData.html !== "string")
     throw new NewsletterDeliveryError("Email requires an HTML body for open tracking");
 }
+function requireNeutralSingleRecipient(mailData: NeutralMessage, recipients: readonly string[]): void {
+  if (Object.keys(mailData.headers ?? {}).some((key) => /^(to|cc|bcc)$/i.test(key)) ||
+      recipients.length !== 1 ||
+      singleMailbox(mailData.to).toLowerCase() !== singleMailbox(recipients[0]).toLowerCase())
+    throw new NewsletterDeliveryError("Email requires one recipient without CC, BCC or provider personalizations");
+  if (typeof mailData.html !== "string")
+    throw new NewsletterDeliveryError("Email requires an HTML body for open tracking");
+}
+function requireStoredSingleRecipient(envelope: Envelope): void {
+  if (isEnvelopeV2(envelope))
+    requireNeutralSingleRecipient(envelope.mailData, envelope.recipients);
+  else requireSingleRecipient(envelope.mailData, envelope.recipients);
+}
 function openTrackingReady(row: Send, envelope: Envelope): boolean {
   const settings = config();
   if (!settings.enableOpenTracking || !settings.secretKey ||
@@ -145,7 +161,7 @@ function openTrackingReady(row: Send, envelope: Envelope): boolean {
       !row.openTrackingTokenHash || !row.encryptedOpenTrackingToken || !row.openTrackingOrigin)
     return false;
   try {
-    requireSingleRecipient(envelope.mailData, envelope.recipients);
+    requireStoredSingleRecipient(envelope);
     const plaintext = decrypt(row.encryptedOpenTrackingToken);
     if (!plaintext) return false;
     const token = JSON.parse(plaintext) as { id?: unknown; token?: unknown };
@@ -305,150 +321,7 @@ export async function deactivatePublisherSuppression(input: {
   });
 }
 
-export function newsletterCapacityLimits(
-  ip: Pick<
-    typeof sendingIp.$inferSelect,
-    "hourlyLimit" | "dailyLimit" | "warmupStartedAt" | "warmupSchedule"
-  >,
-  now: Date,
-) {
-  let hourly = ip.hourlyLimit;
-  let daily = ip.dailyLimit;
-  if (ip.warmupStartedAt) {
-    const days = Math.floor(
-      (now.getTime() - ip.warmupStartedAt.getTime()) / 86_400_000,
-    );
-    let current: (typeof ip.warmupSchedule)[number] | undefined;
-    for (const step of ip.warmupSchedule) {
-      if (
-        step.afterDays <= days &&
-        (!current || step.afterDays >= current.afterDays)
-      )
-        current = step;
-    }
-    if (!current) return { hourly: 0, daily: 0 };
-    hourly = Math.min(hourly, current.hourlyLimit);
-    daily = Math.min(daily, current.dailyLimit);
-  }
-  return { hourly: Math.max(0, hourly), daily: Math.max(0, daily) };
-}
-function windowStart(now: Date, seconds: number) {
-  return new Date(
-    Math.floor(now.getTime() / (seconds * 1000)) * seconds * 1000,
-  );
-}
-
-/**
- * A provider may choose any candidate. Charge the entire message to every
- * physical budget, never a divided/summed approximation of pool capacity.
- */
-async function reserveCapacity(tx: Tx, row: Send, now: Date): Promise<boolean> {
-  if (!row.candidateIpIds.length || row.recipientCount <= 0) return false;
-  const candidates = await tx
-    .select()
-    .from(sendingIp)
-    .where(
-      and(
-        inArray(sendingIp.id, row.candidateIpIds),
-        eq(sendingIp.accountId, row.accountId),
-        eq(sendingIp.publisherId, row.publisherId),
-      ),
-    );
-  if (candidates.length !== new Set(row.candidateIpIds).size) return false;
-  const canonicalIds = [...new Set(candidates.map((ip) => ip.canonicalIpId))].sort();
-  // All accounts/publishers lock the same roots in the same order.
-  for (const id of canonicalIds) {
-    const [root] = await tx
-      .select()
-      .from(sendingIp)
-      .where(eq(sendingIp.id, id))
-      .for("update");
-    if (!root || root.canonicalIpId !== id) return false;
-  }
-  const verified = await tx
-    .select({ ip: sendingIp, accountRevision: publisherSendgridAccount.revision })
-    .from(sendingIp)
-    .innerJoin(
-      publisherSendgridAccount,
-      and(
-        eq(publisherSendgridAccount.id, sendingIp.accountId),
-        eq(publisherSendgridAccount.publisherId, sendingIp.publisherId),
-      ),
-    )
-    .where(and(
-      inArray(sendingIp.canonicalIpId, canonicalIds),
-      isNotNull(sendingIp.providerVerifiedAt),
-    ));
-  // peer restrictions
-  const peers = verified.map(({ ip }) => ip);
-  // A local claim of an address is not evidence of provider ownership. Draft
-  // aliases cannot constrain other accounts, nor authorize their own sends.
-  if (
-    candidates.some(
-      (ip) =>
-        !verified.some(
-          (peer) =>
-            peer.ip.id === ip.id &&
-            peer.ip.verifiedAccountRevision === peer.accountRevision,
-        ),
-    )
-  )
-    return false;
-  const reservations: { ipId: string; start: Date; seconds: number }[] = [];
-  for (const ipId of canonicalIds) {
-    const physical = peers.filter((ip) => ip.canonicalIpId === ipId);
-    if (!physical.length || physical.some((ip) => ip.status !== "active"))
-      return false;
-    const limits = physical.map((ip) => newsletterCapacityLimits(ip, now));
-    const windows = [
-      { seconds: 3600, limit: Math.min(...limits.map((limit) => limit.hourly)) },
-      { seconds: 86400, limit: Math.min(...limits.map((limit) => limit.daily)) },
-    ];
-    for (const w of windows) {
-      const start = windowStart(now, w.seconds);
-      // A non-accepting retry retains every existing same-window reservation.
-      if (
-        row.reservedAt &&
-        windowStart(row.reservedAt, w.seconds).getTime() === start.getTime()
-      )
-        continue;
-      const [budget] = await tx
-        .select()
-        .from(sendingIpBudget)
-        .where(
-          and(
-            eq(sendingIpBudget.ipId, ipId),
-            eq(sendingIpBudget.windowStart, start),
-            eq(sendingIpBudget.windowSeconds, w.seconds),
-          ),
-        )
-        .limit(1);
-      if ((budget?.reserved ?? 0) + row.recipientCount > w.limit) return false;
-      reservations.push({ ipId, start, seconds: w.seconds });
-    }
-  }
-  // Write only after ALL candidates/windows pass: deferral consumes nothing.
-  for (const reservation of reservations)
-    await tx
-      .insert(sendingIpBudget)
-      .values({
-        ipId: reservation.ipId,
-        windowStart: reservation.start,
-        windowSeconds: reservation.seconds,
-        reserved: row.recipientCount,
-      })
-      .onConflictDoUpdate({
-        target: [
-          sendingIpBudget.ipId,
-          sendingIpBudget.windowStart,
-          sendingIpBudget.windowSeconds,
-        ],
-        set: {
-          reserved: sql`${sendingIpBudget.reserved} + ${row.recipientCount}`,
-        },
-      });
-  return true;
-}
+export { newsletterCapacityLimits } from "./sendingAdapters/capacity";
 
 async function isSuppressed(
   tx: Tx,
@@ -731,18 +604,11 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
         workspaceId: input.workspaceId,
         html: input.mailData.html as string,
       }, tx);
-      // The caller cannot smuggle an IP pool into automatic selection.
-      const { ipPoolName: _callerPool, ...renderedMailData } = input.mailData;
-      const mailData: MailDataRequired = {
-        ...renderedMailData,
-        html: tracking.html,
-        ...(providerPoolName ? { ipPoolName: providerPoolName } : {}),
-        customArgs: { ...input.mailData.customArgs, newsletterSendId: sendId },
-        headers: { ...input.mailData.headers, "X-Message-ID": sendId },
-      };
-      const envelope: Envelope = {
-        mailData,
-        success: input.success,
+      const envelope: EnvelopeV2 = {
+        version: 2,
+        newsletterSendId: sendId,
+        mailData: { ...neutralMessage(input.mailData), html: tracking.html },
+        success: acceptedTemplate(input.success),
         tags: {
           ...input.mailData.customArgs,
           ...input.tags,
@@ -755,8 +621,7 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
           input.subscriptionGroupId ??
           publication.subscriptionGroupId ??
           undefined,
-        providerPoolName,
-        region: account.region,
+        ...(providerPoolName ? { lane: { providerPoolName } } : {}),
       };
       const payload = JSON.stringify(envelope);
       const [created] = await tx
@@ -827,15 +692,18 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
         state: row.state === "unknown" ? "unknown" : "queued",
         nextAttemptAt: row.nextAttemptAt.toISOString(),
       });
+    const [owner] = await db()
+      .select({ provider: publisherSendgridAccount.provider })
+      .from(publisherSendgridAccount)
+      .where(eq(publisherSendgridAccount.id, row.accountId))
+      .limit(1);
+    if (!owner) throw new NewsletterDeliveryError();
+    const adapter = sendingAdapterFor(owner.provider);
     return err({
       type: InternalEventType.MessageFailure,
       variant: {
         type: ChannelType.Email,
-        provider: {
-          type: EmailProviderType.SendGrid,
-          status: 409,
-          body: row.error ?? "Newsletter send suppressed",
-        },
+        provider: adapter.failure(409, row.error ?? "Newsletter send suppressed"),
       },
     });
   } catch (cause) {
@@ -949,7 +817,7 @@ async function attemptNewsletterSend(id: string): Promise<void> {
         connectionRevision: row.connectionRevision,
         selection: row.selection,
         candidateIpIds: row.candidateIpIds,
-        providerPoolName: envelope.providerPoolName,
+        providerPoolName: envelopeLane(envelope).providerPoolName,
       });
     } catch {
       await tx
@@ -971,7 +839,15 @@ async function attemptNewsletterSend(id: string): Promise<void> {
         .where(eq(newsletterSend.id, id));
       return false;
     }
-    if (!(await reserveCapacity(tx, row, admittedAt))) {
+    if (
+      !(await reserveCapacity(
+        tx,
+        sendingAdapterFor(account.provider),
+        row,
+        { account, connection },
+        admittedAt,
+      ))
+    ) {
       await tx
         .update(newsletterSend)
         .set({
@@ -1090,7 +966,7 @@ async function attemptNewsletterSend(id: string): Promise<void> {
         connectionRevision: row.connectionRevision,
         selection: row.selection,
         candidateIpIds: row.candidateIpIds,
-        providerPoolName: envelope.providerPoolName,
+        providerPoolName: envelopeLane(envelope).providerPoolName,
       });
     } catch {
       await tx
@@ -1135,44 +1011,19 @@ async function attemptNewsletterSend(id: string): Promise<void> {
     try {
       const key = decrypt(row.encryptedCredential);
       if (!key) throw new NewsletterDeliveryError();
-      const response = await sendMail({
-        apiKey: key,
-        mailData: envelope.mailData,
-        region: envelope.region,
+      const adapter = sendingAdapterFor(account.provider);
+      const outcome = await adapter.submit({
+        credential: key,
+        request: adapter.buildRequest(normalizeEnvelope(envelope, row.id), {
+          sendId: row.id,
+          lane: envelopeLane(envelope),
+          region: account.region,
+        }),
       });
-      if (response.isOk()) {
-        const accepted = response.value?.statusCode === 202;
-        const providerId = response.value?.headers["x-message-id"];
-        await tx
-          .update(newsletterSend)
-          .set({
-            state: accepted ? "accepted" : "unknown",
-            providerMessageId:
-              typeof providerId === "string"
-                ? providerIdentity(providerId)
-                : null,
-            error: accepted ? null : "Unexpected provider response",
-            updatedAt: new Date(),
-          })
-          .where(eq(newsletterSend.id, id));
-      } else {
-        const code = response.error.code;
-        // Only explicit, non-accepting rate-limit responses can be retried.
-        await tx
-          .update(newsletterSend)
-          .set({
-            state:
-              code === 429
-                ? "queued"
-                : code >= 400 && code < 500 && code !== 408
-                  ? "rejected"
-                  : "unknown",
-            nextAttemptAt: new Date(Date.now() + 60_000),
-            error: `Provider status ${code}`,
-            updatedAt: new Date(),
-          })
-          .where(eq(newsletterSend.id, id));
-      }
+      await tx
+        .update(newsletterSend)
+        .set(submitOutcomeUpdate(outcome))
+        .where(eq(newsletterSend.id, id));
     } catch {
       await tx
         .update(newsletterSend)
@@ -1431,6 +1282,13 @@ async function projectNewsletterAcceptedSends(): Promise<void> {
         .for("update", { skipLocked: true });
       if (!row?.encryptedPayload) return;
       const envelope = unpack<Envelope>(row.encryptedPayload);
+      const [owner] = await tx
+        .select({ provider: publisherSendgridAccount.provider })
+        .from(publisherSendgridAccount)
+        .where(eq(publisherSendgridAccount.id, row.accountId))
+        .limit(1);
+      if (!owner) return;
+      const adapter = sendingAdapterFor(owner.provider);
       await submitBatch(
         {
           workspaceId: row.workspaceId,
@@ -1447,7 +1305,10 @@ async function projectNewsletterAcceptedSends(): Promise<void> {
                 timestamp: row.updatedAt.toISOString(),
                 properties: {
                   ...envelope.tags,
-                  variant: envelope.success.variant,
+                  variant: acceptedVariant(
+                    envelope.success,
+                    adapter.acceptedProvider(row.providerMessageId),
+                  ),
                   newsletterSendId: row.id,
                   sendingIpId: row.ipId,
                   sendingPoolId: row.poolId,
@@ -1472,40 +1333,10 @@ async function projectNewsletterAcceptedSends(): Promise<void> {
   }
 }
 
-export function verifyNewsletterWebhookSignature(input: {
-  rawBody: Buffer;
-  signature: string;
-  timestamp: string;
-  keys: { key: string; validUntil?: string }[];
-  now?: number;
-}): boolean {
-  const now = input.now ?? Date.now();
-  if (
-    !/^\d+$/.test(input.timestamp) ||
-    Math.abs(now - Number(input.timestamp) * 1000) > 300_000
-  )
-    return false;
-  return input.keys.some((entry) => {
-    if (
-      entry.validUntil &&
-      (!Number.isFinite(Date.parse(entry.validUntil)) ||
-        Date.parse(entry.validUntil) < now)
-    )
-      return false;
-    const publicKey = entry.key.includes("BEGIN PUBLIC KEY")
-      ? entry.key
-      : `-----BEGIN PUBLIC KEY-----\n${entry.key}\n-----END PUBLIC KEY-----`;
-    try {
-      return verifyTimestampedSignature({
-        signature: input.signature,
-        timestamp: input.timestamp,
-        payload: input.rawBody,
-        publicKey,
-      });
-    } catch {
-      return false;
-    }
-  });
+export function verifyNewsletterWebhookSignature(
+  input: WebhookSignatureInput,
+): boolean {
+  return sendgridAdapter.inbound.verify(input);
 }
 
 type CallbackEvent = Record<string, unknown> & {

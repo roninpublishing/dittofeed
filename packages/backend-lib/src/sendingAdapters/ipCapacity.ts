@@ -1,0 +1,147 @@
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+
+import {
+  publisherSendgridAccount,
+  sendingIp,
+  sendingIpBudget,
+} from "../db/publisherSchema";
+import { newsletterCapacityLimits, windowStart } from "./capacity";
+import { CapacityScope, Send } from "./types";
+
+/**
+ * A provider may choose any candidate. Charge the entire message to every
+ * physical budget, never a divided/summed approximation of pool capacity.
+ */
+export function ipCapacityScope(row: Send): CapacityScope {
+  return {
+    kind: "ip",
+    async check(tx, now) {
+      if (!row.candidateIpIds.length || row.recipientCount <= 0) return null;
+      const candidates = await tx
+        .select()
+        .from(sendingIp)
+        .where(
+          and(
+            inArray(sendingIp.id, row.candidateIpIds),
+            eq(sendingIp.accountId, row.accountId),
+            eq(sendingIp.publisherId, row.publisherId),
+          ),
+        );
+      if (candidates.length !== new Set(row.candidateIpIds).size) return null;
+      const canonicalIds = [
+        ...new Set(candidates.map((ip) => ip.canonicalIpId)),
+      ].sort();
+      // All accounts/publishers lock the same roots in the same order.
+      for (const id of canonicalIds) {
+        // eslint-disable-next-line no-await-in-loop
+        const [root] = await tx
+          .select()
+          .from(sendingIp)
+          .where(eq(sendingIp.id, id))
+          .for("update");
+        if (!root || root.canonicalIpId !== id) return null;
+      }
+      const verified = await tx
+        .select({
+          ip: sendingIp,
+          accountRevision: publisherSendgridAccount.revision,
+        })
+        .from(sendingIp)
+        .innerJoin(
+          publisherSendgridAccount,
+          and(
+            eq(publisherSendgridAccount.id, sendingIp.accountId),
+            eq(publisherSendgridAccount.publisherId, sendingIp.publisherId),
+          ),
+        )
+        .where(
+          and(
+            inArray(sendingIp.canonicalIpId, canonicalIds),
+            isNotNull(sendingIp.providerVerifiedAt),
+          ),
+        );
+      // peer restrictions
+      const peers = verified.map(({ ip }) => ip);
+      // A local claim of an address is not evidence of provider ownership. Draft
+      // aliases cannot constrain other accounts, nor authorize their own sends.
+      if (
+        candidates.some(
+          (ip) =>
+            !verified.some(
+              (peer) =>
+                peer.ip.id === ip.id &&
+                peer.ip.verifiedAccountRevision === peer.accountRevision,
+            ),
+        )
+      )
+        return null;
+      const reservations: { ipId: string; start: Date; seconds: number }[] = [];
+      for (const ipId of canonicalIds) {
+        const physical = peers.filter((ip) => ip.canonicalIpId === ipId);
+        if (!physical.length || physical.some((ip) => ip.status !== "active"))
+          return null;
+        const limits = physical.map((ip) => newsletterCapacityLimits(ip, now));
+        const windows = [
+          {
+            seconds: 3600,
+            limit: Math.min(...limits.map((limit) => limit.hourly)),
+          },
+          {
+            seconds: 86400,
+            limit: Math.min(...limits.map((limit) => limit.daily)),
+          },
+        ];
+        for (const w of windows) {
+          const start = windowStart(now, w.seconds);
+          // A non-accepting retry retains every existing same-window reservation.
+          if (
+            row.reservedAt &&
+            windowStart(row.reservedAt, w.seconds).getTime() === start.getTime()
+          )
+            continue;
+          // eslint-disable-next-line no-await-in-loop
+          const [budget] = await tx
+            .select()
+            .from(sendingIpBudget)
+            .where(
+              and(
+                eq(sendingIpBudget.ipId, ipId),
+                eq(sendingIpBudget.windowStart, start),
+                eq(sendingIpBudget.windowSeconds, w.seconds),
+              ),
+            )
+            .limit(1);
+          if ((budget?.reserved ?? 0) + row.recipientCount > w.limit)
+            return null;
+          reservations.push({ ipId, start, seconds: w.seconds });
+        }
+      }
+      // Write only after ALL candidates/windows pass: deferral consumes nothing.
+      return {
+        async commit(writer) {
+          for (const reservation of reservations) {
+            // eslint-disable-next-line no-await-in-loop
+            await writer
+              .insert(sendingIpBudget)
+              .values({
+                ipId: reservation.ipId,
+                windowStart: reservation.start,
+                windowSeconds: reservation.seconds,
+                reserved: row.recipientCount,
+              })
+              .onConflictDoUpdate({
+                target: [
+                  sendingIpBudget.ipId,
+                  sendingIpBudget.windowStart,
+                  sendingIpBudget.windowSeconds,
+                ],
+                set: {
+                  reserved: sql`${sendingIpBudget.reserved} + ${row.recipientCount}`,
+                },
+              });
+          }
+        },
+      };
+    },
+  };
+}

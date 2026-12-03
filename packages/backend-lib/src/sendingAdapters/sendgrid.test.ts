@@ -108,13 +108,13 @@ describe("sendgrid adapter submit", () => {
       "401",
       err({ code: 401 }),
       { kind: "refused_truck", status: 401 },
-      { state: "rejected", error: "Provider status 401" },
+      { state: "queued", error: "Provider status 401" },
     ],
     [
       "403",
       err({ code: 403 }),
       { kind: "refused_scope", status: 403 },
-      { state: "rejected", error: "Provider status 403" },
+      { state: "queued", error: "Provider status 403" },
     ],
     ...[400, 404, 413, 422].map(
       (status): [string, unknown, SubmitOutcome, object] => [
@@ -152,16 +152,23 @@ describe("sendgrid adapter submit", () => {
     },
   );
 
-  it("schedules the same 60 second retry for every non-accepted class except uncertain", () => {
+  it("requeues the failover classes at once and schedules the 60 second retry for the other non-accepted classes", () => {
     const retry = new Date(NOW.getTime() + 60_000);
-    const outcomes: SubmitOutcome[] = [
+    const failover: SubmitOutcome[] = [
       { kind: "rate_limited", status: 429 },
       { kind: "refused_truck", status: 401 },
       { kind: "refused_scope", status: 403 },
+    ];
+    for (const outcome of failover)
+      expect(submitOutcomeUpdate(outcome, NOW)).toMatchObject({
+        state: "queued",
+        nextAttemptAt: NOW,
+      });
+    const delayed: SubmitOutcome[] = [
       { kind: "rejected_message", status: 400 },
       { kind: "unknown", reason: "provider_status", status: 502 },
     ];
-    for (const outcome of outcomes)
+    for (const outcome of delayed)
       expect(submitOutcomeUpdate(outcome, NOW).nextAttemptAt).toEqual(retry);
     expect(
       submitOutcomeUpdate({ kind: "unknown", reason: "uncertain" }, NOW),

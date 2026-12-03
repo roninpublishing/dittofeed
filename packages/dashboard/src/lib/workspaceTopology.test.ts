@@ -15,19 +15,13 @@ const ip = {
 };
 
 describe("workspace organizational hierarchy", () => {
-  it("keeps newsletters independent even when a sending default exists", () => {
+  it("keeps newsletters independent of ESP accounts and IPs", () => {
     const topology = workspaceTopology(
       "root",
       "RONIN",
       {
         accounts: [account],
         ips: [ip],
-        defaults: [
-          {
-            newsletterId: "newsletter-a",
-            selection: { accountId: account.id, mode: "ip", ipId: ip.id },
-          },
-        ],
       },
       [{ workspaceId: "newsletter-a", name: "Newsletter A" }],
     );
@@ -150,9 +144,6 @@ it("places sending and historical tracking domains below their actual owners", (
   const infrastructure = {
     accounts: [{ ...account, senderDomains: ["same.example"] }],
     ips: [ip],
-    defaults: [
-      { newsletterId: "newsletter-a", selection: { accountId: account.id } },
-    ],
   };
   const newsletters = [
     { workspaceId: "newsletter-a", name: "Newsletter A" },

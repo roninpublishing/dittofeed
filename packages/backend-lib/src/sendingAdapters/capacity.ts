@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 
 import {
   AttemptCharge,
+  newsletterCapacityUsage,
   sendingIp,
   sendingIpBudget,
 } from "../db/publisherSchema";
@@ -86,6 +87,21 @@ export async function releaseCharges(
           eq(sendingIpBudget.ipId, charge.scopeKey),
           eq(sendingIpBudget.windowStart, new Date(charge.windowStart)),
           eq(sendingIpBudget.windowSeconds, charge.windowSeconds),
+        ),
+      );
+    if (!charge.newsletterId) continue;
+    // eslint-disable-next-line no-await-in-loop
+    await tx
+      .update(newsletterCapacityUsage)
+      .set({
+        reserved: sql`greatest(${newsletterCapacityUsage.reserved} - ${charge.amount}, 0)`,
+      })
+      .where(
+        and(
+          eq(newsletterCapacityUsage.newsletterId, charge.newsletterId),
+          eq(newsletterCapacityUsage.ipId, charge.scopeKey),
+          eq(newsletterCapacityUsage.windowStart, new Date(charge.windowStart)),
+          eq(newsletterCapacityUsage.windowSeconds, charge.windowSeconds),
         ),
       );
   }

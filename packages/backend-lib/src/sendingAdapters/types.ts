@@ -125,6 +125,7 @@ export interface RoutedSend {
   recipientCount: number;
   accountId: string;
   candidateIpIds: string[];
+  share?: { newsletterId: string; percent: number };
 }
 
 export interface WebhookSignatureInput {

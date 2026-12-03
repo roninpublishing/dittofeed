@@ -9,3 +9,7 @@ const adapters: Record<SendingProviderKind, SendingAdapter> = {
 export function sendingAdapterFor(kind: SendingProviderKind): SendingAdapter {
   return adapters[kind];
 }
+
+export function isSendingProvider(value: string): value is SendingProviderKind {
+  return Object.hasOwn(adapters, value);
+}

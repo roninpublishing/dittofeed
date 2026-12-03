@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 
 import {
+  newsletterCapacityUsage,
   publisherSendgridAccount,
   sendingIp,
   sendingIpBudget,
@@ -75,7 +76,12 @@ export function ipCapacityScope(row: RoutedSend): CapacityScope {
         )
       )
         return null;
-      const reservations: { ipId: string; start: Date; seconds: number }[] = [];
+      const reservations: {
+        ipId: string;
+        start: Date;
+        seconds: number;
+        counted: boolean;
+      }[] = [];
       for (const ipId of canonicalIds) {
         const physical = peers.filter((ip) => ip.canonicalIpId === ipId);
         if (!physical.length || physical.some((ip) => ip.status !== "active"))
@@ -117,7 +123,26 @@ export function ipCapacityScope(row: RoutedSend): CapacityScope {
             .limit(1);
           if ((budget?.reserved ?? 0) + row.recipientCount > w.limit)
             return null;
-          reservations.push({ ipId, start, seconds: w.seconds });
+          // newsletter share
+          const counted = !!row.share && row.share.percent < 100;
+          if (counted && row.share) {
+            // eslint-disable-next-line no-await-in-loop
+            const [usage] = await tx
+              .select()
+              .from(newsletterCapacityUsage)
+              .where(
+                and(
+                  eq(newsletterCapacityUsage.newsletterId, row.share.newsletterId),
+                  eq(newsletterCapacityUsage.ipId, ipId),
+                  eq(newsletterCapacityUsage.windowStart, start),
+                  eq(newsletterCapacityUsage.windowSeconds, w.seconds),
+                ),
+              )
+              .limit(1);
+            const cap = Math.ceil((w.limit * row.share.percent) / 100);
+            if ((usage?.reserved ?? 0) + row.recipientCount > cap) return null;
+          }
+          reservations.push({ ipId, start, seconds: w.seconds, counted });
         }
       }
       // Write only after ALL candidates/windows pass: deferral consumes nothing.
@@ -128,6 +153,9 @@ export function ipCapacityScope(row: RoutedSend): CapacityScope {
           windowStart: reservation.start.toISOString(),
           windowSeconds: reservation.seconds,
           amount: row.recipientCount,
+          ...(reservation.counted && row.share
+            ? { newsletterId: row.share.newsletterId }
+            : {}),
         })),
         async commit(writer) {
           for (const reservation of reservations) {
@@ -148,6 +176,28 @@ export function ipCapacityScope(row: RoutedSend): CapacityScope {
                 ],
                 set: {
                   reserved: sql`${sendingIpBudget.reserved} + ${row.recipientCount}`,
+                },
+              });
+            if (!reservation.counted || !row.share) continue;
+            // eslint-disable-next-line no-await-in-loop
+            await writer
+              .insert(newsletterCapacityUsage)
+              .values({
+                newsletterId: row.share.newsletterId,
+                ipId: reservation.ipId,
+                windowStart: reservation.start,
+                windowSeconds: reservation.seconds,
+                reserved: row.recipientCount,
+              })
+              .onConflictDoUpdate({
+                target: [
+                  newsletterCapacityUsage.newsletterId,
+                  newsletterCapacityUsage.ipId,
+                  newsletterCapacityUsage.windowStart,
+                  newsletterCapacityUsage.windowSeconds,
+                ],
+                set: {
+                  reserved: sql`${newsletterCapacityUsage.reserved} + ${row.recipientCount}`,
                 },
               });
           }

@@ -35,6 +35,7 @@ import Link from "./navigation";
 const AccountEditor = dynamic(() => import("./accountEditor"));
 const AccountOperations = dynamic(() => import("./accountOperations"));
 const AccountActivity = dynamic(() => import("./accountActivity"));
+const RoutingEditor = dynamic(() => import("./routingEditor"));
 
 type Section = "overview" | "configuration" | "ips" | "pools" | "activity";
 
@@ -559,6 +560,12 @@ function EspAccountsContent(props: InfrastructureProps) {
               ),
           },
         ]}
+      />
+      <RoutingEditor
+        workspaceId={workspaceId}
+        apiBase={apiBase}
+        infrastructure={infrastructure}
+        onComplete={onComplete}
       />
       {creating && (
         <AccountEditor

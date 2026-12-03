@@ -6,6 +6,7 @@ import {
   listHeldMailboxes,
   listNewsletterSends,
   listPublisherSuppressions,
+  newsletterMailboxHash,
   releaseHeldMailbox,
   suppressHeldMailbox,
   updateHeldMailboxSettings,
@@ -22,7 +23,6 @@ import {
   reconcileSendgridDomain,
   reconcileSendgridPool,
   reconcileSendgridWebhook,
-  upsertNewsletterDefault,
   upsertPoolBinding,
   upsertSendingIp,
   upsertSendingPool,
@@ -58,6 +58,15 @@ import {
   upsertPublicationAutomation,
 } from "backend-lib/src/publicationAutomations";
 import { listPublisherAudit } from "backend-lib/src/publisherAudit";
+import {
+  getFairnessSettings,
+  putFairnessSettings,
+} from "backend-lib/src/routing/fairness";
+import { previewRoute } from "backend-lib/src/routing/select";
+import {
+  getRoutingPolicies,
+  putRoutingPolicy,
+} from "backend-lib/src/routing/store";
 import { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import * as contracts from "isomorphic-lib/src/publications";
 
@@ -632,22 +641,86 @@ export default async function publicationsController(fastify: FastifyInstance) {
         });
       }),
   );
-  f.put(
-    "/infrastructure/defaults",
+  f.get(
+    "/infrastructure/routing",
     {
       schema: {
         ...base,
         description:
-          "Save or clear an optional newsletter send prefill. Explicit per-send choices override it; existing attempts are immutable.",
-        body: contracts.NewsletterDefaultRequest,
+          "Read the workspace default routing policy, the optional newsletter override with its effective entries and where each came from, and the fairness settings. An entry is an ESP account plus a lane (automatic, one pool or one IP).",
+        querystring: contracts.RoutingQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const publisherId = await publisher(request.query.workspaceId);
+        const input = { publisherId, newsletterId: request.query.newsletterId };
+        return {
+          ...(await getRoutingPolicies(input)),
+          fairness: await getFairnessSettings(input),
+        };
+      }),
+  );
+  f.put(
+    "/infrastructure/routing",
+    {
+      schema: {
+        ...base,
+        description:
+          "Replace the workspace default routing policy, or with newsletterId that newsletter's override (inherit, exclude, replace, tier and weight overrides per entry). Selection is by priority tier, then weighted rendezvous hashing per recipient; a send-level pin wins over both. Audited; never sends mail.",
+        body: contracts.RoutingPolicyRequest,
       },
     },
     async (request, reply) =>
       respond(reply, async () => {
         const { workspaceId, ...body } = request.body;
-        return upsertNewsletterDefault({
+        return putRoutingPolicy({
           ...body,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.post(
+    "/infrastructure/routing/preview",
+    {
+      schema: {
+        ...base,
+        description:
+          "Rank the effective routes for a newsletter, optionally for one mailbox (hashed server-side, never stored or returned), with the reason each route is unavailable. Local reads only: no provider call, no reservation, no send.",
+        body: contracts.RoutingPreviewRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, mailbox, mailboxHash, ...body } = request.body;
+        return previewRoute({
+          ...body,
+          mailboxHash: mailbox ? newsletterMailboxHash(mailbox) : mailboxHash,
           publisherId: await publisher(workspaceId),
+        });
+      }),
+  );
+  f.put(
+    "/infrastructure/routing/fairness",
+    {
+      schema: {
+        ...base,
+        description:
+          "Set optional fairness across newsletters sharing capacity: a per-newsletter capacity share (percent of each IP window) and a claim priority (lower first). Off by default, which is first come, first served. Omit newsletterId for the workspace setting, which needs enabled, share and priority; with newsletterId, an omitted field inherits. Audited.",
+        body: contracts.RoutingFairnessRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, enabled, share, priority, ...body } = request.body;
+        return putFairnessSettings({
+          ...body,
+          enabled: enabled ?? null,
+          share: share ?? null,
+          priority: priority ?? null,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
         });
       }),
   );

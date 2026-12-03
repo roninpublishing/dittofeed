@@ -183,6 +183,13 @@
       "when": 1795651700000,
       "tag": "0025_send_attempt_ledger",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795651800000,
+      "tag": "0026_routing_policy",
+      "breakpoints": true
     }
   ]
 }

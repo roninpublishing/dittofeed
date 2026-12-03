@@ -8,8 +8,8 @@ One installation contains workspaces, each with independent newsletters. Interna
 
 **ESP accounts** are independent workspace resources. Multiple SendGrid account
 instances can coexist; newsletters require no account, IP or pool to exist.
-IPs/pools belong to the relevant provider account, not a newsletter. Optional
-newsletter defaults prefill sending choices and can be overridden for each send.
+IPs/pools belong to the relevant provider account, not a newsletter. A routing
+policy chooses the account and lane at claim time and can be pinned for one send.
 
 The workspace dashboard is `/dashboard/workspace`. Its left sidebar contains
 Overview, Newsletters, ESP accounts, Domains, Dedicated IPs, Shared IPs, Subscribers,
@@ -78,14 +78,17 @@ Read-only keys can inspect registry/reporting and search contacts. Management-ke
 | `POST /adopt` | Adopt an already-owned child workspace; reject foreign roots. Select its existing email subscription group explicitly if ambiguous. No contacts are copied. |
 | `GET /overview` | Combined publication-local contacts/subscriptions and matched-mailbox counts. |
 | `POST /contacts/search`, `POST /contacts/operations` | Scoped search and explicit subscribe/unsubscribe operations. Cross-publication operations require composite targets; no implicit all-contact edit. |
-| `GET /infrastructure` | Redacted accounts, connections, IPs, pools, memberships, bindings and defaults. |
+| `GET /infrastructure` | Redacted accounts, connections, IPs, pools, memberships and bindings. |
 | `PUT /infrastructure/accounts` | Create/edit independent ESP account instances and encrypted credentials. |
 | `POST /infrastructure/accounts/inspect` | Read-only inspection of an account's existing provider resources. |
 | `POST /infrastructure/connections/inspect` | Inspect the account-owned sending connection. |
 | `POST /infrastructure/domains`, `POST /infrastructure/senders`, `POST /infrastructure/webhooks` | Reconcile authentication/DNS, verified sender identities and signed connection callbacks. Sender verification email is a separate explicit action. |
 | `PUT /infrastructure/ips`, `PUT /infrastructure/pools` | Register already-owned physical IPs and independent logical pools. No purchases occur. |
 | `PUT /infrastructure/pool-bindings`, `POST /infrastructure/pool-bindings/reconcile` | Bind/verify account-scoped provider pool names and reconcile provider pools behind the write gate. |
-| `PUT /infrastructure/defaults`, `GET /sending-options` | Optional newsletter preferences and supported send-time choices. |
+| `GET /infrastructure/routing`, `PUT /infrastructure/routing` | Read or replace the workspace default routing policy, or with `newsletterId` that newsletter's override. Read returns the effective entries and where each came from, plus the fairness settings. Replaces `PUT /infrastructure/defaults`, which no longer exists. |
+| `POST /infrastructure/routing/preview` | Rank a newsletter's effective routes, optionally for one `mailbox` or `mailboxHash`, with skip reasons. Read grant; no provider call. |
+| `PUT /infrastructure/routing/fairness` | Set the optional per-newsletter capacity share and claim priority, as a workspace setting with newsletter overrides. |
+| `GET /sending-options` | Supported send-time choices and whether the newsletter has any routing (`routed`). |
 | `POST /infrastructure/ip-reassignment` | Explicit, separately gated provider assignment with `confirm:true`; never an automatic purchase. |
 | `GET /suppressions`, `POST /suppressions/search`, `PUT /suppressions`, `POST /suppressions/deactivate` | List/search workspace mailbox blocks and explicitly deactivate them. Newsletter resubscription cannot clear these blocks. |
 | `GET /automations`, `PUT /automations`, `DELETE /automations`, `GET /automations/actions` | Configure/retire audited cross-publication rules and inspect outcomes. Retirement retains history. |
@@ -171,13 +174,29 @@ conservatively reserves every potential physical IP, not their summed capacity.
 Aliases share a canonical physical budget. Draft/unverified aliases cannot change
 another verified account's admission policy.
 
+## Routing
+
+A routing entry is an ESP account plus a lane: **Automatic**, one **Shared IP pool** or one **Dedicated IP via pool**. One account may appear several times in a policy with different lanes, tiers and weights. Each entry has a tier (0 to 100, lower first, default 0) and a weight (1 to 1000, default 1).
+
+Policies resolve from the widest scope to the narrowest, and the narrower level wins: the **workspace default**, then a **newsletter override**, then a send-level pin (`espSelection`, one entry and one attempt). A newsletter override may inherit, exclude an inherited entry, override only the tier or weight of an inherited entry, add entries, or replace everything inherited. Campaigns float: the effective policy is evaluated at every claim, and a pin stays available when an operator wants one.
+
+Selection is by priority tier, then weighted rendezvous hashing inside the tier on the workspace and the recipient mailbox hash. A contact keeps the same route in every newsletter whose eligible entries overlap, a lost route moves only its contacts and spreads them over the survivors, and no per-contact route is stored. `stickiness: none` hashes on the send instead.
+
+A route is available when the release gate is open, its account authorizes the From domain or address, the chosen route passes the live provider check, and it has capacity headroom. Candidates are walked in rank order. Each reservation runs in a savepoint, so locks taken for a candidate without headroom are released before the next candidate is tried. A send with no available route waits (error `No available route`) and the 24 hour expiry stays terminal.
+
+Failover happens only before submission or after a definite non-acceptance: a rate limit (429), a rejected credential (401) or a refused sender (403). Never after an unknown outcome, never for a message rejection or a provider recipient suppression. A send opens at most `maxTruckAttempts` distinct accounts (default 3; override per policy, 1 to 10); once reached it waits for the accounts it already tried. An account that refused a send is excluded for that send for 60 seconds after a 429 and 5 minutes after a 401 or 403.
+
+Fairness is optional and off by default, which is first come, first served by queue time. When on, a newsletter may use at most its **share** (1 to 100 percent, 100 is no cap) of each IP window, tracked per newsletter, and claim order inside the workspace follows the newsletter **priority** (0 to 100, lower first, default 50). The workspace setting can be overridden per newsletter; an omitted field inherits. Fairness never changes which route is chosen.
+
+Every routing and fairness change is recorded in the workspace change history (`routing.policy.update`, `routing.fairness.update`) in the same transaction. Changing routing needs the write grant and, for sessions, Admin or Workspace Manager; reading and previewing need the read grant. A preview ranks the routes for a newsletter and optionally one mailbox (hashed on the server, never stored or returned) with the reason each is unavailable. It makes no provider call and reserves nothing.
+
 ## Admission, queuing and uncertainty
 
 Every opted-in newsletter email path—broadcast, journey, API and actual test email—uses central durable admission after native personalization and tracking preparation. Shared hourly/daily windows and configured warm-up stages are enforced by physical-IP reservations across newsletters and workers, counting To/CC/BCC copies. Newsletter or pool names are not separate capacity budgets. Tests are real email if submitted; workspace suppression and release gates still apply.
 
 The initial result is `DFInternalMessageQueued`, not `DFInternalMessageSent`. A registered worker submits eligible mail and emits native MessageSent only after acceptance. Journey nodes wait for acceptance before advancing; broadcasts do not report completion while their queue is unsettled. Unknown provider acceptance requires review and never authorizes a blind resend. Paused/cancelled campaign state, subscription changes, erasure, expiry and workspace blocks are rechecked before submission. Pausing a newsletter, its workspace, a broadcast or a journey defers queued mail without cancelling it, and resuming lets it send; cancellation, unsubscribe, suppression, erasure and the 24-hour expiry remain terminal, and the expiry keeps running while paused. Accepted mail cannot be recalled by a local cancellation.
 
-Enqueue stores the rendered payload and an optional explicit pin; it chooses no ESP account. A claim picks the pinned account or, without a pin, the newsletter's current default, then records an attempt with the account/connection revisions, credential copy, selection, potential IPs and capacity reservation. Changing a default retargets queued mail that has not been claimed; an explicit pin routes only to its account. A provider refusal such as a rate limit, or a release before the provider call (closed gate, pause, failed verification or an advanced capacity window), ends the attempt and returns the send to the queue; a release gives its reservation back and a rate-limited attempt keeps it. A reported actual IP is separate from the selected pool; unknown stays unknown. Unknown acceptance never authorizes automatic provider failover. Queued mail with no claimed account is reported as Unrouted. SendGrid acceptance is neither delivery nor human engagement. Limits govern API admission, not subsequent SMTP timing, and cannot cover traffic sent outside these controls.
+Enqueue stores the rendered payload and an optional explicit pin; it chooses no ESP account and fails fast only when no route can ever work (`esp_selection_required` for an empty policy, `no_route_for_sender` when no routed account authorizes the From). A claim resolves the effective routing policy, picks a route (see Routing), then records an attempt with the account/connection revisions, credential copy, selection, potential IPs, the candidates considered with their skip reasons (at most 20, no contact data) and the capacity reservation. Changing a policy retargets queued mail that has not been claimed; an explicit pin routes only to its account. A rate limit (429), a rejected credential (401) or a refused sender (403) ends the attempt as refused and returns the send to the queue immediately with that account excluded for the send until its deferral ends, so the next claim can use another route. A release before the provider call (closed gate, pause, failed verification or an advanced capacity window) also returns the send to the queue. A release and a 401 or 403 give the reservation back, a message rejection (400, 413, 422) gives it back and ends the send, and a rate-limited attempt keeps it. A reported actual IP is separate from the selected pool; unknown stays unknown. Unknown acceptance never authorizes automatic provider failover, and neither does a message rejection or a provider recipient suppression. Queued mail with no claimed account is reported as Unrouted. SendGrid acceptance is neither delivery nor human engagement. Limits govern API admission, not subsequent SMTP timing, and cannot cover traffic sent outside these controls.
 
 ## Suppression, callbacks and engagement
 

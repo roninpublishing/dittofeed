@@ -5,6 +5,7 @@ import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import { err, ok } from "neverthrow";
 
 import { installNewsletterSecretFixture } from "../test/newsletterSecretFixture";
+import { setDefaultRoute } from "../test/routingFixture";
 import * as batch from "./apps/batch";
 import config from "./config";
 import { db } from "./db";
@@ -121,12 +122,11 @@ describe("send attempt ledger", () => {
       providerPoolName: "physical-attempt-pool",
     });
     await db().insert(tables.sendingPoolIp).values({ poolId, ipId: ipIds[0]! });
-    await db()
-      .insert(tables.newsletterDefault)
-      .values({
-        newsletterId,
-        selection: { accountId: accountIds[0]!, mode: "pool", poolId },
-      });
+    await setDefaultRoute(newsletterId, {
+      accountId: accountIds[0]!,
+      mode: "pool",
+      poolId,
+    });
     jest.spyOn(infrastructure, "resolveNewsletterSelection");
     jest
       .spyOn(infrastructure, "verifyPinnedNewsletterSelection")
@@ -151,6 +151,9 @@ describe("send attempt ledger", () => {
     await db()
       .delete(tables.newsletterSend)
       .where(eq(tables.newsletterSend.publisherId, publisherId));
+    await db()
+      .delete(tables.routingPolicy)
+      .where(eq(tables.routingPolicy.publisherId, publisherId));
     await db()
       .delete(tables.sendingPool)
       .where(inArray(tables.sendingPool.accountId, accountIds));
@@ -234,6 +237,10 @@ describe("send attempt ledger", () => {
   }
   async function makeDue(id: string) {
     await db()
+      .update(tables.newsletterSendAttempt)
+      .set({ deferUntil: null })
+      .where(eq(tables.newsletterSendAttempt.sendId, id));
+    await db()
       .update(tables.newsletterSend)
       .set({ nextAttemptAt: new Date(0) })
       .where(eq(tables.newsletterSend.id, id));
@@ -314,7 +321,7 @@ describe("send attempt ledger", () => {
       failoverClass: "accepted",
       providerStatus: 202,
       providerMessageId: done.providerMessageId,
-      routeDecision: { source: "default", chosenAccountId: accountIds[0] },
+      routeDecision: { source: "policy", chosenAccountId: accountIds[0] },
     });
     expect(attempt!.id).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
@@ -388,13 +395,14 @@ describe("send attempt ledger", () => {
     expect(await attempts(sendId)).toHaveLength(1);
   });
 
-  it("releases the reservation when a credential refusal ends the attempt", async () => {
+  it("fails over from a credential refusal: reservation released, send unrouted and queued, truck excluded", async () => {
     provider.mockResolvedValue(err({ code: 401 }));
     const sendId = await queued();
     await drainNewsletterSends();
     expect(await sendRow(sendId)).toMatchObject({
-      state: "rejected",
-      accountId: accountIds[0],
+      ...unrouted,
+      state: "queued",
+      error: "Provider status 401",
     });
     const [attempt] = await attempts(sendId);
     expect(attempt).toMatchObject({
@@ -402,6 +410,7 @@ describe("send attempt ledger", () => {
       failoverClass: "refused_truck",
       providerStatus: 401,
     });
+    expect(attempt!.deferUntil).not.toBeNull();
     expect((await budgets()).map((row) => row.reserved)).toEqual([0, 0]);
   });
 
@@ -591,9 +600,7 @@ describe("send attempt ledger", () => {
     expect(message((await enqueue({ espSelection: null })).result)).toBe(
       "esp_selection_required",
     );
-    await db()
-      .delete(tables.newsletterDefault)
-      .where(eq(tables.newsletterDefault.newsletterId, newsletterId));
+    await setDefaultRoute(newsletterId, null);
     expect(message((await enqueue()).result)).toBe("esp_selection_required");
     expect(
       message(
@@ -618,10 +625,10 @@ describe("send attempt ledger", () => {
       espSelection: { accountId: accountIds[0]!, mode: "automatic" },
     });
     const unpinned = await queued();
-    await db()
-      .update(tables.newsletterDefault)
-      .set({ selection: { accountId: accountIds[1]!, mode: "automatic" } })
-      .where(eq(tables.newsletterDefault.newsletterId, newsletterId));
+    await setDefaultRoute(newsletterId, {
+      accountId: accountIds[1]!,
+      mode: "automatic",
+    });
     await drainNewsletterSends();
 
     expect(await sendRow(pinnedToFirst)).toMatchObject({
@@ -640,7 +647,7 @@ describe("send attempt ledger", () => {
     });
     expect(floatAttempt).toMatchObject({
       accountId: accountIds[1],
-      routeDecision: { source: "default" },
+      routeDecision: { source: "policy" },
     });
     expect(provider.mock.calls.map(([call]) => call.apiKey).sort()).toEqual([
       "restricted-key-0",

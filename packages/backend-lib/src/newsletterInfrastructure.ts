@@ -6,7 +6,6 @@ import { isIP } from "net";
 import { db } from "./db";
 import {
   newsletter,
-  newsletterDefault,
   publisher,
   publisherSendgridAccount,
   sendingConnection,
@@ -31,6 +30,9 @@ import {
   SendgridWebhook,
   webhookIsReady,
 } from "./newsletterSendgrid";
+import { orderEntries, selectionOf } from "./routing/policy";
+// eslint-disable-next-line import/no-cycle
+import { loadEffectivePolicy } from "./routing/store";
 
 export { NewsletterInfrastructureError } from "./newsletterSendgrid";
 
@@ -341,7 +343,7 @@ export function publicSendingConnection(connection: Connection) {
 
 export async function getSendingInfrastructure(publisherId: string) {
   await requirePublisher(publisherId);
-  const [accounts, connections, ips, pools, memberships, bindings, defaults] =
+  const [accounts, connections, ips, pools, memberships, bindings] =
     await Promise.all([
       db()
         .select()
@@ -377,17 +379,6 @@ export async function getSendingInfrastructure(publisherId: string) {
           eq(sendingConnection.id, sendingPoolBinding.connectionId),
         )
         .where(eq(sendingConnection.publisherId, publisherId)),
-      db()
-        .select({
-          newsletterId: newsletter.workspaceId,
-          selection: newsletterDefault.selection,
-        })
-        .from(newsletter)
-        .leftJoin(
-          newsletterDefault,
-          eq(newsletter.workspaceId, newsletterDefault.newsletterId),
-        )
-        .where(eq(newsletter.publisherId, publisherId)),
     ]);
   return {
     accounts: accounts.map((account) =>
@@ -401,7 +392,6 @@ export async function getSendingInfrastructure(publisherId: string) {
     pools,
     memberships,
     bindings,
-    defaults,
   };
 }
 
@@ -1332,7 +1322,7 @@ export async function upsertPoolBinding(input: PoolBindingInput) {
     .returning();
   return binding!;
 }
-async function selectionResources(
+export async function selectionResources(
   publisherId: string,
   selection: EspSelection,
 ): Promise<ResolvedNewsletterSelection> {
@@ -1401,35 +1391,6 @@ async function selectionResources(
     providerPoolName: pool.providerPoolName,
   };
 }
-export async function getNewsletterDefaultSelection(input: {
-  publisherId: string;
-  newsletterId: string;
-}): Promise<EspSelection | null> {
-  await requireNewsletter(input.publisherId, input.newsletterId);
-  const [row] = await db()
-    .select()
-    .from(newsletterDefault)
-    .where(eq(newsletterDefault.newsletterId, input.newsletterId));
-  return row?.selection ?? null;
-}
-export async function upsertNewsletterDefault(input: {
-  publisherId: string;
-  newsletterId: string;
-  selection: EspSelection | null;
-}) {
-  await requireNewsletter(input.publisherId, input.newsletterId);
-  if (input.selection)
-    await selectionResources(input.publisherId, input.selection);
-  const [row] = await db()
-    .insert(newsletterDefault)
-    .values({ newsletterId: input.newsletterId, selection: input.selection })
-    .onConflictDoUpdate({
-      target: newsletterDefault.newsletterId,
-      set: { selection: input.selection, updatedAt: new Date() },
-    })
-    .returning();
-  return { newsletterId: row!.newsletterId, selection: row!.selection };
-}
 export async function getNewsletterSendingOptions(newsletterId: string) {
   const [publication] = await db()
     .select()
@@ -1477,10 +1438,12 @@ export async function getNewsletterSendingOptions(newsletterId: string) {
       providerPoolName,
     })),
     memberships: inventory.memberships,
-    selection: await getNewsletterDefaultSelection({
-      publisherId: publication.publisherId,
-      newsletterId,
-    }),
+    routed: (
+      await loadEffectivePolicy({
+        publisherId: publication.publisherId,
+        newsletterId,
+      })
+    ).effective.entries.length > 0,
   };
 }
 export async function resolveNewsletterSelection(input: {
@@ -1489,12 +1452,31 @@ export async function resolveNewsletterSelection(input: {
   selection?: EspSelection | null;
 }) {
   await requireNewsletter(input.publisherId, input.newsletterId);
-  const selection =
-    input.selection === undefined
-      ? await getNewsletterDefaultSelection(input)
-      : input.selection;
-  if (!selection) fail("esp_selection_required", 400);
-  const resolved = await selectionResources(input.publisherId, selection);
+  if (input.selection === null) fail("esp_selection_required", 400);
+  if (input.selection) {
+    const resolved = await selectionResources(
+      input.publisherId,
+      input.selection,
+    );
+    return readyResolved(resolved);
+  }
+  // policy entries
+  const { effective } = await loadEffectivePolicy(input);
+  if (!effective.entries.length) fail("esp_selection_required", 400);
+  let failure: Error | undefined;
+  for (const entry of orderEntries(effective.entries)) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      return await readyResolved(
+        await selectionResources(input.publisherId, selectionOf(entry)),
+      );
+    } catch (error) {
+      if (error instanceof Error) failure ??= error;
+    }
+  }
+  throw failure ?? new NewsletterInfrastructureError(409, "esp_account_not_ready");
+}
+async function readyResolved(resolved: ResolvedNewsletterSelection) {
   if (
     resolved.connection.status !== "ready" ||
     !resolved.connection.encryptedApiKey
@@ -1502,23 +1484,6 @@ export async function resolveNewsletterSelection(input: {
     fail("esp_account_not_ready");
   await verifyResolvedSelection(resolved);
   return resolved;
-}
-
-// local route lookup
-export async function resolveSendRoute(input: {
-  publisherId: string;
-  newsletterId: string;
-  pin?: EspSelection | null;
-}): Promise<ResolvedNewsletterSelection & { source: "pin" | "default" }> {
-  const selection =
-    input.pin ??
-    (await getNewsletterDefaultSelection({
-      publisherId: input.publisherId,
-      newsletterId: input.newsletterId,
-    }));
-  if (!selection) fail("esp_selection_required", 400);
-  const resolved = await selectionResources(input.publisherId, selection);
-  return { ...resolved, source: input.pin ? "pin" : "default" };
 }
 async function verifyResolvedSelection(resolved: ResolvedNewsletterSelection) {
   const { account, connection, selection, ips, providerPoolName } = resolved;

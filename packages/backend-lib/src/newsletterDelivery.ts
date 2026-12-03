@@ -37,10 +37,15 @@ import logger from "./logger";
 import { sendgridEventToDF } from "./destinations/sendgrid";
 import {
   NewsletterInfrastructureError,
-  resolveSendRoute,
   requireAccount,
   verifyPinnedNewsletterSelection,
 } from "./newsletterInfrastructure";
+import { effectiveFairness, listDueSendIds } from "./routing/fairness";
+import {
+  requireRoutable,
+  resolveSendProvider,
+  selectClaimRoute,
+} from "./routing/select";
 import { decrypt, encrypt } from "./secrets";
 import { OPEN_TRACKING_PIXEL_PATH, prepareEmailOpenTracking } from "./messaging/openTracking";
 import { recordPublisherAudit } from "./publisherAudit";
@@ -598,17 +603,16 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
       if (input.espSelection === null)
         throw new NewsletterDeliveryError("esp_selection_required");
       // static routability
-      const route = await resolveSendRoute({
-        publisherId: input.publisherId,
-        newsletterId: input.workspaceId,
-        pin: input.espSelection,
-      });
       const from = (typeof input.mailData.from === "string"
         ? input.mailData.from
         : input.mailData.from.email).trim().toLowerCase();
+      await requireRoutable({
+        publisherId: input.publisherId,
+        newsletterId: input.workspaceId,
+        pin: input.espSelection,
+        from,
+      });
       const senderDomain = from.slice(from.lastIndexOf("@") + 1).replace(/\.$/, "");
-      if (!authorizesSender(route.connection, from))
-        throw new NewsletterDeliveryError("no_route_for_sender");
       const sendId = randomUUID();
       const tracking = await prepareEmailOpenTracking({
         sendId,
@@ -696,15 +700,9 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
         state: row.state === "unknown" ? "unknown" : "queued",
         nextAttemptAt: row.nextAttemptAt.toISOString(),
       });
-    const [owner] = row.accountId
-      ? await db()
-          .select({ provider: publisherSendgridAccount.provider })
-          .from(publisherSendgridAccount)
-          .where(eq(publisherSendgridAccount.id, row.accountId))
-          .limit(1)
-      : [{ provider: "SendGrid" as const }];
-    if (!owner) throw new NewsletterDeliveryError();
-    const adapter = sendingAdapterFor(owner.provider);
+    const provider = await resolveSendProvider(row);
+    if (!provider) throw new NewsletterDeliveryError();
+    const adapter = sendingAdapterFor(provider);
     return err({
       type: InternalEventType.MessageFailure,
       variant: {
@@ -741,20 +739,6 @@ const ROUTE_CLEARED = {
   encryptedCredential: null,
 } as const;
 
-function authorizesSender(
-  connection: Pick<
-    typeof sendingConnection.$inferSelect,
-    "senderEmails" | "senderDomains"
-  >,
-  from: string,
-): boolean {
-  const address = from.trim().toLowerCase();
-  return (
-    connection.senderEmails.some((e) => e.toLowerCase() === address) ||
-    connection.senderDomains.some((d) => d.toLowerCase() === address.split("@")[1])
-  );
-}
-
 function envelopeFrom(envelope: Envelope): string {
   const { from } = envelope.mailData;
   return typeof from === "string" ? from : from.email;
@@ -765,14 +749,11 @@ async function deferClaim(
   id: string,
   now: Date,
   error: string,
+  nextAttemptAt: Date = new Date(now.getTime() + 60_000),
 ): Promise<void> {
   await tx
     .update(newsletterSend)
-    .set({
-      nextAttemptAt: new Date(now.getTime() + 60_000),
-      updatedAt: now,
-      error,
-    })
+    .set({ nextAttemptAt, updatedAt: now, error })
     .where(eq(newsletterSend.id, id));
 }
 
@@ -857,86 +838,31 @@ async function attemptNewsletterSend(id: string): Promise<void> {
       return false;
     }
     // claim-time route
-    const route = await resolveSendRoute({
-      publisherId: row.publisherId,
-      newsletterId: row.workspaceId,
-      pin: row.routingOverride?.pin,
-    }).catch(() => null);
-    if (!route) {
-      await deferClaim(tx, id, now, "No available route");
-      return false;
-    }
-    const { account, connection } = route;
-    if (
-      !account.allowRealSends ||
-      !account.allTrafficControlled ||
-      connection.status !== "ready" ||
-      !connection.encryptedApiKey ||
-      connection.accountId !== account.id ||
-      connection.publisherId !== row.publisherId
-    ) {
-      await deferClaim(tx, id, now, "Release gate closed or paused");
-      return false;
-    }
-    if (!authorizesSender(connection, envelopeFrom(envelope))) {
-      await deferClaim(tx, id, now, "No available route");
-      return false;
-    }
-    const candidateIpIds = route.ips.map((ip) => ip.id).sort();
-    try {
-      await verifyPinnedNewsletterSelection({
-        publisherId: row.publisherId,
-        accountId: account.id,
-        accountRevision: account.revision,
-        connectionId: connection.id,
-        connectionRevision: connection.revision,
-        selection: route.selection,
-        candidateIpIds,
-        providerPoolName: route.providerPoolName,
-      });
-    } catch {
-      await deferClaim(tx, id, now, "Pinned ESP selection not verified");
-      return false;
-    }
-    // admission time
-    const admittedAt = new Date();
-    if (row.expiresAt <= admittedAt) {
+    const fairness = await effectiveFairness(row.publisherId, row.workspaceId);
+    const routed = await selectClaimRoute({
+      tx,
+      row,
+      from: envelopeFrom(envelope),
+      now,
+      share:
+        fairness.enabled && fairness.share < 100
+          ? { newsletterId: row.workspaceId, percent: fairness.share }
+          : null,
+    });
+    if (routed.kind === "expired") {
       await tx
         .update(newsletterSend)
-        .set({ state: "suppressed", error: "Expired", updatedAt: admittedAt })
+        .set({ state: "suppressed", error: "Expired", updatedAt: new Date() })
         .where(eq(newsletterSend.id, id));
       return false;
     }
-    const [prior] = await tx
-      .select()
-      .from(newsletterSendAttempt)
-      .where(eq(newsletterSendAttempt.sendId, id))
-      .orderBy(desc(newsletterSendAttempt.attemptNo))
-      .limit(1);
-    // carried reservation
-    const carried =
-      prior?.state === "refused" &&
-      prior.failoverClass === "rate_limited" &&
-      prior.accountId === account.id
-        ? prior.reservation
-        : [];
-    const charges = await reserveCapacity(
-      tx,
-      sendingAdapterFor(account.provider),
-      {
-        publisherId: row.publisherId,
-        recipientCount: row.recipientCount,
-        accountId: account.id,
-        candidateIpIds,
-      },
-      { account, connection },
-      admittedAt,
-      carried,
-    );
-    if (!charges) {
-      await deferClaim(tx, id, now, "Capacity deferred");
+    if (routed.kind === "deferred") {
+      await deferClaim(tx, id, now, routed.error, routed.nextAttemptAt);
       return false;
     }
+    const { resolved: route, charges, carried, admittedAt } = routed;
+    const { account, connection } = route;
+    const candidateIpIds = route.ips.map((ip) => ip.id).sort();
     await tx.insert(newsletterSendAttempt).values({
       sendId: row.id,
       attemptNo: row.attempts + 1,
@@ -950,11 +876,7 @@ async function attemptNewsletterSend(id: string): Promise<void> {
       providerPoolName: route.providerPoolName ?? null,
       state: "submitting",
       reservation: [...carried, ...charges],
-      routeDecision: {
-        source: route.source,
-        chosenAccountId: account.id,
-        ...(carried.length ? { carriedFrom: prior?.id } : {}),
-      },
+      routeDecision: routed.routeDecision,
       startedAt: admittedAt,
     });
     await tx
@@ -1140,7 +1062,8 @@ async function attemptNewsletterSend(id: string): Promise<void> {
       outcome = { kind: "unknown", reason: "uncertain" };
     }
     // attempt outcome
-    const recorded = attemptOutcome(outcome);
+    const endedAt = new Date();
+    const recorded = attemptOutcome(outcome, endedAt);
     if (recorded.release) await releaseCharges(tx, attempt.reservation);
     await tx
       .update(newsletterSendAttempt)
@@ -1150,13 +1073,14 @@ async function attemptNewsletterSend(id: string): Promise<void> {
         providerStatus: recorded.providerStatus,
         providerCode: recorded.providerCode,
         providerMessageId: recorded.providerMessageId,
-        endedAt: new Date(),
+        deferUntil: recorded.deferUntil,
+        endedAt,
       })
       .where(eq(newsletterSendAttempt.id, attempt.id));
     await tx
       .update(newsletterSend)
       .set({
-        ...submitOutcomeUpdate(outcome),
+        ...submitOutcomeUpdate(outcome, endedAt),
         ...(recorded.requeue ? ROUTE_CLEARED : {}),
       })
       .where(eq(newsletterSend.id, id));
@@ -1409,17 +1333,7 @@ export async function drainNewsletterSends(): Promise<void> {
         ),
       );
   });
-  const rows = await db()
-    .select({ id: newsletterSend.id })
-    .from(newsletterSend)
-    .where(
-      and(
-        eq(newsletterSend.state, "queued"),
-        sql`${newsletterSend.nextAttemptAt} <= now()`,
-      ),
-    )
-    .orderBy(newsletterSend.nextAttemptAt)
-    .limit(50);
+  const rows = (await listDueSendIds(50)).map((id) => ({ id }));
   for (const row of rows) await attemptNewsletterSend(row.id);
   await projectNewsletterAcceptedSends();
 }

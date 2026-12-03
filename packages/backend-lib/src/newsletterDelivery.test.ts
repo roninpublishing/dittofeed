@@ -59,6 +59,7 @@ import {
 import { deleteUsers } from "./users";
 import { createWorkspace } from "./workspaces";
 import { installNewsletterSecretFixture } from "../test/newsletterSecretFixture";
+import { readDefaultRoute, setDefaultRoute } from "../test/routingFixture";
 
 const signingKeys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const callbackKey = signingKeys.publicKey
@@ -275,18 +276,18 @@ describe("durable newsletter sends and signed inbox", () => {
         poolId: poolIds[i]!,
         providerPoolName: "physical-ip-one",
       });
-      await db().insert(tables.newsletterDefault).values({
-        newsletterId: newsletterIds[i]!,
-        selection: { accountId: accountIds[i]!, mode: "ip", ipId: ipIds[i]! },
+      await setDefaultRoute(newsletterIds[i]!, {
+        accountId: accountIds[i]!,
+        mode: "ip",
+        ipId: ipIds[i]!,
       });
     }
     // Keep provider inspection outside this durable-delivery fixture. The
     // infrastructure suite exercises that boundary with read-only HTTP fixtures.
     jest.spyOn(infrastructure, "resolveNewsletterSelection").mockImplementation(
       async ({ publisherId: ownerId, newsletterId, selection: explicit }) => {
-        const [defaults] = await db().select().from(tables.newsletterDefault)
-          .where(eq(tables.newsletterDefault.newsletterId, newsletterId));
-        const selection = explicit === undefined ? defaults?.selection : explicit;
+        const defaults = await readDefaultRoute(newsletterId);
+        const selection = explicit === undefined ? defaults : explicit;
         if (!selection) throw new Error("esp_selection_required");
         const [account] = await db().select().from(tables.publisherSendgridAccount)
           .where(and(
@@ -341,6 +342,9 @@ describe("durable newsletter sends and signed inbox", () => {
     await db()
       .delete(tables.newsletterSend)
       .where(eq(tables.newsletterSend.publisherId, publisherId));
+    await db()
+      .delete(tables.routingPolicy)
+      .where(eq(tables.routingPolicy.publisherId, publisherId));
     await db().delete(tables.sendingPool)
       .where(inArray(tables.sendingPool.accountId, accountIds));
     await db().delete(tables.sendingConnection)
@@ -463,8 +467,7 @@ describe("durable newsletter sends and signed inbox", () => {
     config().enableOpenTracking = false;
     await db().update(tables.newsletterTrackingDomain).set({ status: "pending" })
       .where(eq(tables.newsletterTrackingDomain.newsletterId, first.workspaceId));
-    await db().delete(tables.newsletterDefault)
-      .where(eq(tables.newsletterDefault.newsletterId, first.workspaceId));
+    await setDefaultRoute(first.workspaceId, null);
     expect((await enqueue(0, messageId)).sendId).toBe(first.sendId);
     expect(issuance).toHaveBeenCalledTimes(1);
     const [retry] = await db().select().from(tables.newsletterSend)
@@ -632,9 +635,7 @@ describe("durable newsletter sends and signed inbox", () => {
     expect(destination.searchParams.get("subscriber_email")).toBe("real+reader@example.com");
     expect(destination.searchParams.get("edition")).toBe("one two");
     expect(send?.recipientCount).toBe(1);
-    await db()
-      .delete(tables.newsletterDefault)
-      .where(eq(tables.newsletterDefault.newsletterId, workspaceId));
+    await setDefaultRoute(workspaceId, null);
     const noFallback = await sendEmail({
       workspaceId,
       templateId,
@@ -689,10 +690,11 @@ describe("durable newsletter sends and signed inbox", () => {
 
   it("pins an explicit account/credentials/rendered attribution/pool and ignores later default changes", async () => {
     const queued = await enqueue(0, randomUUID(), { accountId: accountIds[0]!, mode: "ip", ipId });
-    await db()
-      .update(tables.newsletterDefault)
-      .set({ selection: { accountId: accountIds[1]!, mode: "ip", ipId: ipIds[1]! } })
-      .where(eq(tables.newsletterDefault.newsletterId, queued.workspaceId));
+    await setDefaultRoute(queued.workspaceId, {
+      accountId: accountIds[1]!,
+      mode: "ip",
+      ipId: ipIds[1]!,
+    });
     await drainNewsletterSends();
     expect(provider).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -967,6 +969,8 @@ describe("durable newsletter sends and signed inbox", () => {
     await db().insert(tables.sendingPoolIp).values({ poolId, ipId: addedIp });
     jest.mocked(infrastructure.verifyPinnedNewsletterSelection).mockRejectedValue(new Error("pinned_selection_changed"));
     provider.mockClear();
+    await db().update(tables.newsletterSendAttempt).set({ deferUntil: new Date(0) })
+      .where(eq(tables.newsletterSendAttempt.sendId, queued.sendId));
     await db().update(tables.newsletterSend).set({ nextAttemptAt: new Date(0) }).where(eq(tables.newsletterSend.id, queued.sendId));
     await drainNewsletterSends();
     expect(provider).not.toHaveBeenCalled();
@@ -1077,6 +1081,8 @@ describe("durable newsletter sends and signed inbox", () => {
       accountId: accountIds[0]!, mode: "automatic",
     });
     await drainNewsletterSends();
+    await db().update(tables.newsletterSendAttempt).set({ deferUntil: new Date(0) })
+      .where(eq(tables.newsletterSendAttempt.sendId, queued.sendId));
     await db().update(tables.newsletterSend).set({ nextAttemptAt: new Date(0) })
       .where(eq(tables.newsletterSend.id, queued.sendId));
     await drainNewsletterSends();

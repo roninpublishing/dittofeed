@@ -1,6 +1,8 @@
 import { Send, SubmitOutcome } from "./types";
 
 export const PROVIDER_RETRY_MS = 60_000;
+export const RATE_LIMIT_DEFER_MS = 60_000;
+export const TRUCK_REFUSAL_DEFER_MS = 300_000;
 
 export function submitOutcomeUpdate(
   outcome: SubmitOutcome,
@@ -16,14 +18,14 @@ export function submitOutcomeUpdate(
         updatedAt: now,
       };
     case "rate_limited":
+    case "refused_truck":
+    case "refused_scope":
       return {
         state: "queued",
-        nextAttemptAt: retryAt,
+        nextAttemptAt: now,
         error: `Provider status ${outcome.status}`,
         updatedAt: now,
       };
-    case "refused_truck":
-    case "refused_scope":
     case "rejected_message":
       return {
         state: "rejected",
@@ -65,16 +67,21 @@ export interface AttemptOutcome {
   providerMessageId: string | null;
   release: boolean;
   requeue: boolean;
+  deferUntil: Date | null;
 }
 
 // attempt ledger mapping
-export function attemptOutcome(outcome: SubmitOutcome): AttemptOutcome {
+export function attemptOutcome(
+  outcome: SubmitOutcome,
+  now: Date = new Date(),
+): AttemptOutcome {
   const base = {
     failoverClass: outcome.kind,
     providerCode: null,
     providerMessageId: null,
     release: false,
     requeue: false,
+    deferUntil: null,
   };
   switch (outcome.kind) {
     case "accepted":
@@ -90,6 +97,7 @@ export function attemptOutcome(outcome: SubmitOutcome): AttemptOutcome {
         state: "refused",
         providerStatus: outcome.status,
         requeue: true,
+        deferUntil: new Date(now.getTime() + RATE_LIMIT_DEFER_MS),
       };
     case "refused_truck":
     case "refused_scope":
@@ -98,9 +106,16 @@ export function attemptOutcome(outcome: SubmitOutcome): AttemptOutcome {
         state: "refused",
         providerStatus: outcome.status,
         release: true,
+        requeue: true,
+        deferUntil: new Date(now.getTime() + TRUCK_REFUSAL_DEFER_MS),
       };
     case "rejected_message":
-      return { ...base, state: "rejected", providerStatus: outcome.status };
+      return {
+        ...base,
+        state: "rejected",
+        providerStatus: outcome.status,
+        release: true,
+      };
     case "unknown":
       return {
         ...base,

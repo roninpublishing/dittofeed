@@ -47,6 +47,7 @@ const readPostPaths: Record<string, true | undefined> = {
   "/api/publications/suppressions/search": true,
   "/api/publications/infrastructure/accounts/inspect": true,
   "/api/publications/infrastructure/connections/inspect": true,
+  "/api/publications/infrastructure/routing/preview": true,
 };
 
 /**

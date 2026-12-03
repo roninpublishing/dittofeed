@@ -43,7 +43,7 @@ describe("attempt ledger migration", () => {
     const journal = JSON.parse(fs.readFileSync(journalPath, "utf8")) as {
       entries: { tag: string }[];
     };
-    journal.entries = journal.entries.filter((entry) => entry.tag !== TARGET);
+    journal.entries = journal.entries.filter((entry) => entry.tag < TARGET);
     fs.writeFileSync(journalPath, JSON.stringify(journal));
     target = fs
       .readFileSync(path.join(FOLDER, `${TARGET}.sql`), "utf8")

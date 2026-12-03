@@ -14,6 +14,7 @@ const readPostPaths = new Set([
   "/api/publications/suppressions/search",
   "/api/publications/infrastructure/accounts/inspect",
   "/api/publications/infrastructure/connections/inspect",
+  "/api/publications/infrastructure/routing/preview",
 ]);
 const dashboardReadPaths = new Set([
   "/",

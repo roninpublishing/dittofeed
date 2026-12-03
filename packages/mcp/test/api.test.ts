@@ -402,3 +402,51 @@ test("routing tools follow the independent read and write grants and send worksp
   await assert.rejects(readOnly.invoke(find("PUT", ""), { body: { entries } }), /not granted/);
   assert.equal(calls.length, 4);
 });
+
+const fleetBase = "/api/admin/publications/infrastructure";
+const fleetDocument: ApiDocument = { paths: {
+  [`${fleetBase}/fleet`]: { get: { parameters: [{ name: "workspaceId", in: "query", required: true, schema: { type: "string" } }] } },
+  [`${fleetBase}/accounts/state`]: { put: { requestBody: { required: true, content: { "application/json": { schema: {
+    type: "object", additionalProperties: false, required: ["workspaceId", "accountId", "state"],
+    properties: {
+      workspaceId: { type: "string" }, accountId: { type: "string" },
+      state: { type: "string", enum: ["active", "paused", "draining", "retired"] },
+      reason: { type: "string", maxLength: 200 },
+    },
+  } } } } } },
+  [`${fleetBase}/fleet/state`]: { put: { requestBody: { required: true, content: { "application/json": { schema: {
+    type: "object", additionalProperties: false, required: ["workspaceId", "action"],
+    properties: { workspaceId: { type: "string" }, action: { type: "string", enum: ["pause_all", "resume_all"] }, reason: { type: "string", maxLength: 200 } },
+  } } } } } },
+} };
+
+test("fleet tools list with the read grant and change truck state only with the write grant", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(fleetDocument, scopes).values()].map((item) => `${item.method} ${item.path.slice(fleetBase.length)}`).sort();
+  assert.deepEqual(listed(["read"]), ["GET /fleet"]);
+  assert.deepEqual(listed(["write"]), ["PUT /accounts/state", "PUT /fleet/state"]);
+  assert.deepEqual(listed(["sensitive", "destructive"]), []);
+  const calls: { method: string; path: string; search: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: ["read", "write"] }, async (input, init) => {
+    const url = new URL(String(input));
+    calls.push({ method: init!.method!, path: url.pathname, search: url.search, body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (method: string, suffix: string) => {
+    const value = [...createOperations(fleetDocument, ["read", "write"]).values()].find((item) => item.method === method && item.path === `${fleetBase}${suffix}`);
+    assert.ok(value);
+    return value;
+  };
+  const accountId = "0f6a4a5e-0b7e-4b8e-9a43-1b1f2c5a7d10";
+  assert.equal((await bridge.invoke(find("GET", "/fleet"), {})).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/accounts/state"), { body: { accountId, state: "draining", reason: "rotation" } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/fleet/state"), { body: { action: "pause_all" } })).status, 200);
+  assert.equal(new URLSearchParams(calls[0]!.search).get("workspaceId"), workspaceId);
+  assert.deepEqual(calls[1]!.body, { accountId, state: "draining", reason: "rotation", workspaceId });
+  assert.deepEqual(calls[2]!.body, { action: "pause_all", workspaceId });
+  await assert.rejects(bridge.invoke(find("PUT", "/accounts/state"), { body: { accountId, state: "exploded" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/fleet/state"), { body: { action: "pause_all", workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  const readOnly = new ApiBridge(config, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(readOnly.invoke(find("PUT", "/fleet/state"), { body: { action: "pause_all" } }), /not granted/);
+  assert.equal(calls.length, 3);
+});

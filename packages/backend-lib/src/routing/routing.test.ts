@@ -6,6 +6,7 @@ import { asc, eq, inArray, sql } from "drizzle-orm";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import { err, ok, Result } from "neverthrow";
 
+import { endTruckDeferrals, seedReadiness } from "../../test/fleetFixture";
 import { installNewsletterSecretFixture } from "../../test/newsletterSecretFixture";
 import * as batch from "../apps/batch";
 import config from "../config";
@@ -137,6 +138,7 @@ describe("multi-truck routing", () => {
           webhookKeys: [],
           status: "ready" as const,
         });
+      await seedReadiness([accountIds[i]!]);
       await insertIp(ipIds[i]!, accountIds[i]!, `192.0.2.${100 + i}`);
     }
     await insertIp(extraIpId, accountIds[0]!, "192.0.2.110");
@@ -294,6 +296,7 @@ describe("multi-truck routing", () => {
       .update(tables.newsletterSendAttempt)
       .set({ deferUntil: new Date(0) })
       .where(eq(tables.newsletterSendAttempt.sendId, id));
+    await endTruckDeferrals(accountIds);
     await due(id);
   }
   async function ranked(newsletterIndex: number, mailbox: string) {

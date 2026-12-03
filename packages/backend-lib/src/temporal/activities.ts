@@ -17,4 +17,5 @@ export {
   getNewsletterSendStatusByMessageId,
   getNewsletterBroadcastQueueStatus,
 } from "../newsletterDelivery";
+export { refreshTruckHealth } from "../routing/health";
 export { drainPublicationAutomations } from "../publicationAutomations";

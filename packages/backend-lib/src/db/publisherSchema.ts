@@ -6,6 +6,11 @@ import { broadcast, journey, subscriptionGroup, workspace } from "./schema";
 
 export type NewsletterCiphertext = { iv: string; encryptedData: string; authTag: string };
 export type AttemptCharge = { scopeKind: "ip"; scopeKey: string; windowStart: string; windowSeconds: number; amount: number; newsletterId?: string };
+export type TruckOperatorState = "active" | "paused" | "draining" | "retired";
+export type TruckScopeKind = "account" | "domain" | "pool" | "ip";
+export type TruckCircuitState = "ok" | "degraded" | "open" | "half_open" | "suspended";
+export type TruckReadiness = { ready: boolean; findings: string[]; source?: string };
+export type BreakerOverrides = Partial<{ faultThreshold: number; faultWindowSeconds: number; cooldownSeconds: number; maxCooldownSeconds: number; readinessTtlSeconds: number; shortDeferSeconds: number; refusalDeferSeconds: number }>;
 const createdAt = () => timestamp({ withTimezone: true, mode: "date" }).defaultNow().notNull();
 const updatedAt = () => createdAt().$onUpdate(() => new Date());
 const encrypted = () => jsonb().$type<NewsletterCiphertext>();
@@ -73,8 +78,41 @@ export const publisherSendgridAccount = pgTable("PublisherSendgridAccount", {
   allowIpReassignment: boolean().default(false).notNull(),
   allowRealSends: boolean().default(false).notNull(),
   allTrafficControlled: boolean().default(false).notNull(),
+  operatorState: text().$type<TruckOperatorState>().default("active").notNull(),
+  stateReason: text(),
+  stateChangedAt: timestamp({ withTimezone: true, mode: "date" }),
+  stateChangedBy: text(),
+  pausedByFleet: boolean().default(false).notNull(),
   updatedAt: updatedAt(),
-});
+}, (t) => [
+  check("PublisherSendgridAccount_operatorState_check", sql`${t.operatorState} in ('active', 'paused', 'draining', 'retired')`),
+]);
+
+export const sendingTruckHealth = pgTable("SendingTruckHealth", {
+  accountId: uuid().notNull().references(() => publisherSendgridAccount.id, { onDelete: "cascade" }),
+  scopeKind: text().$type<TruckScopeKind>().notNull(),
+  scopeKey: text().default("").notNull(),
+  state: text().$type<TruckCircuitState>().default("ok").notNull(),
+  since: timestamp({ withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  deferUntil: timestamp({ withTimezone: true, mode: "date" }),
+  openUntil: timestamp({ withTimezone: true, mode: "date" }),
+  cooldownSeconds: integer().default(0).notNull(),
+  consecutiveFaults: integer().default(0).notNull(),
+  faultTimes: jsonb().$type<number[]>().default([]).notNull(),
+  probeSendId: uuid(),
+  probeStartedAt: timestamp({ withTimezone: true, mode: "date" }),
+  lastFaultClass: text(),
+  lastFaultCode: text(),
+  lastFaultAt: timestamp({ withTimezone: true, mode: "date" }),
+  lastInspectedAt: timestamp({ withTimezone: true, mode: "date" }),
+  readiness: jsonb().$type<TruckReadiness>(),
+  updatedAt: timestamp({ withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.accountId, t.scopeKind, t.scopeKey] }),
+  check("SendingTruckHealth_scopeKind_check", sql`${t.scopeKind} in ('account', 'domain', 'pool', 'ip')`),
+  check("SendingTruckHealth_state_check", sql`${t.state} in ('ok', 'degraded', 'open', 'half_open', 'suspended')`),
+  check("SendingTruckHealth_account_scope_check", sql`${t.scopeKind} <> 'account' or ${t.scopeKey} = ''`),
+]);
 
 export const sendingConnection = pgTable("SendingConnection", {
   id: uuid().primaryKey().defaultRandom(),
@@ -151,6 +189,7 @@ export const routingPolicy = pgTable("RoutingPolicy", {
   revision: integer().default(1).notNull(),
   stickiness: text().$type<RoutingStickiness>(),
   maxTruckAttempts: integer(),
+  breaker: jsonb().$type<BreakerOverrides>(),
   replaceInherited: boolean().default(false).notNull(),
   updatedBy: text().notNull(),
   createdAt: createdAt(),
@@ -276,6 +315,8 @@ export const newsletterSendAttempt = pgTable("NewsletterSendAttempt", {
   unique().on(t.sendId, t.attemptNo),
   index("NewsletterSendAttempt_accountId_idx").on(t.accountId),
   index("NewsletterSendAttempt_connectionId_idx").on(t.connectionId),
+  index("NewsletterSendAttempt_account_started_idx").on(t.accountId, t.startedAt.desc()),
+  index("NewsletterSendAttempt_account_accepted_idx").on(t.accountId, t.endedAt.desc()).where(sql`${t.state} = 'accepted'`),
   check("NewsletterSendAttempt_state_check", sql`${t.state} in ('reserved', 'submitting', 'accepted', 'refused', 'rejected', 'unknown', 'released')`),
 ]);
 

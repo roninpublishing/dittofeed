@@ -58,6 +58,7 @@ import {
 } from "./types";
 import { deleteUsers } from "./users";
 import { createWorkspace } from "./workspaces";
+import { endTruckDeferrals, seedReadiness } from "../test/fleetFixture";
 import { installNewsletterSecretFixture } from "../test/newsletterSecretFixture";
 import { readDefaultRoute, setDefaultRoute } from "../test/routingFixture";
 
@@ -239,6 +240,7 @@ describe("durable newsletter sends and signed inbox", () => {
           status: "ready" as const,
         })),
       );
+    await seedReadiness(accountIds);
     ipIds = accountIds.map(() => randomUUID());
     poolIds = accountIds.map(() => randomUUID());
     ipId = ipIds[0]!;
@@ -971,6 +973,7 @@ describe("durable newsletter sends and signed inbox", () => {
     provider.mockClear();
     await db().update(tables.newsletterSendAttempt).set({ deferUntil: new Date(0) })
       .where(eq(tables.newsletterSendAttempt.sendId, queued.sendId));
+    await endTruckDeferrals(accountIds);
     await db().update(tables.newsletterSend).set({ nextAttemptAt: new Date(0) }).where(eq(tables.newsletterSend.id, queued.sendId));
     await drainNewsletterSends();
     expect(provider).not.toHaveBeenCalled();
@@ -1083,6 +1086,7 @@ describe("durable newsletter sends and signed inbox", () => {
     await drainNewsletterSends();
     await db().update(tables.newsletterSendAttempt).set({ deferUntil: new Date(0) })
       .where(eq(tables.newsletterSendAttempt.sendId, queued.sendId));
+    await endTruckDeferrals(accountIds);
     await db().update(tables.newsletterSend).set({ nextAttemptAt: new Date(0) })
       .where(eq(tables.newsletterSend.id, queued.sendId));
     await drainNewsletterSends();
@@ -1726,6 +1730,7 @@ describe("durable newsletter sends and signed inbox", () => {
         state: "queued",
         error: "Capacity window advanced",
       });
+      await seedReadiness(accountIds);
       await makeDue(queued.sendId);
       await drainNewsletterSends();
     } finally {

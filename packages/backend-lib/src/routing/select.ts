@@ -8,6 +8,7 @@ import {
   publisherSendgridAccount,
   sendingConnection,
 } from "../db/publisherSchema";
+// eslint-disable-next-line import/no-cycle
 import {
   ResolvedNewsletterSelection,
   selectionResources,
@@ -22,6 +23,23 @@ import {
 } from "../sendingAdapters/registry";
 import { Send, SendingProviderKind, Tx } from "../sendingAdapters/types";
 import {
+  BreakerSettings,
+  evaluateReadiness,
+  evaluateScope,
+  HealthRow,
+} from "./breaker";
+// eslint-disable-next-line import/no-cycle
+import {
+  ACCOUNT_SCOPE,
+  claimProbes,
+  domainScope,
+  healthKey,
+  loadHealth,
+  recordVerificationFault,
+  releaseProbes,
+  ScopeRef,
+} from "./health";
+import {
   EffectiveEntry,
   orderEntries,
   rankEntries,
@@ -33,11 +51,18 @@ export const MAX_RECORDED_CANDIDATES = 20;
 const RETRY_MS = 60_000;
 
 export type SkipReason =
-  | "refused_by_send"
   | "attempt_limit"
   | "lane_unavailable"
+  | "truck_paused"
+  | "truck_draining"
+  | "truck_retired"
   | "gate_closed"
+  | "readiness_stale"
+  | "readiness_failed"
   | "sender_not_authorized"
+  | "deferred"
+  | "suspended"
+  | "circuit_open"
   | "verification_failed"
   | "capacity";
 
@@ -46,10 +71,17 @@ type Connection = typeof sendingConnection.$inferSelect;
 type Account = typeof publisherSendgridAccount.$inferSelect;
 
 export const DEFERRAL_MESSAGES: Record<SkipReason, string> = {
-  refused_by_send: "No available route",
   attempt_limit: "No available route",
   lane_unavailable: "No available route",
+  truck_paused: "No available route",
+  truck_draining: "No available route",
+  truck_retired: "No available route",
+  readiness_stale: "No available route",
+  readiness_failed: "No available route",
   sender_not_authorized: "No available route",
+  deferred: "No available route",
+  suspended: "No available route",
+  circuit_open: "No available route",
   gate_closed: "Release gate closed or paused",
   verification_failed: "Pinned ESP selection not verified",
   capacity: "Capacity deferred",
@@ -95,22 +127,79 @@ async function resolveLane(
   }
 }
 
+interface HealthContext {
+  health: Map<string, HealthRow>;
+  now: Date;
+  settings: BreakerSettings;
+  sendId: string | null;
+}
+
+type StaticCheck =
+  | { ok: true; resolved: ResolvedNewsletterSelection; probes: ScopeRef[] }
+  | {
+      ok: false;
+      reason: SkipReason;
+      resolved?: ResolvedNewsletterSelection;
+      until?: Date | null;
+    };
+
+const STATE_REASONS = {
+  paused: "truck_paused",
+  draining: "truck_draining",
+  retired: "truck_retired",
+} as const;
+
+function domainOf(from: string): string | null {
+  return from.trim().toLowerCase().split("@")[1]?.replace(/\.$/, "") || null;
+}
+
 // static route checks
 async function staticCheck(
   publisherId: string,
   entry: EffectiveEntry,
+  context: HealthContext,
   from?: string,
-): Promise<
-  | { ok: true; resolved: ResolvedNewsletterSelection }
-  | { ok: false; reason: SkipReason; resolved?: ResolvedNewsletterSelection }
-> {
+): Promise<StaticCheck> {
   const resolved = await resolveLane(publisherId, entry);
   if (!resolved) return { ok: false, reason: "lane_unavailable" };
-  if (!gateOpen(publisherId, resolved.account, resolved.connection))
+  const { account, connection } = resolved;
+  if (account.operatorState !== "active")
+    return {
+      ok: false,
+      reason: STATE_REASONS[account.operatorState],
+      resolved,
+    };
+  if (!gateOpen(publisherId, account, connection))
     return { ok: false, reason: "gate_closed", resolved };
-  if (from && !authorizesSender(resolved.connection, from))
+  const readiness = evaluateReadiness(
+    context.health.get(healthKey(account.id, ACCOUNT_SCOPE)),
+    context.now,
+    context.settings.readinessTtlSeconds,
+  );
+  if (!readiness.ok) return { ok: false, reason: readiness.reason, resolved };
+  if (from && !authorizesSender(connection, from))
     return { ok: false, reason: "sender_not_authorized", resolved };
-  return { ok: true, resolved };
+  const domain = from ? domainOf(from) : null;
+  const scopes = domain
+    ? [ACCOUNT_SCOPE, domainScope(domain)]
+    : [ACCOUNT_SCOPE];
+  const probes: ScopeRef[] = [];
+  for (const scope of scopes) {
+    const verdict = evaluateScope(
+      context.health.get(healthKey(account.id, scope)),
+      context.sendId,
+      context.now,
+    );
+    if (!verdict.ok)
+      return {
+        ok: false,
+        reason: verdict.reason,
+        resolved,
+        until: verdict.until,
+      };
+    if (verdict.probe) probes.push(scope);
+  }
+  return { ok: true, resolved, probes };
 }
 
 class SavepointRollback extends Error {
@@ -179,20 +268,27 @@ export async function selectClaimRoute(input: {
     .where(eq(newsletterSendAttempt.sendId, row.id))
     .orderBy(desc(newsletterSendAttempt.attemptNo));
   const prior = history[0];
-  const refused = history.filter((attempt) => attempt.state === "refused");
-  const tried = new Set(refused.map((attempt) => attempt.accountId));
-  const deferUntil = new Map<string, Date>();
-  for (const attempt of refused) {
-    const current = deferUntil.get(attempt.accountId);
-    if (attempt.deferUntil && (!current || current < attempt.deferUntil))
-      deferUntil.set(attempt.accountId, attempt.deferUntil);
-  }
+  const tried = new Set(
+    history
+      .filter((attempt) => attempt.state === "refused")
+      .map((attempt) => attempt.accountId),
+  );
   const ranked = rankEntries(effective.entries, {
     publisherId: row.publisherId,
     mailboxHash: row.mailboxHash,
     sendId: row.id,
     stickiness: effective.stickiness,
   });
+  const context: HealthContext = {
+    health: await loadHealth(
+      tx,
+      [...new Set(ranked.map((entry) => entry.accountId))],
+      domainOf(input.from),
+    ),
+    now,
+    settings: effective.breaker,
+    sendId: row.id,
+  };
   const records: RecordedCandidate[] = ranked.map((entry) => ({
     accountId: entry.accountId,
     laneKey: entry.laneKey,
@@ -205,6 +301,7 @@ export async function selectClaimRoute(input: {
     policy: policy.revisions,
     stickiness: effective.stickiness,
     maxTruckAttempts: effective.maxTruckAttempts,
+    breaker: effective.breaker,
     ...(chosen
       ? { chosenAccountId: chosen.accountId, chosenLane: chosen.laneKey }
       : {}),
@@ -216,12 +313,6 @@ export async function selectClaimRoute(input: {
   let wake: number | null = null;
   for (const [index, entry] of ranked.entries()) {
     const record = records[index]!;
-    const until = deferUntil.get(entry.accountId);
-    if (until && until > now) {
-      record.result = "refused_by_send";
-      wake = Math.min(wake ?? until.getTime(), until.getTime());
-      continue;
-    }
     if (
       !tried.has(entry.accountId) &&
       tried.size >= effective.maxTruckAttempts
@@ -230,13 +321,37 @@ export async function selectClaimRoute(input: {
       continue;
     }
     // eslint-disable-next-line no-await-in-loop
-    const checked = await staticCheck(row.publisherId, entry, input.from);
+    const checked = await staticCheck(
+      row.publisherId,
+      entry,
+      context,
+      input.from,
+    );
     if (!checked.ok) {
       record.result = checked.reason;
+      if (checked.until && checked.until > now)
+        wake = Math.min(
+          wake ?? checked.until.getTime(),
+          checked.until.getTime(),
+        );
       continue;
     }
-    const { resolved } = checked;
+    const { resolved, probes } = checked;
     const { account, connection } = resolved;
+    // probe slots
+    if (
+      probes.length &&
+      // eslint-disable-next-line no-await-in-loop
+      !(await claimProbes(tx, {
+        accountId: account.id,
+        scopes: probes,
+        sendId: row.id,
+        now,
+      }))
+    ) {
+      record.result = "circuit_open";
+      continue;
+    }
     const candidateIpIds = resolved.ips.map((ip) => ip.id).sort();
     try {
       // eslint-disable-next-line no-await-in-loop
@@ -250,13 +365,29 @@ export async function selectClaimRoute(input: {
         candidateIpIds,
         providerPoolName: resolved.providerPoolName,
       });
-    } catch {
+    } catch (error) {
+      // live check fault
+      // eslint-disable-next-line no-await-in-loop
+      await recordVerificationFault(tx, {
+        accountId: account.id,
+        sendId: row.id,
+        code:
+          error instanceof NewsletterInfrastructureError
+            ? error.code
+            : "verification_failed",
+        settings: effective.breaker,
+        now,
+      });
       record.result = "verification_failed";
       continue;
     }
     // admission time
     const admittedAt = new Date();
-    if (row.expiresAt <= admittedAt) return { kind: "expired" };
+    if (row.expiresAt <= admittedAt) {
+      // eslint-disable-next-line no-await-in-loop
+      await releaseProbes(tx, row.id);
+      return { kind: "expired" };
+    }
     const carried =
       prior?.state === "refused" &&
       prior.failoverClass === "rate_limited" &&
@@ -281,6 +412,8 @@ export async function selectClaimRoute(input: {
       ),
     );
     if (!charges) {
+      // eslint-disable-next-line no-await-in-loop
+      await releaseProbes(tx, row.id);
       record.result = "capacity";
       continue;
     }
@@ -294,6 +427,7 @@ export async function selectClaimRoute(input: {
       admittedAt,
       routeDecision: {
         ...decision(entry),
+        ...(probes.length ? { probes } : {}),
         ...(carried.length && prior ? { carriedFrom: prior.id } : {}),
       },
     };
@@ -355,6 +489,7 @@ export interface RoutePreviewCandidate {
   sources: string[];
   available: boolean;
   reason: SkipReason | null;
+  until: Date | null;
 }
 
 // route preview
@@ -376,13 +511,25 @@ export async function previewRoute(input: {
         stickiness: effective.stickiness,
       })
     : orderEntries(effective.entries);
+  const domain = input.senderDomain?.trim().toLowerCase() || null;
+  const context: HealthContext = {
+    health: await loadHealth(
+      db(),
+      [...new Set(ordered.map((entry) => entry.accountId))],
+      domain,
+    ),
+    now: new Date(),
+    settings: effective.breaker,
+    sendId: null,
+  };
   const candidates: RoutePreviewCandidate[] = [];
   for (const [index, entry] of ordered.entries()) {
     // eslint-disable-next-line no-await-in-loop
     const checked = await staticCheck(
       input.publisherId,
       entry,
-      input.senderDomain ? `route@${input.senderDomain}` : undefined,
+      context,
+      domain ? `route@${domain}` : undefined,
     );
     candidates.push({
       rank: index + 1,
@@ -396,12 +543,14 @@ export async function previewRoute(input: {
       sources: entry.sources,
       available: checked.ok,
       reason: checked.ok ? null : checked.reason,
+      until: checked.ok ? null : checked.until ?? null,
     });
   }
   return {
     contactRanked: !!input.mailboxHash,
     stickiness: effective.stickiness,
     maxTruckAttempts: effective.maxTruckAttempts,
+    breaker: effective.breaker,
     revisions: policy.revisions,
     candidates,
   };

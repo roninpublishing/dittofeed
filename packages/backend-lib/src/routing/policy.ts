@@ -1,6 +1,9 @@
 import { createHash } from "crypto";
 import { EspSelection } from "isomorphic-lib/src/publications";
 
+import type { BreakerOverrides } from "../db/publisherSchema";
+import { BreakerSettings, resolveBreaker } from "./breaker";
+
 export type RoutingLane =
   | { mode: "automatic" }
   | { mode: "pool"; poolId: string }
@@ -33,6 +36,7 @@ export interface PolicyLevel {
   replaceInherited: boolean;
   stickiness: RoutingStickiness | null;
   maxTruckAttempts: number | null;
+  breaker?: BreakerOverrides | null;
   entries: PolicyEntry[];
 }
 
@@ -49,6 +53,7 @@ export interface EffectivePolicy {
   entries: EffectiveEntry[];
   stickiness: RoutingStickiness;
   maxTruckAttempts: number;
+  breaker: BreakerSettings;
 }
 
 export function laneKey(lane: RoutingLane): string {
@@ -124,6 +129,7 @@ export function resolvePolicy(levels: readonly PolicyLevel[]): EffectivePolicy {
   let entries = new Map<string, Partial>();
   let { stickiness } = ROUTING_DEFAULTS;
   let { maxTruckAttempts } = ROUTING_DEFAULTS;
+  const breakerLevels: (BreakerOverrides | null | undefined)[] = [];
   for (const level of levels) {
     if (level.replaceInherited) entries = new Map();
     for (const entry of level.entries) {
@@ -143,6 +149,7 @@ export function resolvePolicy(levels: readonly PolicyLevel[]): EffectivePolicy {
     }
     stickiness = level.stickiness ?? stickiness;
     maxTruckAttempts = level.maxTruckAttempts ?? maxTruckAttempts;
+    breakerLevels.push(level.breaker);
   }
   return {
     entries: [...entries.values()].map((entry) => ({
@@ -155,6 +162,7 @@ export function resolvePolicy(levels: readonly PolicyLevel[]): EffectivePolicy {
     })),
     stickiness,
     maxTruckAttempts,
+    breaker: resolveBreaker(breakerLevels),
   };
 }
 

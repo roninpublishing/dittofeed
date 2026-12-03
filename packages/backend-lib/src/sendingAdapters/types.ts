@@ -6,6 +6,7 @@ import {
   newsletterSend,
   publisherSendgridAccount,
   sendingConnection,
+  TruckReadiness,
 } from "../db/publisherSchema";
 import {
   EmailServiceProviderFailure,
@@ -172,4 +173,5 @@ export interface SendingAdapter {
   ): CapacityScope[];
   inbound: { verify(input: WebhookSignatureInput): boolean };
   settings: SettingsDescriptor;
+  inspect(truck: SendingTruck): Promise<TruckReadiness>;
 }

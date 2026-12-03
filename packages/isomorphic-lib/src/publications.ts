@@ -184,12 +184,22 @@ export const RoutingEntryRequest = Type.Object({
 }, { additionalProperties: false });
 export type RoutingEntryRequest = Static<typeof RoutingEntryRequest>;
 export const RoutingStickiness = Type.Union([Type.Literal("contact"), Type.Literal("none")]);
+export const BreakerSettingsRequest = Type.Object({
+  faultThreshold: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
+  faultWindowSeconds: Type.Optional(Type.Integer({ minimum: 10, maximum: 86400 })),
+  cooldownSeconds: Type.Optional(Type.Integer({ minimum: 10, maximum: 86400 })),
+  maxCooldownSeconds: Type.Optional(Type.Integer({ minimum: 10, maximum: 86400 })),
+  readinessTtlSeconds: Type.Optional(Type.Integer({ minimum: 30, maximum: 86400 })),
+  shortDeferSeconds: Type.Optional(Type.Integer({ minimum: 1, maximum: 3600 })),
+  refusalDeferSeconds: Type.Optional(Type.Integer({ minimum: 1, maximum: 86400 })),
+}, { additionalProperties: false });
 export const RoutingPolicyRequest = Type.Object({
   workspaceId: Id,
   newsletterId: Type.Optional(Id),
   replaceInherited: Type.Optional(Type.Boolean()),
   stickiness: Type.Optional(RoutingStickiness),
   maxTruckAttempts: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
+  breaker: Type.Optional(BreakerSettingsRequest),
   entries: Type.Array(RoutingEntryRequest, { maxItems: 50 }),
 }, { additionalProperties: false });
 export const RoutingQuery = Type.Object({ workspaceId: Id, newsletterId: Type.Optional(Id) }, { additionalProperties: false });
@@ -206,6 +216,18 @@ export const RoutingFairnessRequest = Type.Object({
   enabled: Type.Optional(Type.Boolean()),
   share: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
   priority: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })),
+}, { additionalProperties: false });
+export const FleetQuery = PublisherQuery;
+export const TruckStateRequest = Type.Object({
+  workspaceId: Id,
+  accountId: Id,
+  state: Type.Union([Type.Literal("active"), Type.Literal("paused"), Type.Literal("draining"), Type.Literal("retired")]),
+  reason: Type.Optional(Type.String({ maxLength: 200 })),
+}, { additionalProperties: false });
+export const FleetStateRequest = Type.Object({
+  workspaceId: Id,
+  action: Type.Union([Type.Literal("pause_all"), Type.Literal("resume_all")]),
+  reason: Type.Optional(Type.String({ maxLength: 200 })),
 }, { additionalProperties: false });
 export const SendingOptionsQuery = PublisherQuery;
 export const DeliveryHealthQuery = Type.Object({ workspaceId: Id, accountId: Type.Optional(Id) }, { additionalProperties: false });

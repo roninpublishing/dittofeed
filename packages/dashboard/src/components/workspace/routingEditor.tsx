@@ -17,7 +17,7 @@ import axios from "axios";
 import { useMemo, useRef, useState } from "react";
 
 import { errorText, RecordValue, text } from "../publications/settingsShared";
-import { DataTable } from "./infrastructureShared";
+import { DataTable, date } from "./infrastructureShared";
 import {
   accountLabel,
   addDraftEntry,
@@ -604,6 +604,7 @@ function RoutingPreview({
       tier: candidate.tier === null ? "" : String(candidate.tier),
       weight: candidate.weight === null ? "" : String(candidate.weight),
       status: candidate.status,
+      until: candidate.until === null ? "" : date(candidate.until),
     }),
   );
   return (
@@ -661,6 +662,7 @@ function RoutingPreview({
                 { label: "Tier", render: (item) => text(item.tier) },
                 { label: "Weight", render: (item) => text(item.weight) },
                 { label: "Status", render: (item) => text(item.status) },
+                { label: "Until", render: (item) => text(item.until) },
               ]}
             />
           </>

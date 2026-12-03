@@ -1,8 +1,7 @@
+import type { BreakerSettings } from "../routing/breaker";
 import { Send, SubmitOutcome } from "./types";
 
 export const PROVIDER_RETRY_MS = 60_000;
-export const RATE_LIMIT_DEFER_MS = 60_000;
-export const TRUCK_REFUSAL_DEFER_MS = 300_000;
 
 export function submitOutcomeUpdate(
   outcome: SubmitOutcome,
@@ -73,7 +72,8 @@ export interface AttemptOutcome {
 // attempt ledger mapping
 export function attemptOutcome(
   outcome: SubmitOutcome,
-  now: Date = new Date(),
+  now: Date,
+  settings: BreakerSettings,
 ): AttemptOutcome {
   const base = {
     failoverClass: outcome.kind,
@@ -97,7 +97,7 @@ export function attemptOutcome(
         state: "refused",
         providerStatus: outcome.status,
         requeue: true,
-        deferUntil: new Date(now.getTime() + RATE_LIMIT_DEFER_MS),
+        deferUntil: new Date(now.getTime() + settings.shortDeferSeconds * 1000),
       };
     case "refused_truck":
     case "refused_scope":
@@ -107,7 +107,9 @@ export function attemptOutcome(
         providerStatus: outcome.status,
         release: true,
         requeue: true,
-        deferUntil: new Date(now.getTime() + TRUCK_REFUSAL_DEFER_MS),
+        deferUntil: new Date(
+          now.getTime() + settings.refusalDeferSeconds * 1000,
+        ),
       };
     case "rejected_message":
       return {

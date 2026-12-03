@@ -22,11 +22,26 @@ export interface PolicyEntry {
   state: "include" | "exclude";
 }
 
+export const BREAKER_KEYS = [
+  "faultThreshold",
+  "faultWindowSeconds",
+  "cooldownSeconds",
+  "maxCooldownSeconds",
+  "readinessTtlSeconds",
+  "shortDeferSeconds",
+  "refusalDeferSeconds",
+] as const;
+
+export type BreakerOverride = Partial<
+  Record<(typeof BREAKER_KEYS)[number], number>
+>;
+
 export interface Policy {
   revision: number;
   stickiness: Stickiness | null;
   maxTruckAttempts: number | null;
   replaceInherited: boolean;
+  breaker: BreakerOverride | null;
   entries: PolicyEntry[];
 }
 
@@ -121,6 +136,17 @@ export function entryKey(accountId: string, lane: RoutingLane): string {
   return draftKey(accountId, laneValue(lane));
 }
 
+function parseBreaker(value: unknown): BreakerOverride | null {
+  if (value === null || typeof value !== "object") return null;
+  const source = record(value);
+  const breaker: BreakerOverride = {};
+  for (const key of BREAKER_KEYS) {
+    const parsed = numberOrNull(source[key]);
+    if (parsed !== null) breaker[key] = parsed;
+  }
+  return Object.keys(breaker).length ? breaker : null;
+}
+
 function parsePolicy(value: unknown): Policy | null {
   if (value === null || typeof value !== "object") return null;
   const policy = record(value);
@@ -129,6 +155,7 @@ function parsePolicy(value: unknown): Policy | null {
     stickiness: stickinessOrNull(policy.stickiness),
     maxTruckAttempts: numberOrNull(policy.maxTruckAttempts),
     replaceInherited: policy.replaceInherited === true,
+    breaker: parseBreaker(policy.breaker),
     entries: rows(policy.entries).flatMap((item) => {
       const lane = parseLane(item.lane);
       if (!lane || typeof item.accountId !== "string") return [];
@@ -341,6 +368,7 @@ export interface RoutingDraft {
   replaceInherited: boolean;
   stickiness: "inherit" | Stickiness;
   maxAttempts: string;
+  breaker: BreakerOverride | null;
 }
 
 const noOverride: DraftOverride = { mode: "inherit", tier: "", weight: "" };
@@ -392,6 +420,7 @@ export function draftFromPolicy(
     replaceInherited,
     stickiness: policy?.stickiness ?? "inherit",
     maxAttempts: numberText(policy?.maxTruckAttempts ?? null),
+    breaker: policy?.breaker ?? null,
   };
 }
 
@@ -493,6 +522,7 @@ export interface RoutingPutBody {
   replaceInherited?: boolean;
   stickiness?: Stickiness;
   maxTruckAttempts?: number;
+  breaker?: BreakerOverride;
   entries: RoutingBodyEntry[];
 }
 
@@ -581,6 +611,7 @@ export function buildRoutingBody({
         ? {}
         : { stickiness: draft.stickiness }),
       ...(attempts.value === null ? {} : { maxTruckAttempts: attempts.value }),
+      ...(draft.breaker === null ? {} : { breaker: draft.breaker }),
       entries,
     },
   };
@@ -661,11 +692,18 @@ export function buildFairnessBody({
 
 // preview
 const previewReasons: Record<string, string> = {
-  refused_by_send: "Refused by send",
   attempt_limit: "Attempt limit reached",
   lane_unavailable: "Lane unavailable",
+  truck_paused: "Paused",
+  truck_draining: "Draining",
+  truck_retired: "Retired",
   gate_closed: "Gate closed",
+  readiness_stale: "Readiness stale",
+  readiness_failed: "Not ready",
   sender_not_authorized: "Sender not authorized",
+  deferred: "Deferred",
+  suspended: "Suspended",
+  circuit_open: "Circuit open",
   verification_failed: "Verification failed",
   capacity: "At capacity",
 };
@@ -722,6 +760,7 @@ export interface PreviewCandidate {
   tier: number | null;
   weight: number | null;
   status: string;
+  until: string | null;
 }
 
 export function parsePreview(data: unknown): {
@@ -745,6 +784,10 @@ export function parsePreview(data: unknown): {
           tier: numberOrNull(item.tier),
           weight: numberOrNull(item.weight),
           status: previewStatusLabel(item.available === true, item.reason),
+          until:
+            typeof item.until === "string" && item.until !== ""
+              ? item.until
+              : null,
         },
       ];
     }),

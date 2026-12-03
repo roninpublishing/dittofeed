@@ -30,6 +30,8 @@ import {
   SendgridWebhook,
   webhookIsReady,
 } from "./newsletterSendgrid";
+// eslint-disable-next-line import/no-cycle
+import { recordReadiness } from "./routing/health";
 import { orderEntries, selectionOf } from "./routing/policy";
 // eslint-disable-next-line import/no-cycle
 import { loadEffectivePolicy } from "./routing/store";
@@ -692,6 +694,10 @@ export async function inspectSendgridAccount(input: {
       .update(sendingConnection)
       .set({ provisioning: report, status: "error", updatedAt: new Date() })
       .where(eq(sendingConnection.id, connection.id));
+    await recordReadiness(input.accountId, {
+      ready: false,
+      findings: report.findings,
+    });
     return report;
   }
 }
@@ -836,6 +842,11 @@ async function inspectConnectionState(input: ConnectionInput) {
 export async function inspectSendgridConnection(input: ConnectionInput) {
   return recordInspection(input);
 }
+// readiness without recording
+export async function inspectConnectionReadiness(input: ConnectionInput) {
+  const { report } = await inspectConnectionState(input);
+  return { ready: report.ready, findings: report.findings };
+}
 async function recordInspection(input: ConnectionInput) {
   const result = await inspectConnectionState(input);
   const previousKeys = result.connection.webhookKeys;
@@ -868,6 +879,10 @@ async function recordInspection(input: ConnectionInput) {
       updatedAt: new Date(),
     })
     .where(eq(sendingConnection.id, result.connection.id));
+  await recordReadiness(result.account.id, {
+    ready: result.report.ready,
+    findings: result.report.findings,
+  });
   return result.report;
 }
 

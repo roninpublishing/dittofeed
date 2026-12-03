@@ -40,6 +40,12 @@ import {
   requireAccount,
   verifyPinnedNewsletterSelection,
 } from "./newsletterInfrastructure";
+import { breakerFromJson } from "./routing/breaker";
+import {
+  recordOutcomeHealth,
+  recordVerificationFault,
+  releaseProbes,
+} from "./routing/health";
 import { effectiveFairness, listDueSendIds } from "./routing/fairness";
 import {
   requireRoutable,
@@ -764,6 +770,7 @@ async function releaseAttempt(
   attempt: Attempt,
   patch: Partial<Send>,
 ): Promise<void> {
+  await releaseProbes(tx, row.id);
   await releaseCharges(tx, attempt.reservation);
   await tx
     .update(newsletterSendAttempt)
@@ -1008,7 +1015,17 @@ async function attemptNewsletterSend(id: string): Promise<void> {
         candidateIpIds: attempt.candidateIpIds,
         providerPoolName: attempt.providerPoolName ?? undefined,
       });
-    } catch {
+    } catch (error) {
+      await recordVerificationFault(tx, {
+        accountId: attempt.accountId,
+        sendId: id,
+        code:
+          error instanceof NewsletterInfrastructureError
+            ? error.code
+            : "verification_failed",
+        settings: breakerFromJson(attempt.routeDecision?.breaker),
+        now: new Date(),
+      });
       await releaseAttempt(tx, row, attempt, {
         state: "queued",
         error: "Pinned ESP selection not verified",
@@ -1063,7 +1080,16 @@ async function attemptNewsletterSend(id: string): Promise<void> {
     }
     // attempt outcome
     const endedAt = new Date();
-    const recorded = attemptOutcome(outcome, endedAt);
+    const breaker = breakerFromJson(attempt.routeDecision?.breaker);
+    const recorded = attemptOutcome(outcome, endedAt, breaker);
+    await recordOutcomeHealth(tx, {
+      accountId: attempt.accountId,
+      sendId: id,
+      senderDomain: row.senderDomain,
+      outcome,
+      settings: breaker,
+      now: endedAt,
+    });
     if (recorded.release) await releaseCharges(tx, attempt.reservation);
     await tx
       .update(newsletterSendAttempt)

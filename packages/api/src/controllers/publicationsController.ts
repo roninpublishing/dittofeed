@@ -62,6 +62,11 @@ import {
   getFairnessSettings,
   putFairnessSettings,
 } from "backend-lib/src/routing/fairness";
+import {
+  getFleet,
+  setFleetState,
+  setTruckState,
+} from "backend-lib/src/routing/fleet";
 import { previewRoute } from "backend-lib/src/routing/select";
 import {
   getRoutingPolicies,
@@ -719,6 +724,61 @@ export default async function publicationsController(fastify: FastifyInstance) {
           enabled: enabled ?? null,
           share: share ?? null,
           priority: priority ?? null,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.get(
+    "/infrastructure/fleet",
+    {
+      schema: {
+        ...base,
+        description:
+          "List every ESP account with its operator state, readiness snapshot, circuit state, active deferral, recent fault counts, tightest capacity headroom (null when unknown) and 24 hour attempt counts. One aggregated read: no provider call.",
+        querystring: contracts.FleetQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () =>
+        getFleet(await publisher(request.query.workspaceId)),
+      ),
+  );
+  f.put(
+    "/infrastructure/accounts/state",
+    {
+      schema: {
+        ...base,
+        description:
+          "Set one ESP account to active, paused, draining or retired. Paused and draining accounts take no new claims and queued mail routes around them; in-flight attempts finish. Audited; never sends mail.",
+        body: contracts.TruckStateRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...body } = request.body;
+        return setTruckState({
+          ...body,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.put(
+    "/infrastructure/fleet/state",
+    {
+      schema: {
+        ...base,
+        description:
+          "Pause every active ESP account of the workspace, or resume the accounts a previous pause_all paused (accounts paused individually stay paused). One audit entry lists the affected accounts; never sends mail.",
+        body: contracts.FleetStateRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...body } = request.body;
+        return setFleetState({
+          ...body,
           publisherId: await trackingPublisher(request, workspaceId, true),
           actor: heldMailboxActor(request),
         });

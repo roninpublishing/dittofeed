@@ -3,15 +3,26 @@ import {
   Box,
   Button,
   Chip,
+  MenuItem,
   Stack,
   Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TableSortLabel,
   Tabs,
+  TextField,
   Typography,
 } from "@mui/material";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { ReactNode, useState } from "react";
 
+import { useAppStorePick } from "../../lib/appStore";
 import {
   errorText,
   record,
@@ -22,8 +33,41 @@ import {
 import type { AccountOperation } from "./accountOperations";
 import { deliveryMetricValue, useDeliveryHealth } from "./deliveryMetrics";
 import {
+  actionConfirmations,
+  actionLabels,
+  availableActions,
+  buildAccountStateBody,
+  buildFleetRows,
+  buildFleetStateBody,
+  bulkConfirmations,
+  bulkLabels,
+  capacityLabel,
+  countLabel,
+  degradedScopeCount,
+  filterFleetRows,
+  FleetAction,
+  FleetBulkAction,
+  FleetFilters,
+  FleetRow,
+  FleetSortKey,
+  FleetTruck,
+  healthLabels,
+  HealthState,
+  noFilters,
+  OPERATOR_STATES,
+  parseFleet,
+  providerOptions,
+  readinessLabel,
+  REASON_MAX,
+  SortDirection,
+  sortFleetRows,
+  stateLabels,
+} from "./fleetState";
+import { canManageHeldMailboxes } from "./heldMailboxState";
+import {
   DataTable,
   date,
+  EditorDialog,
   InfrastructureProps,
   Readiness,
   strings,
@@ -423,6 +467,437 @@ function AccountDetails({
   );
 }
 
+type FleetPending =
+  | { kind: "account"; row: FleetRow; action: FleetAction }
+  | { kind: "bulk"; action: FleetBulkAction };
+
+const fleetColumns: { key: FleetSortKey; label: string }[] = [
+  { key: "name", label: "Name" },
+  { key: "provider", label: "Provider" },
+  { key: "state", label: "State" },
+  { key: "health", label: "Health" },
+  { key: "readiness", label: "Readiness" },
+  { key: "capacity", label: "Capacity" },
+  { key: "sent", label: "Sent 24 h" },
+  { key: "refused", label: "Refused 24 h" },
+  { key: "deferred", label: "Deferred" },
+  { key: "accepted", label: "Last accepted" },
+];
+
+const healthColors: Record<
+  HealthState,
+  "default" | "success" | "warning" | "error"
+> = {
+  ok: "success",
+  degraded: "warning",
+  open: "error",
+  half_open: "warning",
+  suspended: "error",
+};
+
+function FleetTable({
+  accounts,
+  summaries,
+  healthState,
+  unrouted,
+  workspaceId,
+  apiBase,
+  onComplete,
+}: {
+  accounts: RecordValue[];
+  summaries: Map<string, RecordValue>;
+  healthState: "loading" | "unavailable" | "ready";
+  unrouted: number | null;
+  workspaceId: string;
+  apiBase: string;
+  onComplete: () => Promise<void>;
+}) {
+  const queryClient = useQueryClient();
+  const { authMode, memberRoles } = useAppStorePick([
+    "authMode",
+    "memberRoles",
+  ]);
+  const canManage = canManageHeldMailboxes(
+    authMode ?? "",
+    memberRoles,
+    workspaceId,
+  );
+  const fleet = useQuery({
+    queryKey: ["workspace-fleet", apiBase, workspaceId],
+    enabled: Boolean(workspaceId),
+    staleTime: 15_000,
+    queryFn: async ({ signal }) => {
+      const response = await axios.get<{ data: unknown }>(
+        `${apiBase}/api/publications/infrastructure/fleet`,
+        { params: { workspaceId }, signal },
+      );
+      return parseFleet(response.data.data);
+    },
+  });
+  const [filters, setFilters] = useState<FleetFilters>(noFilters);
+  const [sort, setSort] = useState<{
+    key: FleetSortKey;
+    direction: SortDirection;
+  }>({ key: "name", direction: "asc" });
+  const [pending, setPending] = useState<FleetPending | null>(null);
+  const [reason, setReason] = useState("");
+  const allRows = buildFleetRows(accounts, fleet.data, unrouted);
+  const visible = sortFleetRows(
+    filterFleetRows(allRows, filters),
+    sort.key,
+    sort.direction,
+  );
+  let fallback = "Unknown";
+  if (fleet.isError) fallback = "Unavailable";
+  else if (fleet.isPending) fallback = "Loading";
+  const cell = (row: FleetRow, render: (truck: FleetTruck) => ReactNode) => {
+    if (row.unrouted !== null) return "";
+    return row.truck ? render(row.truck) : fallback;
+  };
+  const ask = (next: FleetPending) => {
+    setReason("");
+    setPending(next);
+  };
+  const refresh = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: ["workspace-fleet", apiBase, workspaceId],
+      }),
+      onComplete(),
+    ]);
+  };
+  const submit = async () => {
+    if (!pending) return;
+    if (pending.kind === "account") {
+      await axios.put(
+        `${apiBase}/api/publications/infrastructure/accounts/state`,
+        buildAccountStateBody({
+          workspaceId,
+          accountId: pending.row.id,
+          action: pending.action,
+          reason,
+        }),
+      );
+    } else {
+      await axios.put(
+        `${apiBase}/api/publications/infrastructure/fleet/state`,
+        buildFleetStateBody({ workspaceId, action: pending.action, reason }),
+      );
+    }
+    setPending(null);
+    await refresh();
+  };
+  const denied = canManage ? "" : "Admin or Workspace Manager only";
+  return (
+    <Stack spacing={1.5}>
+      <Stack
+        direction="row"
+        spacing={1}
+        useFlexGap
+        flexWrap="wrap"
+        alignItems="center"
+      >
+        <TextField
+          size="small"
+          label="Search"
+          value={filters.search}
+          onChange={(event) =>
+            setFilters({ ...filters, search: event.target.value })
+          }
+          sx={{ width: 200 }}
+        />
+        <TextField
+          select
+          size="small"
+          label="Provider"
+          value={filters.provider}
+          onChange={(event) =>
+            setFilters({ ...filters, provider: event.target.value })
+          }
+          sx={{ width: 150 }}
+        >
+          <MenuItem value="">All</MenuItem>
+          {providerOptions(allRows).map((provider) => (
+            <MenuItem key={provider} value={provider}>
+              {provider}
+            </MenuItem>
+          ))}
+        </TextField>
+        <TextField
+          select
+          size="small"
+          label="State"
+          value={filters.state}
+          onChange={(event) =>
+            setFilters({
+              ...filters,
+              state:
+                OPERATOR_STATES.find((state) => state === event.target.value) ??
+                "",
+            })
+          }
+          sx={{ width: 150 }}
+        >
+          <MenuItem value="">All</MenuItem>
+          {OPERATOR_STATES.map((state) => (
+            <MenuItem key={state} value={state}>
+              {stateLabels[state]}
+            </MenuItem>
+          ))}
+        </TextField>
+        <Box sx={{ flexGrow: 1 }} />
+        {denied && (
+          <Typography variant="caption" color="text.secondary">
+            {denied}
+          </Typography>
+        )}
+        <Button
+          variant="outlined"
+          color="warning"
+          disabled={!canManage}
+          onClick={() => ask({ kind: "bulk", action: "pause_all" })}
+        >
+          {bulkLabels.pause_all}
+        </Button>
+        <Button
+          variant="outlined"
+          disabled={!canManage}
+          onClick={() => ask({ kind: "bulk", action: "resume_all" })}
+        >
+          {bulkLabels.resume_all}
+        </Button>
+      </Stack>
+      {fleet.isError && (
+        <Alert
+          severity="warning"
+          action={
+            <Button color="inherit" onClick={() => void fleet.refetch()}>
+              Retry
+            </Button>
+          }
+        >
+          Fleet unavailable: {errorText(fleet.error)}
+        </Alert>
+      )}
+      <TableContainer sx={{ maxWidth: "100%", overflowX: "auto" }}>
+        <Table
+          size="small"
+          aria-label="Workspace ESP accounts"
+          sx={{ minWidth: 520 }}
+        >
+          <TableHead>
+            <TableRow>
+              {fleetColumns.map((column) => (
+                <TableCell
+                  key={column.key}
+                  sortDirection={
+                    sort.key === column.key ? sort.direction : false
+                  }
+                >
+                  <TableSortLabel
+                    active={sort.key === column.key}
+                    direction={sort.key === column.key ? sort.direction : "asc"}
+                    onClick={() =>
+                      setSort({
+                        key: column.key,
+                        direction:
+                          sort.key === column.key && sort.direction === "asc"
+                            ? "desc"
+                            : "asc",
+                      })
+                    }
+                  >
+                    {column.label}
+                  </TableSortLabel>
+                </TableCell>
+              ))}
+              <TableCell>Added</TableCell>
+              <TableCell>Attempts (30d)</TableCell>
+              <TableCell>Delivered (30d)</TableCell>
+              <TableCell>Deliverability (30d)</TableCell>
+              <TableCell>Bounced (30d)</TableCell>
+              <TableCell>Complaints (30d)</TableCell>
+              <TableCell>Actions</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {visible.map((row) => {
+              const account = accounts.find((item) => item.id === row.id);
+              const summary = summaries.get(row.id);
+              const isUnrouted = row.unrouted !== null;
+              return (
+                <TableRow key={row.id}>
+                  <TableCell component="th" scope="row">
+                    {isUnrouted ? (
+                      row.name
+                    ) : (
+                      <Link href={`/workspace/esp-accounts/${row.id}`}>
+                        {row.name}
+                      </Link>
+                    )}
+                  </TableCell>
+                  <TableCell>{row.provider}</TableCell>
+                  <TableCell>
+                    {cell(row, (truck) => (
+                      <Stack spacing={0.5} alignItems="flex-start">
+                        <Chip size="small" label={stateLabels[truck.state]} />
+                        {truck.pausedByFleet && (
+                          <Typography variant="caption" color="text.secondary">
+                            Fleet pause
+                          </Typography>
+                        )}
+                      </Stack>
+                    ))}
+                  </TableCell>
+                  <TableCell>
+                    {cell(row, (truck) => (
+                      <Stack spacing={0.5} alignItems="flex-start">
+                        <Chip
+                          size="small"
+                          color={healthColors[truck.health.health]}
+                          label={healthLabels[truck.health.health]}
+                        />
+                        {truck.health.since && (
+                          <Typography variant="caption" color="text.secondary">
+                            {date(truck.health.since)}
+                          </Typography>
+                        )}
+                        {degradedScopeCount(truck) > 0 && (
+                          <Typography variant="caption" color="text.secondary">
+                            {degradedScopeCount(truck)} domain not ok
+                          </Typography>
+                        )}
+                      </Stack>
+                    ))}
+                  </TableCell>
+                  <TableCell>
+                    {cell(row, (truck) => (
+                      <Stack spacing={0.5} alignItems="flex-start">
+                        <Chip
+                          size="small"
+                          color={
+                            readinessLabel(truck) === "Ready"
+                              ? "success"
+                              : "default"
+                          }
+                          label={readinessLabel(truck)}
+                        />
+                        {truck.readiness.inspectedAt && (
+                          <Typography variant="caption" color="text.secondary">
+                            {date(truck.readiness.inspectedAt)}
+                          </Typography>
+                        )}
+                      </Stack>
+                    ))}
+                  </TableCell>
+                  <TableCell>
+                    {cell(row, (truck) => capacityLabel(truck.capacity))}
+                  </TableCell>
+                  <TableCell>
+                    {cell(row, (truck) => countLabel(truck.sent24h))}
+                  </TableCell>
+                  <TableCell>
+                    {cell(row, (truck) => countLabel(truck.refused24h))}
+                  </TableCell>
+                  <TableCell>
+                    {cell(row, (truck) =>
+                      truck.health.deferUntil
+                        ? date(truck.health.deferUntil)
+                        : "",
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {cell(row, (truck) => date(truck.lastAcceptedAt))}
+                  </TableCell>
+                  <TableCell>
+                    {isUnrouted ? "" : date(account?.createdAt)}
+                  </TableCell>
+                  <TableCell>
+                    {row.unrouted !== null
+                      ? row.unrouted.toLocaleString()
+                      : deliveryMetricValue(summary, "sends", healthState)}
+                  </TableCell>
+                  <TableCell>
+                    {deliveryMetricValue(summary, "delivered", healthState)}
+                  </TableCell>
+                  <TableCell>
+                    {deliveryMetricValue(
+                      summary,
+                      "deliverabilityRate",
+                      healthState,
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {deliveryMetricValue(summary, "bounced", healthState)}
+                  </TableCell>
+                  <TableCell>
+                    {deliveryMetricValue(summary, "complaints", healthState)}
+                  </TableCell>
+                  <TableCell>
+                    {cell(row, (truck) => (
+                      <Stack direction="row" spacing={0.5}>
+                        {availableActions(truck.state).map((action) => (
+                          <Button
+                            key={action}
+                            size="small"
+                            color={action === "retire" ? "error" : "primary"}
+                            disabled={!canManage}
+                            onClick={() =>
+                              ask({ kind: "account", row, action })
+                            }
+                          >
+                            {actionLabels[action]}
+                          </Button>
+                        ))}
+                      </Stack>
+                    ))}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+            {!visible.length && (
+              <TableRow>
+                <TableCell colSpan={fleetColumns.length + 7}>
+                  No records
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </TableContainer>
+      {pending && (
+        <EditorDialog
+          title={
+            pending.kind === "account"
+              ? `${actionLabels[pending.action]} · ${pending.row.name}`
+              : bulkLabels[pending.action]
+          }
+          action={
+            pending.kind === "account"
+              ? actionLabels[pending.action]
+              : bulkLabels[pending.action]
+          }
+          confirmation={
+            pending.kind === "account"
+              ? actionConfirmations[pending.action]
+              : bulkConfirmations[pending.action]
+          }
+          onClose={() => setPending(null)}
+          onSubmit={submit}
+        >
+          <TextField
+            size="small"
+            label="Reason"
+            value={reason}
+            inputProps={{ maxLength: REASON_MAX }}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </EditorDialog>
+      )}
+    </Stack>
+  );
+}
+
 function EspAccountsContent(props: InfrastructureProps) {
   const { infrastructure, accountId, workspaceId, apiBase, onComplete } = props;
   const [creating, setCreating] = useState(false);
@@ -441,10 +916,7 @@ function EspAccountsContent(props: InfrastructureProps) {
     ]),
   );
   const unrouted = health.data?.unrouted;
-  const tableRows =
-    typeof unrouted === "number" && unrouted > 0
-      ? [...accounts, { id: "unrouted", name: "Unrouted", unrouted }]
-      : accounts;
+
   if (accountId) {
     if (!selected)
       return <Alert severity="warning">ESP account not found</Alert>;
@@ -480,86 +952,14 @@ function EspAccountsContent(props: InfrastructureProps) {
           Activity summary unavailable: {errorText(health.error)}
         </Alert>
       )}
-      <DataTable
-        label="Workspace ESP accounts"
-        data={tableRows}
-        columns={[
-          {
-            label: "Account",
-            render: (account) =>
-              typeof account.unrouted === "number" ? (
-                text(account.name)
-              ) : (
-                <Link href={`/workspace/esp-accounts/${text(account.id)}`}>
-                  {text(account.name)}
-                </Link>
-              ),
-          },
-          { label: "Provider", render: (account) => text(account.provider) },
-          {
-            label: "Connection",
-            render: (account) =>
-              typeof account.unrouted === "number" ? (
-                ""
-              ) : (
-                <Readiness account={account} />
-              ),
-          },
-          {
-            label: "Added",
-            render: (account) =>
-              typeof account.unrouted === "number"
-                ? ""
-                : date(account.createdAt),
-          },
-          {
-            label: "Attempts (30d)",
-            render: (account) =>
-              typeof account.unrouted === "number"
-                ? account.unrouted.toLocaleString()
-                : deliveryMetricValue(
-                    summaries.get(text(account.id)),
-                    "sends",
-                    healthState,
-                  ),
-          },
-          {
-            label: "Delivered (30d)",
-            render: (account) =>
-              deliveryMetricValue(
-                summaries.get(text(account.id)),
-                "delivered",
-                healthState,
-              ),
-          },
-          {
-            label: "Deliverability (30d)",
-            render: (account) =>
-              deliveryMetricValue(
-                summaries.get(text(account.id)),
-                "deliverabilityRate",
-                healthState,
-              ),
-          },
-          {
-            label: "Bounced (30d)",
-            render: (account) =>
-              deliveryMetricValue(
-                summaries.get(text(account.id)),
-                "bounced",
-                healthState,
-              ),
-          },
-          {
-            label: "Complaints (30d)",
-            render: (account) =>
-              deliveryMetricValue(
-                summaries.get(text(account.id)),
-                "complaints",
-                healthState,
-              ),
-          },
-        ]}
+      <FleetTable
+        accounts={accounts}
+        summaries={summaries}
+        healthState={healthState}
+        unrouted={typeof unrouted === "number" ? unrouted : null}
+        workspaceId={workspaceId}
+        apiBase={apiBase}
+        onComplete={onComplete}
       />
       <RoutingEditor
         workspaceId={workspaceId}

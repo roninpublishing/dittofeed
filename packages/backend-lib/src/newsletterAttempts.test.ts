@@ -4,6 +4,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import { err, ok } from "neverthrow";
 
+import { endTruckDeferrals, seedReadiness } from "../test/fleetFixture";
 import { installNewsletterSecretFixture } from "../test/newsletterSecretFixture";
 import { setDefaultRoute } from "../test/routingFixture";
 import * as batch from "./apps/batch";
@@ -99,6 +100,7 @@ describe("send attempt ledger", () => {
           webhookKeys: [],
           status: "ready" as const,
         });
+      await seedReadiness([accountIds[i]!]);
       await db()
         .insert(tables.sendingIp)
         .values({
@@ -240,6 +242,7 @@ describe("send attempt ledger", () => {
       .update(tables.newsletterSendAttempt)
       .set({ deferUntil: null })
       .where(eq(tables.newsletterSendAttempt.sendId, id));
+    await endTruckDeferrals(accountIds);
     await db()
       .update(tables.newsletterSend)
       .set({ nextAttemptAt: new Date(0) })
@@ -550,6 +553,7 @@ describe("send attempt ledger", () => {
       const firstHour = Math.floor(claimedAt / 3_600_000) * 3_600_000;
       expect(await hourly()).toEqual([[firstHour, 0]]);
 
+      await seedReadiness(accountIds);
       await makeDue(sendId);
       await drainNewsletterSends();
       const laterHour =

@@ -93,6 +93,7 @@ function policy(entries: PolicyEntry[], extra: Partial<Policy> = {}): Policy {
     stickiness: null,
     maxTruckAttempts: null,
     replaceInherited: false,
+    breaker: null,
     entries,
     ...extra,
   };
@@ -564,7 +565,107 @@ describe("preview", () => {
         tier: 0,
         weight: 1,
         status: "Attempt limit reached",
+        until: null,
       },
     ]);
+  });
+
+  it("carries the deferral end time", () => {
+    const until = "2026-01-02T03:04:05.000Z";
+    const preview = parsePreview({
+      contactRanked: false,
+      candidates: [
+        {
+          rank: 1,
+          accountName: "Alpha",
+          lane: auto,
+          available: false,
+          reason: "circuit_open",
+          until,
+        },
+        {
+          rank: 2,
+          accountName: "Beta",
+          lane: auto,
+          available: false,
+          reason: "deferred",
+          until: null,
+        },
+      ],
+    });
+    expect(preview.candidates.map((item) => [item.status, item.until])).toEqual(
+      [
+        ["Circuit open", until],
+        ["Deferred", null],
+      ],
+    );
+  });
+
+  it("labels every skip reason and no longer knows refused_by_send", () => {
+    const labels = {
+      attempt_limit: "Attempt limit reached",
+      lane_unavailable: "Lane unavailable",
+      truck_paused: "Paused",
+      truck_draining: "Draining",
+      truck_retired: "Retired",
+      gate_closed: "Gate closed",
+      readiness_stale: "Readiness stale",
+      readiness_failed: "Not ready",
+      sender_not_authorized: "Sender not authorized",
+      deferred: "Deferred",
+      suspended: "Suspended",
+      circuit_open: "Circuit open",
+      verification_failed: "Verification failed",
+      capacity: "At capacity",
+    };
+    for (const [reason, label] of Object.entries(labels))
+      expect(previewStatusLabel(false, reason)).toBe(label);
+    expect(previewStatusLabel(false, "refused_by_send")).toBe(
+      "refused_by_send",
+    );
+  });
+});
+
+describe("breaker override", () => {
+  const breaker = { faultThreshold: 4, cooldownSeconds: 90 };
+
+  it("parses and drops non-numeric keys", () => {
+    const view = parseRoutingView({
+      publisher: {
+        revision: 2,
+        entries: [],
+        breaker: { ...breaker, shortDeferSeconds: "x", extra: 1 },
+      },
+      newsletter: { revision: 1, entries: [], breaker: {} },
+    });
+    expect(view.publisher?.breaker).toEqual(breaker);
+    expect(view.newsletter?.breaker).toBeNull();
+  });
+
+  it("sends the stored breaker back unchanged on save", () => {
+    const stored = policy([entry(accountA, auto)], { breaker });
+    const draft = draftFromPolicy(stored, [], false);
+    const result = buildRoutingBody({ workspaceId, draft, inherited: [] });
+    expect(result).toMatchObject({ ok: true });
+    if (result.ok) expect(result.body.breaker).toEqual(breaker);
+    const scoped = buildRoutingBody({
+      workspaceId,
+      newsletterId,
+      draft: draftFromPolicy(stored, [], true),
+      inherited: [],
+    });
+    expect(scoped).toMatchObject({ ok: true, body: { breaker } });
+  });
+
+  it("omits the breaker key when the policy has none", () => {
+    for (const stored of [null, policy([entry(accountA, auto)])]) {
+      const result = buildRoutingBody({
+        workspaceId,
+        draft: draftFromPolicy(stored, [], false),
+        inherited: [],
+      });
+      expect(result).toMatchObject({ ok: true });
+      if (result.ok) expect(result.body).not.toHaveProperty("breaker");
+    }
   });
 });

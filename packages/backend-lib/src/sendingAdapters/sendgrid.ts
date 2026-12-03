@@ -3,6 +3,8 @@ import { MailDataRequired } from "@sendgrid/mail";
 import { verifyTimestampedSignature } from "../crypto";
 // eslint-disable-next-line import/no-cycle
 import { sendMail } from "../destinations/sendgrid";
+// eslint-disable-next-line import/no-cycle
+import { inspectConnectionReadiness } from "../newsletterInfrastructure";
 import { EmailProviderType } from "../types";
 import { ipCapacityScope } from "./ipCapacity";
 import { SendingAdapter, SubmitOutcome, WebhookSignatureInput } from "./types";
@@ -138,4 +140,9 @@ export const sendgridAdapter: SendingAdapter = {
       { key: "ip_reassignment", risk: "existing" },
     ],
   },
+  inspect: ({ account, connection }) =>
+    inspectConnectionReadiness({
+      publisherId: account.publisherId,
+      connectionId: connection.id,
+    }),
 };

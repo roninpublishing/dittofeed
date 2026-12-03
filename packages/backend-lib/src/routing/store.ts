@@ -3,6 +3,7 @@ import { EspSelection } from "isomorphic-lib/src/publications";
 
 import { Db, db } from "../db";
 import {
+  BreakerOverrides,
   newsletter,
   publisher,
   publisherSendgridAccount,
@@ -15,6 +16,7 @@ import {
 import { selectionResources } from "../newsletterInfrastructure";
 import { NewsletterInfrastructureError } from "../newsletterSendgrid";
 import { recordPublisherAudit } from "../publisherAudit";
+import { breakerError, cleanBreaker } from "./breaker";
 import {
   EffectivePolicy,
   entryKey,
@@ -42,6 +44,7 @@ export interface RoutingPolicyView {
   revision: number;
   stickiness: RoutingStickiness | null;
   maxTruckAttempts: number | null;
+  breaker: BreakerOverrides | null;
   replaceInherited: boolean;
   updatedBy: string;
   updatedAt: Date;
@@ -62,6 +65,7 @@ export interface PutRoutingInput {
   replaceInherited?: boolean;
   stickiness?: RoutingStickiness | null;
   maxTruckAttempts?: number | null;
+  breaker?: BreakerOverrides | null;
   entries: RoutingEntryInput[];
   actor: string;
 }
@@ -114,6 +118,7 @@ export async function loadPolicyViews(
         revision: policy.revision,
         stickiness: policy.stickiness,
         maxTruckAttempts: policy.maxTruckAttempts,
+        breaker: policy.breaker,
         replaceInherited: policy.replaceInherited,
         updatedBy: policy.updatedBy,
         updatedAt: policy.updatedAt,
@@ -150,6 +155,7 @@ function levelOf(
           replaceInherited: view.replaceInherited,
           stickiness: view.stickiness,
           maxTruckAttempts: view.maxTruckAttempts,
+          breaker: view.breaker,
           entries: view.entries,
         },
       ]
@@ -168,12 +174,18 @@ export async function loadEffectivePolicy(input: {
   newsletterId: string;
   pin?: EspSelection | null;
 }): Promise<LoadedPolicy> {
-  if (input.pin)
+  if (input.pin) {
+    const scoped = await loadPolicyViews(input.publisherId, input.newsletterId);
     return {
-      effective: resolvePolicy([pinLevel(input.pin)]),
+      effective: resolvePolicy([
+        ...levelOf(scoped.publisher, "publisher"),
+        ...levelOf(scoped.newsletter, "newsletter"),
+        pinLevel(input.pin),
+      ]),
       source: "pin",
       revisions: { publisher: null, newsletter: null },
     };
+  }
   const views = await loadPolicyViews(input.publisherId, input.newsletterId);
   return {
     effective: resolvePolicy([
@@ -244,6 +256,7 @@ function normalize(input: PutRoutingInput): RoutingEntryInput[] {
       input.maxTruckAttempts > 10)
   )
     fail("invalid_max_truck_attempts");
+  if (breakerError(input.breaker)) fail("invalid_breaker_setting");
   return input.entries;
 }
 
@@ -288,7 +301,11 @@ async function requireLane(publisherId: string, entry: RoutingEntryInput) {
 function snapshot(
   view: Pick<
     RoutingPolicyView,
-    "replaceInherited" | "stickiness" | "maxTruckAttempts" | "entries"
+    | "replaceInherited"
+    | "stickiness"
+    | "maxTruckAttempts"
+    | "breaker"
+    | "entries"
   > | null,
 ): Record<string, unknown> | null {
   if (!view) return null;
@@ -296,6 +313,7 @@ function snapshot(
     replaceInherited: view.replaceInherited,
     stickiness: view.stickiness,
     maxTruckAttempts: view.maxTruckAttempts,
+    breaker: view.breaker,
     entries: view.entries.map((entry) => ({
       accountId: entry.accountId,
       lane: laneKey(entry.lane),
@@ -334,6 +352,7 @@ export async function putRoutingPolicy(input: PutRoutingInput) {
     replaceInherited: input.replaceInherited ?? false,
     stickiness: input.stickiness ?? null,
     maxTruckAttempts: input.maxTruckAttempts ?? null,
+    breaker: cleanBreaker(input.breaker),
     entries: entries
       .map((entry) => ({
         accountId: entry.accountId,
@@ -349,6 +368,7 @@ export async function putRoutingPolicy(input: PutRoutingInput) {
     !next.replaceInherited &&
     next.stickiness === null &&
     next.maxTruckAttempts === null &&
+    next.breaker === null &&
     next.entries.length === 0;
   return db().transaction(async (tx) => {
     // publisher lock
@@ -387,6 +407,7 @@ export async function putRoutingPolicy(input: PutRoutingInput) {
             revision,
             stickiness: next.stickiness,
             maxTruckAttempts: next.maxTruckAttempts,
+            breaker: next.breaker,
             replaceInherited: next.replaceInherited,
             updatedBy: input.actor,
           })
@@ -402,6 +423,7 @@ export async function putRoutingPolicy(input: PutRoutingInput) {
             revision,
             stickiness: next.stickiness,
             maxTruckAttempts: next.maxTruckAttempts,
+            breaker: next.breaker,
             replaceInherited: next.replaceInherited,
             updatedBy: input.actor,
           })

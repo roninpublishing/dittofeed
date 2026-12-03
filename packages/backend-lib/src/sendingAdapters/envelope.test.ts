@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import { ok } from "neverthrow";
 
+import { seedReadiness } from "../../test/fleetFixture";
 import { installNewsletterSecretFixture } from "../../test/newsletterSecretFixture";
 import * as batch from "../apps/batch";
 import config from "../config";
@@ -90,6 +91,7 @@ describe("stored newsletter envelopes", () => {
         webhookKeys: [],
         status: "ready" as const,
       });
+    await seedReadiness([accountId]);
     await db().insert(tables.sendingIp).values({
       id: ipId,
       canonicalIpId: ipId,

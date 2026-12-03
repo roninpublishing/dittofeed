@@ -252,3 +252,81 @@ test("publisher management operations cannot be redirected into a newsletter", a
   const bridge = new ApiBridge(config, async () => { throw new Error("must not issue a request"); });
   await assert.rejects(bridge.invoke(management, { newsletterId: "7bb3105f-5dcf-4d49-a2e2-3585b5795261" }), /Invalid tool arguments/);
 });
+
+const heldPath = "/api/admin/publications/held-mailboxes";
+const heldAction = { post: { requestBody: { required: true, content: { "application/json": { schema: {
+  type: "object", additionalProperties: false, required: ["workspaceId", "receiptId"],
+  properties: { workspaceId: { type: "string" }, receiptId: { type: "string" } },
+} } } } } };
+const heldDocument: ApiDocument = { paths: {
+  [heldPath]: { get: { parameters: [{ name: "workspaceId", in: "query", required: true, schema: { type: "string" } }] } },
+  [`${heldPath}/release`]: heldAction,
+  [`${heldPath}/suppress`]: heldAction,
+  [`${heldPath}/settings`]: {
+    get: { parameters: [{ name: "workspaceId", in: "query", required: true, schema: { type: "string" } }] },
+    put: { requestBody: { required: true, content: { "application/json": { schema: {
+      type: "object", additionalProperties: false, required: ["workspaceId", "mode", "afterHours"],
+      properties: {
+        workspaceId: { type: "string" },
+        mode: { anyOf: [{ type: "string", enum: ["off", "suppress", "release"] }, { type: "null" }] },
+        afterHours: { anyOf: [{ type: "integer", minimum: 1, maximum: 720 }, { type: "null" }] },
+      },
+    } } } } },
+  },
+} };
+
+test("held mailbox tools follow the independent read and destructive grants and send workspace-scoped bodies", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(heldDocument, scopes).values()].map((item) => `${item.method} ${item.path.slice(heldPath.length)}`).sort();
+  assert.deepEqual(listed(["read"]), ["GET ", "GET /settings"]);
+  assert.deepEqual(listed(["write", "sensitive"]), []);
+  assert.deepEqual(listed(["destructive"]), ["POST /release", "POST /suppress", "PUT /settings"]);
+  const calls: { method: string; path: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: ["destructive"] }, async (input, init) => {
+    calls.push({ method: init!.method!, path: new URL(String(input)).pathname, body: JSON.parse(String(init!.body)) });
+    return new Response('{"data":{"resolution":"released"}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (suffix: string) => {
+    const value = [...createOperations(heldDocument, ["destructive"]).values()].find((item) => item.path === `${heldPath}${suffix}`);
+    assert.ok(value);
+    return value;
+  };
+  const receiptId = "0f6a4a5e-0b7e-4b8e-9a43-1b1f2c5a7d10";
+  assert.equal((await bridge.invoke(find("/release"), { body: { receiptId } })).status, 200);
+  assert.equal((await bridge.invoke(find("/settings"), { body: { mode: "suppress", afterHours: 24 } })).status, 200);
+  assert.deepEqual(calls, [
+    { method: "POST", path: `${heldPath}/release`, body: { receiptId, workspaceId } },
+    { method: "PUT", path: `${heldPath}/settings`, body: { mode: "suppress", afterHours: 24, workspaceId } },
+  ]);
+  await assert.rejects(bridge.invoke(find("/settings"), { body: { mode: "suppress", afterHours: 0 } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("/release"), { body: { receiptId, workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  const readOnly = new ApiBridge(config, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(readOnly.invoke(find("/release"), { body: { receiptId } }), /not granted/);
+  assert.equal(calls.length, 2);
+});
+
+const historyPath = "/api/admin/publications/history";
+const historyDocument: ApiDocument = { paths: {
+  [historyPath]: { get: { parameters: ["workspaceId", "newsletterId", "action", "before", "limit"].map((name) => ({
+    name, in: "query", required: name === "workspaceId", schema: name === "limit" ? { type: "integer", minimum: 1, maximum: 100 } : { type: "string" },
+  })) } },
+} };
+
+test("history tool needs the read grant and sends filters under the configured workspace", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) => [...createOperations(historyDocument, scopes).values()].map((item) => item.path);
+  assert.deepEqual(listed(["read"]), [historyPath]);
+  assert.deepEqual(listed(["write", "sensitive", "destructive"]), []);
+  const urls: URL[] = [];
+  const bridge = new ApiBridge(config, async (input) => {
+    urls.push(new URL(String(input)));
+    return new Response('{"data":{"items":[],"nextCursor":null}}', { headers: { "content-type": "application/json" } });
+  });
+  const operation = [...createOperations(historyDocument, ["read"]).values()][0]!;
+  const newsletterId = "7bb3105f-5dcf-4d49-a2e2-3585b5795261";
+  assert.equal((await bridge.invoke(operation, { query: { newsletterId, action: "held_mailbox", limit: 10 } })).status, 200);
+  assert.equal(urls.length, 1);
+  assert.deepEqual(Object.fromEntries(urls[0]!.searchParams), { workspaceId, newsletterId, action: "held_mailbox", limit: "10" });
+  await assert.rejects(bridge.invoke(operation, { query: { limit: 101 } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(operation, { query: { workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  assert.equal(urls.length, 1);
+});

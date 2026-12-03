@@ -31,16 +31,23 @@ import {
   drainNewsletterWebhookReceipts,
   getNewsletterEmailContext,
   getNewsletterSendStatusByMessageId,
+  getHeldMailboxSettings,
   getNewsletterDeliveryHealth,
+  listHeldMailboxes,
   listNewsletterSends,
   newsletterCapacityLimits,
   newsletterSuppressionReason,
   receiveNewsletterWebhook,
+  releaseHeldMailbox,
   sendNewsletterEmail,
+  suppressHeldMailbox,
+  updateHeldMailboxSettings,
   upsertPublisherSuppression,
   verifyNewsletterWebhookSignature,
 } from "./newsletterDelivery";
 import { decrypt, encrypt } from "./secrets";
+import * as audit from "./publisherAudit";
+import { listPublisherAudit } from "./publisherAudit";
 import {
   EspSelection,
   ChannelType,
@@ -1917,6 +1924,553 @@ describe("durable newsletter sends and signed inbox", () => {
       expect(await sendRow(next.sendId)).toMatchObject({
         state: "queued",
         error: deferral,
+      });
+    });
+  });
+
+  describe("held mailboxes", () => {
+    const deferral = "Pending negative consent receipt";
+    const actor = "member:operator";
+    async function acceptedFirst() {
+      const first = await enqueue();
+      await drainNewsletterSends();
+      const row = await sendRow(first.sendId);
+      provider.mockClear();
+      return row;
+    }
+    function negativeEvent(
+      row: { providerMessageId: string | null },
+      id: string,
+      name = "unsubscribe",
+    ) {
+      return {
+        event: name,
+        timestamp: Math.floor(Date.now() / 1000) - 60,
+        email: "subscriber@example.com",
+        sg_event_id: id,
+        sg_message_id: `${row.providerMessageId ?? ""}.filter`,
+      };
+    }
+    async function receiptRow(eventId: string) {
+      const [row] = await db().select().from(tables.newsletterWebhookReceipt)
+        .where(and(
+          eq(tables.newsletterWebhookReceipt.connectionId, connectionIds[0]!),
+          eq(tables.newsletterWebhookReceipt.eventId, eventId),
+        ));
+      return row!;
+    }
+    async function ageReceipt(eventId: string, hours: number) {
+      await db().update(tables.newsletterWebhookReceipt).set({
+        receivedAt: new Date(Date.now() - hours * 3_600_000),
+        nextAttemptAt: new Date(0),
+      }).where(and(
+        eq(tables.newsletterWebhookReceipt.connectionId, connectionIds[0]!),
+        eq(tables.newsletterWebhookReceipt.eventId, eventId),
+      ));
+    }
+    async function failedHold(eventId = "held-unsubscribe") {
+      const row = await acceptedFirst();
+      const next = await enqueue();
+      jest.spyOn(subscriptions, "upsertNewsletterConsent")
+        .mockRejectedValue(new Error("consent store down"));
+      await callback(0, [negativeEvent(row, eventId)]);
+      await drainNewsletterWebhookReceipts();
+      expect(await receiptRow(eventId)).toMatchObject({
+        attempts: 1,
+        failedAt: null,
+        lastErrorCode: "Error",
+      });
+      await ageReceipt(eventId, 25);
+      await drainNewsletterWebhookReceipts();
+      const failed = await receiptRow(eventId);
+      expect(failed.failedAt).not.toBeNull();
+      return { row, next, receiptId: failed.id, eventId };
+    }
+    async function dueSend(sendId: string) {
+      await makeDue(sendId);
+      await drainNewsletterSends();
+      return sendRow(sendId);
+    }
+    async function activeBlocks() {
+      return db().select().from(tables.publisherSuppression)
+        .where(and(
+          eq(tables.publisherSuppression.publisherId, publisherId),
+          eq(tables.publisherSuppression.active, true),
+        ));
+    }
+
+    it("marks a negative receipt failed after 24 hours of failures, stops retrying and keeps the mailbox held", async () => {
+      const { next, receiptId, eventId } = await failedHold();
+      expect(await receiptRow(eventId)).toMatchObject({
+        processedAt: null,
+        resolvedAt: null,
+        attempts: 2,
+        lastErrorCode: "Error",
+      });
+      await ageReceipt(eventId, 26);
+      await drainNewsletterWebhookReceipts();
+      expect((await receiptRow(eventId)).attempts).toBe(2);
+      expect(await dueSend(next.sendId)).toMatchObject({
+        state: "queued",
+        error: deferral,
+      });
+      expect(provider).not.toHaveBeenCalled();
+      expect(await getNewsletterDeliveryHealth(publisherId)).toMatchObject({
+        failedReceipts: 1,
+        heldMailboxes: 1,
+        pendingReceipts: 0,
+        pendingNegativeReceipts: 0,
+        negativeReceiptDeferred: 1,
+      });
+      expect(await listHeldMailboxes(publisherId)).toEqual([
+        expect.objectContaining({
+          receiptId,
+          mailbox: "s***@example.com",
+          newsletterId: newsletterIds[0],
+          reason: "unsubscribe",
+          status: "failed",
+          lastErrorCode: "Error",
+        }),
+      ]);
+    });
+
+    it("never marks a non-negative receipt failed", async () => {
+      const row = await acceptedFirst();
+      projection.mockRejectedValue(new Error("projection down"));
+      await callback(0, [negativeEvent(row, "benign-delivered", "delivered")]);
+      await drainNewsletterWebhookReceipts();
+      await ageReceipt("benign-delivered", 30);
+      await drainNewsletterWebhookReceipts();
+      expect(await receiptRow("benign-delivered")).toMatchObject({
+        attempts: 2,
+        failedAt: null,
+        processedAt: null,
+      });
+    });
+
+    it("fences an unmatched negative receipt for one hour from receipt and still processes it once correlated", async () => {
+      const next = await enqueue();
+      await callback(0, [{
+        event: "unsubscribe",
+        timestamp: Math.floor(Date.now() / 1000) - 60,
+        email: "subscriber@example.com",
+        sg_event_id: "unmatched-unsubscribe",
+        sg_message_id: "late-provider.filter",
+      }]);
+      expect(await receiptRow("unmatched-unsubscribe")).toMatchObject({
+        sendId: null,
+        negative: true,
+      });
+      expect(await dueSend(next.sendId)).toMatchObject({
+        state: "queued",
+        error: deferral,
+      });
+      expect(await listHeldMailboxes(publisherId)).toEqual([
+        expect.objectContaining({ status: "unmatched", newsletterId: null }),
+      ]);
+      await ageReceipt("unmatched-unsubscribe", 59 / 60);
+      expect(await dueSend(next.sendId)).toMatchObject({ error: deferral });
+      expect(provider).not.toHaveBeenCalled();
+      await ageReceipt("unmatched-unsubscribe", 61 / 60);
+      expect(await dueSend(next.sendId)).toMatchObject({ state: "accepted" });
+      expect(provider).toHaveBeenCalledTimes(1);
+      expect(await listHeldMailboxes(publisherId)).toEqual([]);
+      expect((await receiptRow("unmatched-unsubscribe")).processedAt).toBeNull();
+      await db().update(tables.newsletterSend)
+        .set({ providerMessageId: "late-provider" })
+        .where(eq(tables.newsletterSend.id, next.sendId));
+      await drainNewsletterWebhookReceipts();
+      expect(await receiptRow("unmatched-unsubscribe")).toMatchObject({
+        sendId: next.sendId,
+      });
+      expect((await receiptRow("unmatched-unsubscribe")).processedAt).not.toBeNull();
+      expect(
+        await db().select().from(tables.newsletterSuppression).where(and(
+          eq(tables.newsletterSuppression.newsletterId, newsletterIds[0]!),
+          eq(tables.newsletterSuppression.active, true),
+        )),
+      ).toHaveLength(2);
+    });
+
+    it("releases a failed receipt so queued mail goes out, and rejects repeats and foreign publishers", async () => {
+      const { next, receiptId, eventId } = await failedHold();
+      await expect(
+        releaseHeldMailbox({ publisherId: randomUUID(), receiptId, actor }),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      expect(await listHeldMailboxes(publisherId)).toHaveLength(1);
+      await expect(
+        releaseHeldMailbox({ publisherId, receiptId, actor }),
+      ).resolves.toMatchObject({ receiptId, resolution: "released" });
+      expect(await receiptRow(eventId)).toMatchObject({
+        resolution: "released",
+        resolvedBy: actor,
+        encryptedPayload: null,
+      });
+      expect((await receiptRow(eventId)).processedAt).not.toBeNull();
+      expect(await listHeldMailboxes(publisherId)).toEqual([]);
+      expect(await dueSend(next.sendId)).toMatchObject({ state: "accepted" });
+      expect(provider).toHaveBeenCalledTimes(1);
+      await expect(
+        releaseHeldMailbox({ publisherId, receiptId, actor }),
+      ).rejects.toMatchObject({ statusCode: 404 });
+    });
+
+    it("releasing a still-retrying receipt lifts the fence but the receipt keeps applying its consent change", async () => {
+      const row = await acceptedFirst();
+      const next = await enqueue();
+      const consent = jest.spyOn(subscriptions, "upsertNewsletterConsent")
+        .mockRejectedValue(new Error("consent store down"));
+      await callback(0, [negativeEvent(row, "retrying-unsubscribe")]);
+      await drainNewsletterWebhookReceipts();
+      const retrying = await receiptRow("retrying-unsubscribe");
+      expect(retrying).toMatchObject({ failedAt: null, attempts: 1 });
+      expect(await listHeldMailboxes(publisherId)).toEqual([
+        expect.objectContaining({ status: "retrying" }),
+      ]);
+      await releaseHeldMailbox({ publisherId, receiptId: retrying.id, actor });
+      expect(await receiptRow("retrying-unsubscribe")).toMatchObject({
+        resolution: "released",
+        processedAt: null,
+      });
+      expect(await dueSend(next.sendId)).toMatchObject({ state: "accepted" });
+      consent.mockRestore();
+      await ageReceipt("retrying-unsubscribe", 0);
+      await drainNewsletterWebhookReceipts();
+      expect((await receiptRow("retrying-unsubscribe")).processedAt).not.toBeNull();
+      const later = await enqueue();
+      expect(await dueSend(later.sendId)).toMatchObject({ state: "suppressed" });
+    });
+
+    it("suppresses a held mailbox manually and ends its queued mail", async () => {
+      const { next, receiptId, eventId } = await failedHold();
+      await expect(
+        suppressHeldMailbox({ publisherId, receiptId, actor }),
+      ).resolves.toMatchObject({ resolution: "suppressed" });
+      expect(await activeBlocks()).toEqual([
+        expect.objectContaining({
+          reason: "manual",
+          sourceNewsletterId: newsletterIds[0],
+          sourceEventId: eventId,
+        }),
+      ]);
+      expect(await receiptRow(eventId)).toMatchObject({
+        resolution: "suppressed",
+        resolvedBy: actor,
+      });
+      expect(await listHeldMailboxes(publisherId)).toEqual([]);
+      expect(await dueSend(next.sendId)).toMatchObject({ state: "suppressed" });
+      expect(provider).not.toHaveBeenCalled();
+    });
+
+    describe("automatic handling", () => {
+      const configure = (
+        mode: "off" | "suppress" | "release" | null,
+        afterHours: number | null,
+        newsletterId?: string,
+      ) =>
+        updateHeldMailboxSettings({
+          publisherId,
+          newsletterId,
+          mode,
+          afterHours,
+          actor,
+        });
+
+      it("ships disabled with a 24 hour default and does nothing while off", async () => {
+        expect(await getHeldMailboxSettings(publisherId)).toMatchObject({
+          mode: "off",
+          afterHours: 24,
+          newsletters: [
+            { mode: null, afterHours: null },
+            { mode: null, afterHours: null },
+          ],
+        });
+        const { eventId } = await failedHold();
+        await ageReceipt(eventId, 1000);
+        await drainNewsletterWebhookReceipts();
+        expect((await receiptRow(eventId)).resolvedAt).toBeNull();
+        expect(await listHeldMailboxes(publisherId)).toHaveLength(1);
+      });
+
+      it("auto-suppresses only after the configured hours", async () => {
+        await configure("suppress", 48);
+        const { next, eventId } = await failedHold();
+        expect((await receiptRow(eventId)).resolvedAt).toBeNull();
+        await ageReceipt(eventId, 49);
+        await drainNewsletterWebhookReceipts();
+        expect(await receiptRow(eventId)).toMatchObject({
+          resolution: "auto_suppressed",
+          resolvedBy: "automatic",
+        });
+        expect(await activeBlocks()).toEqual([
+          expect.objectContaining({ reason: "manual" }),
+        ]);
+        expect(await dueSend(next.sendId)).toMatchObject({ state: "suppressed" });
+        expect(provider).not.toHaveBeenCalled();
+      });
+
+      it("auto-releases after the configured hours so queued mail goes out", async () => {
+        await configure("release", 24);
+        const { next, eventId } = await failedHold();
+        expect(await receiptRow(eventId)).toMatchObject({
+          resolution: "auto_released",
+          resolvedBy: "automatic",
+        });
+        expect(await activeBlocks()).toEqual([]);
+        expect(await dueSend(next.sendId)).toMatchObject({ state: "accepted" });
+        expect(provider).toHaveBeenCalledTimes(1);
+      });
+
+      it("lets a newsletter override Off, then inherit the workspace default", async () => {
+        await configure("suppress", 24);
+        await configure("off", null, newsletterIds[0]);
+        const { eventId } = await failedHold();
+        await drainNewsletterWebhookReceipts();
+        expect((await receiptRow(eventId)).resolvedAt).toBeNull();
+        await configure(null, null, newsletterIds[0]);
+        await drainNewsletterWebhookReceipts();
+        expect(await receiptRow(eventId)).toMatchObject({
+          resolution: "auto_suppressed",
+        });
+      });
+
+      it("lets a newsletter override the hours and the mode over the workspace default", async () => {
+        await configure("suppress", 24);
+        await configure(null, 72, newsletterIds[0]);
+        const { eventId } = await failedHold();
+        await drainNewsletterWebhookReceipts();
+        expect((await receiptRow(eventId)).resolvedAt).toBeNull();
+        await configure("release", 24, newsletterIds[0]);
+        await drainNewsletterWebhookReceipts();
+        expect(await receiptRow(eventId)).toMatchObject({
+          resolution: "auto_released",
+        });
+        expect(await activeBlocks()).toEqual([]);
+      });
+
+      it("validates bounds, inheritance and tenancy of the setting", async () => {
+        for (const afterHours of [0, 721, 1.5])
+          await expect(configure("suppress", afterHours)).rejects.toMatchObject({
+            statusCode: 400,
+          });
+        await expect(configure(null, 24)).rejects.toMatchObject({ statusCode: 400 });
+        await expect(configure("off", null)).rejects.toMatchObject({ statusCode: 400 });
+        await expect(
+          configure("bogus" as "off", 24),
+        ).rejects.toMatchObject({ statusCode: 400 });
+        await expect(
+          configure("off", null, randomUUID()),
+        ).rejects.toMatchObject({ statusCode: 404 });
+        await expect(
+          updateHeldMailboxSettings({
+            publisherId: randomUUID(),
+            mode: "off",
+            afterHours: 24,
+            actor,
+          }),
+        ).rejects.toMatchObject({ statusCode: 404 });
+        await configure("release", 720);
+        expect(await getHeldMailboxSettings(publisherId)).toMatchObject({
+          mode: "release",
+          afterHours: 720,
+        });
+      });
+    });
+
+    describe("publisher history", () => {
+      const history = () => listPublisherAudit(publisherId, { limit: 100 });
+      const allRows = () =>
+        db().select().from(tables.publisherAuditEvent)
+          .where(eq(tables.publisherAuditEvent.publisherId, publisherId));
+      const configure = (
+        mode: "off" | "suppress" | "release" | null,
+        afterHours: number | null,
+        newsletterId?: string,
+      ) =>
+        updateHeldMailboxSettings({ publisherId, newsletterId, mode, afterHours, actor });
+
+      it("records a manual release with actor, receipt target and status change", async () => {
+        const { receiptId } = await failedHold();
+        await releaseHeldMailbox({ publisherId, receiptId, actor });
+        expect((await history()).items).toEqual([
+          expect.objectContaining({
+            actor,
+            action: "held_mailbox.release",
+            targetType: "held_mailbox_receipt",
+            targetId: receiptId,
+            newsletterId: newsletterIds[0],
+            previous: { status: "failed" },
+            next: { resolution: "released" },
+          }),
+        ]);
+      });
+
+      it("records a manual suppression without the mailbox address", async () => {
+        const { receiptId } = await failedHold();
+        await suppressHeldMailbox({ publisherId, receiptId, actor });
+        expect((await history()).items).toEqual([
+          expect.objectContaining({
+            actor,
+            action: "held_mailbox.suppress",
+            targetId: receiptId,
+            previous: { status: "failed" },
+            next: { resolution: "suppressed" },
+          }),
+        ]);
+        expect(JSON.stringify(await allRows())).not.toContain("subscriber@example.com");
+      });
+
+      it("records automatic release and suppression with the automatic actor", async () => {
+        await configure("release", 24);
+        const released = await failedHold("auto-release-event");
+        await configure("suppress", 24);
+        const suppressed = await failedHold("auto-suppress-event");
+        const { items } = await history();
+        expect(items.filter((item) => item.action.startsWith("held_mailbox.auto_")).sort(
+          (a, b) => a.action.localeCompare(b.action),
+        )).toEqual([
+          expect.objectContaining({
+            actor: "automatic",
+            action: "held_mailbox.auto_release",
+            targetId: released.receiptId,
+            previous: { status: "failed" },
+            next: { resolution: "auto_released" },
+          }),
+          expect.objectContaining({
+            actor: "automatic",
+            action: "held_mailbox.auto_suppress",
+            targetId: suppressed.receiptId,
+            previous: { status: "failed" },
+            next: { resolution: "auto_suppressed" },
+          }),
+        ]);
+        expect(JSON.stringify(await allRows())).not.toContain("subscriber@example.com");
+      });
+
+      it("records workspace and newsletter setting changes with previous and next values", async () => {
+        await configure("suppress", 48);
+        await configure(null, 72, newsletterIds[0]);
+        const { items } = await history();
+        expect(items).toHaveLength(2);
+        const byTarget = (type: string) => items.find((item) => item.targetType === type);
+        expect(byTarget("publisher_held_mailbox_settings")).toMatchObject({
+          actor,
+          action: "held_mailbox.settings",
+          newsletterId: null,
+          targetId: publisherId,
+          previous: { mode: "off", afterHours: 24 },
+          next: { mode: "suppress", afterHours: 48 },
+        });
+        expect(byTarget("newsletter_held_mailbox_settings")).toMatchObject({
+          action: "held_mailbox.settings",
+          newsletterId: newsletterIds[0],
+          targetId: newsletterIds[0],
+          previous: { mode: null, afterHours: null },
+          next: { mode: null, afterHours: 72 },
+        });
+      });
+
+      it("writes nothing for rejected changes", async () => {
+        await expect(configure("suppress", 0)).rejects.toMatchObject({ statusCode: 400 });
+        await expect(configure("off", null, randomUUID())).rejects.toMatchObject({ statusCode: 404 });
+        const { receiptId } = await failedHold();
+        await expect(
+          releaseHeldMailbox({ publisherId: randomUUID(), receiptId, actor }),
+        ).rejects.toMatchObject({ statusCode: 404 });
+        expect(await allRows()).toEqual([]);
+      });
+
+      it("commits the change and its history row together, or neither", async () => {
+        const record = audit.recordPublisherAudit;
+        const failAfterInsert = jest.spyOn(audit, "recordPublisherAudit")
+          .mockImplementation(async (tx, event) => {
+            await record(tx, event);
+            throw new Error("history commit failed");
+          });
+        const { receiptId, eventId } = await failedHold();
+        await expect(
+          suppressHeldMailbox({ publisherId, receiptId, actor }),
+        ).rejects.toThrow("history commit failed");
+        await expect(configure("suppress", 48)).rejects.toThrow("history commit failed");
+        expect(failAfterInsert).toHaveBeenCalledTimes(2);
+        expect(await allRows()).toEqual([]);
+        expect((await receiptRow(eventId)).resolvedAt).toBeNull();
+        expect(await activeBlocks()).toEqual([]);
+        expect(await getHeldMailboxSettings(publisherId)).toMatchObject({
+          mode: "off",
+          afterHours: 24,
+        });
+        failAfterInsert.mockRestore();
+        await suppressHeldMailbox({ publisherId, receiptId, actor });
+        expect(await allRows()).toHaveLength(1);
+      });
+
+      it("filters by newsletter and action prefix, pages with a cursor and stays inside the publisher", async () => {
+        const base = Date.now() - 60_000;
+        const tied = new Date(base + 2000);
+        const make = (
+          owner: string,
+          action: string,
+          at: Date,
+          newsletterId: string | null = null,
+        ) => ({
+          publisherId: owner,
+          newsletterId,
+          actor,
+          action,
+          targetType: "fixture",
+          createdAt: at,
+        });
+        const otherPublisher = (await createWorkspace({ name: randomUUID() }).then(unwrap)).id;
+        await db().insert(tables.publisher).values({ workspaceId: otherPublisher });
+        await db().insert(tables.publisherAuditEvent).values([
+          make(publisherId, "held_mailbox.release", new Date(base), newsletterIds[0]),
+          make(publisherId, "held_mailbox.settings", new Date(base + 1000), newsletterIds[1]),
+          make(publisherId, "routing.update", tied),
+          make(publisherId, "held_mailbox.suppress", tied, newsletterIds[0]),
+          make(publisherId, "held_mailbox.settings", new Date(base + 3000)),
+          make(otherPublisher, "held_mailbox.release", new Date(base + 4000)),
+        ]);
+        const seen: string[] = [];
+        let before: string | undefined;
+        for (let page = 0; page < 5; page++) {
+          // eslint-disable-next-line no-await-in-loop
+          const result = await listPublisherAudit(publisherId, { limit: 2, before });
+          expect(result.items.length).toBeLessThanOrEqual(2);
+          seen.push(...result.items.map((item) => `${item.createdAt}|${item.action}`));
+          if (!result.nextCursor) break;
+          before = result.nextCursor;
+        }
+        expect(seen).toHaveLength(5);
+        expect(new Set(seen).size).toBe(5);
+        const stamps = seen.map((value) => value.split("|")[0]!);
+        expect([...stamps].sort().reverse()).toEqual(stamps);
+        expect(seen.some((value) => value.includes("held_mailbox.release") && value.startsWith(new Date(base + 4000).toISOString()))).toBe(false);
+        const held = await listPublisherAudit(publisherId, { action: "held_mailbox", limit: 100 });
+        expect(held.items.map((item) => item.action).sort()).toEqual([
+          "held_mailbox.release",
+          "held_mailbox.settings",
+          "held_mailbox.settings",
+          "held_mailbox.suppress",
+        ]);
+        expect(
+          (await listPublisherAudit(publisherId, { action: "held-mailbox" })).items,
+        ).toEqual([]);
+        expect(
+          (await listPublisherAudit(publisherId, { action: "held_mailbo_" })).items,
+        ).toEqual([]);
+        const scoped = await listPublisherAudit(publisherId, { newsletterId: newsletterIds[0] });
+        expect(scoped.items.map((item) => item.action).sort()).toEqual([
+          "held_mailbox.release",
+          "held_mailbox.suppress",
+        ]);
+        expect(
+          (await listPublisherAudit(otherPublisher, { limit: 100 })).items,
+        ).toHaveLength(1);
+        await expect(
+          listPublisherAudit(publisherId, { before: "9999-99-99T99:99:99.999Z|00000000-0000-0000-0000-000000000000" }),
+        ).rejects.toMatchObject({ statusCode: 400 });
+        await db().delete(workspace).where(eq(workspace.id, otherPublisher));
       });
     });
   });

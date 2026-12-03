@@ -41,6 +41,7 @@ import {
 } from "./newsletterInfrastructure";
 import { decrypt, encrypt } from "./secrets";
 import { OPEN_TRACKING_PIXEL_PATH, prepareEmailOpenTracking } from "./messaging/openTracking";
+import { recordPublisherAudit } from "./publisherAudit";
 import { DEVELOPMENT_PIXEL_ERASURE_LOCK, eraseDevelopmentPixelEvents } from "./messaging/developmentOpenTracking";
 import {
   newsletterContactHash,
@@ -389,6 +390,24 @@ async function isSuppressed(
 const NEGATIVE_RECEIPT_DEFERRAL = "Pending negative consent receipt";
 const NEGATIVE_RECEIPT_ALERT_ATTEMPTS = 8;
 
+// held receipts
+const UNMATCHED_FENCE_HOURS = 1;
+const RECEIPT_FAILURE_HOURS = 24;
+export const HELD_MAILBOX_AUTOMATIC_ACTOR = "automatic";
+
+function holdingReceipt() {
+  return and(
+    eq(newsletterWebhookReceipt.negative, true),
+    isNull(newsletterWebhookReceipt.processedAt),
+    isNull(newsletterWebhookReceipt.resolvedAt),
+    or(
+      isNotNull(newsletterWebhookReceipt.failedAt),
+      isNotNull(newsletterWebhookReceipt.sendId),
+      sql`${newsletterWebhookReceipt.receivedAt} > now() - ${sql.raw(String(UNMATCHED_FENCE_HOURS))} * interval '1 hour'`,
+    ),
+  );
+}
+
 async function pendingNegativeReceipt(tx: Tx, row: Send, envelope: Envelope) {
   const [receipt] = await tx
     .select({
@@ -404,8 +423,7 @@ async function pendingNegativeReceipt(tx: Tx, row: Send, envelope: Envelope) {
     .where(
       and(
         eq(sendingConnection.publisherId, row.publisherId),
-        eq(newsletterWebhookReceipt.negative, true),
-        isNull(newsletterWebhookReceipt.processedAt),
+        holdingReceipt(),
         inArray(
           newsletterWebhookReceipt.mailboxHash,
           envelope.recipients.map(newsletterMailboxHash),
@@ -1157,6 +1175,28 @@ export async function listNewsletterSends(input: {
     .limit(Math.min(input.limit ?? 100, 500))
     .offset(input.offset ?? 0);
 }
+async function countHoldingReceipts(
+  publisherId: string,
+  accountId: string | undefined,
+  failedOnly: boolean,
+): Promise<number> {
+  const [result] = await db()
+    .select({ count: count() })
+    .from(newsletterWebhookReceipt)
+    .innerJoin(
+      sendingConnection,
+      eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+    )
+    .where(
+      and(
+        eq(sendingConnection.publisherId, publisherId),
+        accountId ? eq(sendingConnection.accountId, accountId) : undefined,
+        holdingReceipt(),
+        failedOnly ? isNotNull(newsletterWebhookReceipt.failedAt) : undefined,
+      ),
+    );
+  return result?.count ?? 0;
+}
 export async function getNewsletterDeliveryHealth(publisherId: string, accountId?: string) {
   if (accountId) {
     const [account] = await db().select({ id: publisherSendgridAccount.id })
@@ -1188,6 +1228,7 @@ export async function getNewsletterDeliveryHealth(publisherId: string, accountId
         eq(sendingConnection.publisherId, publisherId),
         accountId ? eq(sendingConnection.accountId, accountId) : undefined,
         isNull(newsletterWebhookReceipt.processedAt),
+        isNull(newsletterWebhookReceipt.failedAt),
       ),
     );
   const [negativeReceipts] = await db()
@@ -1201,8 +1242,8 @@ export async function getNewsletterDeliveryHealth(publisherId: string, accountId
       and(
         eq(sendingConnection.publisherId, publisherId),
         accountId ? eq(sendingConnection.accountId, accountId) : undefined,
-        eq(newsletterWebhookReceipt.negative, true),
-        isNull(newsletterWebhookReceipt.processedAt),
+        holdingReceipt(),
+        isNull(newsletterWebhookReceipt.failedAt),
       ),
     );
   const [negativeDeferred] = await db()
@@ -1221,6 +1262,8 @@ export async function getNewsletterDeliveryHealth(publisherId: string, accountId
     pendingReceipts: receipts[0]?.count ?? 0,
     pendingNegativeReceipts: negativeReceipts?.count ?? 0,
     negativeReceiptDeferred: negativeDeferred?.count ?? 0,
+    failedReceipts: await countHoldingReceipts(publisherId, accountId, true),
+    heldMailboxes: await countHoldingReceipts(publisherId, accountId, false),
   };
 }
 
@@ -1565,6 +1608,14 @@ export function newsletterSuppressionReason(event: {
   return null;
 }
 
+function receiptErrorCode(error: unknown): string {
+  const code =
+    error instanceof Error && "code" in error && typeof error.code === "string"
+      ? error.code
+      : undefined;
+  const value = code ?? (error instanceof Error ? error.name : typeof error);
+  return value.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 64);
+}
 async function recordReceiptFailure(id: string, error: unknown): Promise<void> {
   logger().error(
     {
@@ -1579,10 +1630,36 @@ async function recordReceiptFailure(id: string, error: unknown): Promise<void> {
   );
   // fresh statement after rollback
   try {
+    const errorCode = receiptErrorCode(error);
+    const [failed] = await db()
+      .update(newsletterWebhookReceipt)
+      .set({
+        attempts: sql`${newsletterWebhookReceipt.attempts} + 1`,
+        failedAt: sql`now()`,
+        lastErrorCode: errorCode,
+      })
+      .where(
+        and(
+          eq(newsletterWebhookReceipt.id, id),
+          isNull(newsletterWebhookReceipt.processedAt),
+          isNull(newsletterWebhookReceipt.failedAt),
+          eq(newsletterWebhookReceipt.negative, true),
+          sql`${newsletterWebhookReceipt.receivedAt} <= now() - ${sql.raw(String(RECEIPT_FAILURE_HOURS))} * interval '1 hour'`,
+        ),
+      )
+      .returning({ id: newsletterWebhookReceipt.id });
+    if (failed) {
+      logger().error(
+        { receiptId: id, errorCode },
+        "Newsletter negative receipt marked failed; mailbox remains held",
+      );
+      return;
+    }
     await db()
       .update(newsletterWebhookReceipt)
       .set({
         attempts: sql`${newsletterWebhookReceipt.attempts} + 1`,
+        lastErrorCode: errorCode,
         nextAttemptAt: sql`now() + least(3600000, 30000 * power(2, least(${newsletterWebhookReceipt.attempts}, 7))) * interval '1 millisecond'`,
       })
       .where(
@@ -1602,7 +1679,7 @@ async function recordReceiptFailure(id: string, error: unknown): Promise<void> {
     );
   }
 }
-export async function drainNewsletterWebhookReceipts(): Promise<void> {
+async function processNewsletterWebhookReceipts(): Promise<void> {
   const candidates = await db()
     .select({
       id: newsletterWebhookReceipt.id,
@@ -1618,6 +1695,7 @@ export async function drainNewsletterWebhookReceipts(): Promise<void> {
     .where(
       and(
         isNull(newsletterWebhookReceipt.processedAt),
+        isNull(newsletterWebhookReceipt.failedAt),
         sql`${newsletterWebhookReceipt.nextAttemptAt} <= now()`,
       ),
     )
@@ -1892,6 +1970,404 @@ export async function drainNewsletterWebhookReceipts(): Promise<void> {
     } catch (error) {
       await recordReceiptFailure(candidate.id, error);
     }
+  }
+}
+
+// held mailboxes
+function maskMailbox(email: string): string {
+  const at = email.lastIndexOf("@");
+  return at < 1 ? "***" : `${email.slice(0, 1)}***${email.slice(at)}`;
+}
+
+function heldReason(event: CallbackEvent) {
+  return (
+    newsletterSuppressionReason(event) ??
+    (event.event === "group_unsubscribe" ? "group_unsubscribe" : "unsubscribe")
+  );
+}
+
+function heldStatus(receipt: {
+  failedAt: Date | null;
+  sendId: string | null;
+  attempts: number;
+}) {
+  if (receipt.failedAt) return "failed" as const;
+  if (!receipt.sendId) return "unmatched" as const;
+  return receipt.attempts > 0 ? ("retrying" as const) : ("pending" as const);
+}
+
+export async function listHeldMailboxes(
+  publisherId: string,
+  options: { limit?: number; offset?: number } = {},
+) {
+  const held = await db()
+    .select({
+      receiptId: newsletterWebhookReceipt.id,
+      encryptedPayload: newsletterWebhookReceipt.encryptedPayload,
+      heldSince: newsletterWebhookReceipt.receivedAt,
+      attempts: newsletterWebhookReceipt.attempts,
+      failedAt: newsletterWebhookReceipt.failedAt,
+      lastErrorCode: newsletterWebhookReceipt.lastErrorCode,
+      sendId: newsletterWebhookReceipt.sendId,
+      newsletterId: newsletterSend.workspaceId,
+      newsletterName: workspace.name,
+    })
+    .from(newsletterWebhookReceipt)
+    .innerJoin(
+      sendingConnection,
+      eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+    )
+    .leftJoin(
+      newsletterSend,
+      eq(newsletterSend.id, newsletterWebhookReceipt.sendId),
+    )
+    .leftJoin(workspace, eq(workspace.id, newsletterSend.workspaceId))
+    .where(
+      and(eq(sendingConnection.publisherId, publisherId), holdingReceipt()),
+    )
+    .orderBy(newsletterWebhookReceipt.receivedAt, newsletterWebhookReceipt.id)
+    .limit(Math.max(1, Math.min(options.limit ?? 25, 100)))
+    .offset(Math.max(0, options.offset ?? 0));
+  return held.map((item) => {
+    let event: CallbackEvent | undefined;
+    try {
+      event = item.encryptedPayload
+        ? unpack<CallbackEvent>(item.encryptedPayload)
+        : undefined;
+    } catch {
+      event = undefined;
+    }
+    return {
+      receiptId: item.receiptId,
+      mailbox: event ? maskMailbox(event.email) : "***",
+      newsletterId: item.newsletterId,
+      newsletterName: item.newsletterName,
+      reason: event ? heldReason(event) : "unknown",
+      heldSince: item.heldSince.toISOString(),
+      status: heldStatus(item),
+      attempts: item.attempts,
+      failedAt: item.failedAt?.toISOString() ?? null,
+      lastErrorCode: item.lastErrorCode,
+    };
+  });
+}
+
+const resolutions = {
+  release: { manual: "released", automatic: "auto_released" },
+  suppress: { manual: "suppressed", automatic: "auto_suppressed" },
+} as const;
+
+async function resolveHeldMailbox(input: {
+  publisherId: string;
+  receiptId: string;
+  action: "release" | "suppress";
+  actor: string;
+}) {
+  const automatic = input.actor === HELD_MAILBOX_AUTOMATIC_ACTOR;
+  const resolution =
+    resolutions[input.action][automatic ? "automatic" : "manual"];
+  return db().transaction(async (tx) => {
+    await publisherBarrier(tx, input.publisherId);
+    const [found] = await tx
+      .select({
+        receipt: newsletterWebhookReceipt,
+        newsletterId: newsletterSend.workspaceId,
+      })
+      .from(newsletterWebhookReceipt)
+      .innerJoin(
+        sendingConnection,
+        eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+      )
+      .leftJoin(
+        newsletterSend,
+        eq(newsletterSend.id, newsletterWebhookReceipt.sendId),
+      )
+      .where(
+        and(
+          eq(sendingConnection.publisherId, input.publisherId),
+          eq(newsletterWebhookReceipt.id, input.receiptId),
+          holdingReceipt(),
+        ),
+      )
+      .for("update", { of: newsletterWebhookReceipt });
+    if (!found)
+      throw new NewsletterDeliveryError("Held mailbox not found", 404);
+    const { receipt } = found;
+    if (input.action === "suppress") {
+      const event = receipt.encryptedPayload
+        ? unpack<CallbackEvent>(receipt.encryptedPayload)
+        : undefined;
+      if (!event?.email)
+        throw new NewsletterDeliveryError("Held mailbox unavailable", 409);
+      await tx
+        .insert(publisherSuppression)
+        .values({
+          publisherId: input.publisherId,
+          mailboxHash: newsletterMailboxHash(event.email),
+          encryptedMailbox: encrypt(event.email),
+          reason: "manual",
+          sourceNewsletterId: found.newsletterId ?? undefined,
+          sourceEventId: receipt.eventId,
+        })
+        .onConflictDoUpdate({
+          target: [
+            publisherSuppression.publisherId,
+            publisherSuppression.mailboxHash,
+            publisherSuppression.reason,
+          ],
+          set: { active: true, updatedAt: new Date() },
+        });
+    }
+    const now = new Date();
+    await tx
+      .update(newsletterWebhookReceipt)
+      .set({
+        resolvedAt: now,
+        resolution,
+        resolvedBy: input.actor,
+        ...(receipt.failedAt
+          ? { processedAt: now, encryptedPayload: null }
+          : {}),
+      })
+      .where(eq(newsletterWebhookReceipt.id, receipt.id));
+    await recordPublisherAudit(tx, {
+      publisherId: input.publisherId,
+      newsletterId: found.newsletterId,
+      actor: input.actor,
+      action: `held_mailbox.${automatic ? "auto_" : ""}${input.action}`,
+      targetType: "held_mailbox_receipt",
+      targetId: receipt.id,
+      previous: { status: heldStatus(receipt) },
+      next: { resolution },
+    });
+    logger().info(
+      {
+        publisherId: input.publisherId,
+        receiptId: receipt.id,
+        newsletterId: found.newsletterId,
+        resolution,
+        actor: input.actor,
+      },
+      "Held mailbox resolved",
+    );
+    return {
+      receiptId: receipt.id,
+      resolution,
+      resolvedAt: now.toISOString(),
+    };
+  });
+}
+
+export function releaseHeldMailbox(input: {
+  publisherId: string;
+  receiptId: string;
+  actor: string;
+}) {
+  return resolveHeldMailbox({ ...input, action: "release" });
+}
+
+export function suppressHeldMailbox(input: {
+  publisherId: string;
+  receiptId: string;
+  actor: string;
+}) {
+  return resolveHeldMailbox({ ...input, action: "suppress" });
+}
+
+const HELD_MAILBOX_MODES = ["off", "suppress", "release"] as const;
+type HeldMailboxMode = (typeof HELD_MAILBOX_MODES)[number];
+
+export async function getHeldMailboxSettings(publisherId: string) {
+  const [parent] = await db()
+    .select()
+    .from(publisher)
+    .where(eq(publisher.workspaceId, publisherId))
+    .limit(1);
+  if (!parent) throw new NewsletterDeliveryError("Publisher not found", 404);
+  const children = await db()
+    .select({
+      newsletterId: newsletter.workspaceId,
+      name: workspace.name,
+      mode: newsletter.heldMailboxMode,
+      afterHours: newsletter.heldMailboxAfterHours,
+    })
+    .from(newsletter)
+    .innerJoin(workspace, eq(workspace.id, newsletter.workspaceId))
+    .where(eq(newsletter.publisherId, publisherId))
+    .orderBy(workspace.name, newsletter.workspaceId);
+  return {
+    mode: parent.heldMailboxMode,
+    afterHours: parent.heldMailboxAfterHours,
+    newsletters: children,
+  };
+}
+
+export async function updateHeldMailboxSettings(input: {
+  publisherId: string;
+  newsletterId?: string;
+  mode: HeldMailboxMode | null;
+  afterHours: number | null;
+  actor: string;
+}) {
+  if (input.mode !== null && !HELD_MAILBOX_MODES.includes(input.mode))
+    throw new NewsletterDeliveryError("Invalid held mailbox mode", 400);
+  if (
+    input.afterHours !== null &&
+    (!Number.isInteger(input.afterHours) ||
+      input.afterHours < 1 ||
+      input.afterHours > 720)
+  )
+    throw new NewsletterDeliveryError("Invalid held mailbox hours", 400);
+  if (!input.newsletterId && (input.mode === null || input.afterHours === null))
+    throw new NewsletterDeliveryError(
+      "Workspace settings require a mode and hours",
+      400,
+    );
+  return db().transaction(async (tx) => {
+    const target = input.newsletterId
+      ? await tx
+          .select({
+            mode: newsletter.heldMailboxMode,
+            afterHours: newsletter.heldMailboxAfterHours,
+          })
+          .from(newsletter)
+          .where(
+            and(
+              eq(newsletter.workspaceId, input.newsletterId),
+              eq(newsletter.publisherId, input.publisherId),
+            ),
+          )
+          .for("update")
+      : await tx
+          .select({
+            mode: publisher.heldMailboxMode,
+            afterHours: publisher.heldMailboxAfterHours,
+          })
+          .from(publisher)
+          .where(eq(publisher.workspaceId, input.publisherId))
+          .for("update");
+    const [previous] = target;
+    if (!previous)
+      throw new NewsletterDeliveryError(
+        input.newsletterId ? "Newsletter not found" : "Publisher not found",
+        404,
+      );
+    if (input.newsletterId)
+      await tx
+        .update(newsletter)
+        .set({
+          heldMailboxMode: input.mode,
+          heldMailboxAfterHours: input.afterHours,
+        })
+        .where(eq(newsletter.workspaceId, input.newsletterId));
+    else
+      await tx
+        .update(publisher)
+        .set({
+          heldMailboxMode: input.mode ?? undefined,
+          heldMailboxAfterHours: input.afterHours ?? undefined,
+        })
+        .where(eq(publisher.workspaceId, input.publisherId));
+    await recordPublisherAudit(tx, {
+      publisherId: input.publisherId,
+      newsletterId: input.newsletterId ?? null,
+      actor: input.actor,
+      action: "held_mailbox.settings",
+      targetType: input.newsletterId
+        ? "newsletter_held_mailbox_settings"
+        : "publisher_held_mailbox_settings",
+      targetId: input.newsletterId ?? input.publisherId,
+      previous,
+      next: { mode: input.mode, afterHours: input.afterHours },
+    });
+    logger().info(
+      {
+        publisherId: input.publisherId,
+        newsletterId: input.newsletterId ?? null,
+        actor: input.actor,
+        previous,
+        next: { mode: input.mode, afterHours: input.afterHours },
+      },
+      "Held mailbox settings changed",
+    );
+    return {
+      newsletterId: input.newsletterId ?? null,
+      mode: input.mode,
+      afterHours: input.afterHours,
+    };
+  });
+}
+
+export async function applyHeldMailboxAutomation(): Promise<number> {
+  const effectiveMode = sql<HeldMailboxMode>`coalesce(${newsletter.heldMailboxMode}, ${publisher.heldMailboxMode})`;
+  const due = await db()
+    .select({
+      receiptId: newsletterWebhookReceipt.id,
+      publisherId: sendingConnection.publisherId,
+      mode: effectiveMode,
+    })
+    .from(newsletterWebhookReceipt)
+    .innerJoin(
+      sendingConnection,
+      eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+    )
+    .innerJoin(
+      publisher,
+      eq(publisher.workspaceId, sendingConnection.publisherId),
+    )
+    .leftJoin(
+      newsletterSend,
+      eq(newsletterSend.id, newsletterWebhookReceipt.sendId),
+    )
+    .leftJoin(
+      newsletter,
+      and(
+        eq(newsletter.workspaceId, newsletterSend.workspaceId),
+        eq(newsletter.publisherId, sendingConnection.publisherId),
+      ),
+    )
+    .where(
+      and(
+        holdingReceipt(),
+        sql`${effectiveMode} <> 'off'`,
+        sql`${newsletterWebhookReceipt.receivedAt} <= now() - coalesce(${newsletter.heldMailboxAfterHours}, ${publisher.heldMailboxAfterHours}) * interval '1 hour'`,
+      ),
+    )
+    .orderBy(newsletterWebhookReceipt.receivedAt)
+    .limit(100);
+  let resolved = 0;
+  for (const item of due) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      await resolveHeldMailbox({
+        publisherId: item.publisherId,
+        receiptId: item.receiptId,
+        action: item.mode === "suppress" ? "suppress" : "release",
+        actor: HELD_MAILBOX_AUTOMATIC_ACTOR,
+      });
+      resolved += 1;
+    } catch (error) {
+      logger().error(
+        {
+          receiptId: item.receiptId,
+          errorName: error instanceof Error ? error.name : typeof error,
+        },
+        "Held mailbox automatic resolution failed",
+      );
+    }
+  }
+  return resolved;
+}
+
+export async function drainNewsletterWebhookReceipts(): Promise<void> {
+  await processNewsletterWebhookReceipts();
+  try {
+    await applyHeldMailboxAutomation();
+  } catch (error) {
+    logger().error(
+      { errorName: error instanceof Error ? error.name : typeof error },
+      "Held mailbox automation failed",
+    );
   }
 }
 

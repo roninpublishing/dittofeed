@@ -1,10 +1,17 @@
 import { sql } from "drizzle-orm";
-import { AnyPgColumn, boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { AnyPgColumn, boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 import type { EspSelection } from "isomorphic-lib/src/publications";
 import { broadcast, journey, subscriptionGroup, workspace } from "./schema";
 
 export type NewsletterCiphertext = { iv: string; encryptedData: string; authTag: string };
+export type SendingScopeKind = "account" | "domain";
+export type AttemptCharge = { scopeKind: "ip" | SendingScopeKind; scopeKey: string; accountId?: string; windowStart: string; windowSeconds: number; amount: number; newsletterId?: string };
+export type TruckOperatorState = "active" | "paused" | "draining" | "retired";
+export type TruckScopeKind = "account" | "domain" | "pool" | "ip";
+export type TruckCircuitState = "ok" | "degraded" | "open" | "half_open" | "suspended";
+export type TruckReadiness = { ready: boolean; findings: string[]; source?: string };
+export type BreakerOverrides = Partial<{ faultThreshold: number; faultWindowSeconds: number; cooldownSeconds: number; maxCooldownSeconds: number; readinessTtlSeconds: number; shortDeferSeconds: number; refusalDeferSeconds: number }>;
 const createdAt = () => timestamp({ withTimezone: true, mode: "date" }).defaultNow().notNull();
 const updatedAt = () => createdAt().$onUpdate(() => new Date());
 const encrypted = () => jsonb().$type<NewsletterCiphertext>();
@@ -14,6 +21,9 @@ export const publisher = pgTable("Publisher", {
   createdAt: createdAt(),
   heldMailboxMode: text().$type<"off" | "suppress" | "release">().default("off").notNull(),
   heldMailboxAfterHours: integer().default(24).notNull(),
+  fairnessEnabled: boolean().default(false).notNull(),
+  fairnessShare: integer().default(100).notNull(),
+  fairnessPriority: integer().default(50).notNull(),
 });
 
 export const newsletter = pgTable("Newsletter", {
@@ -26,6 +36,9 @@ export const newsletter = pgTable("Newsletter", {
   updatedAt: updatedAt(),
   heldMailboxMode: text().$type<"off" | "suppress" | "release">(),
   heldMailboxAfterHours: integer(),
+  fairnessEnabled: boolean(),
+  fairnessShare: integer(),
+  fairnessPriority: integer(),
 }, (t) => [unique().on(t.publisherId, t.slug), unique().on(t.publisherId, t.workspaceId)]);
 
 export type TrackingDnsRecord = { type: "CNAME" | "TXT"; name: string; value: string };
@@ -66,8 +79,41 @@ export const publisherSendgridAccount = pgTable("PublisherSendgridAccount", {
   allowIpReassignment: boolean().default(false).notNull(),
   allowRealSends: boolean().default(false).notNull(),
   allTrafficControlled: boolean().default(false).notNull(),
+  operatorState: text().$type<TruckOperatorState>().default("active").notNull(),
+  stateReason: text(),
+  stateChangedAt: timestamp({ withTimezone: true, mode: "date" }),
+  stateChangedBy: text(),
+  pausedByFleet: boolean().default(false).notNull(),
   updatedAt: updatedAt(),
-});
+}, (t) => [
+  check("PublisherSendgridAccount_operatorState_check", sql`${t.operatorState} in ('active', 'paused', 'draining', 'retired')`),
+]);
+
+export const sendingTruckHealth = pgTable("SendingTruckHealth", {
+  accountId: uuid().notNull().references(() => publisherSendgridAccount.id, { onDelete: "cascade" }),
+  scopeKind: text().$type<TruckScopeKind>().notNull(),
+  scopeKey: text().default("").notNull(),
+  state: text().$type<TruckCircuitState>().default("ok").notNull(),
+  since: timestamp({ withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  deferUntil: timestamp({ withTimezone: true, mode: "date" }),
+  openUntil: timestamp({ withTimezone: true, mode: "date" }),
+  cooldownSeconds: integer().default(0).notNull(),
+  consecutiveFaults: integer().default(0).notNull(),
+  faultTimes: jsonb().$type<number[]>().default([]).notNull(),
+  probeSendId: uuid(),
+  probeStartedAt: timestamp({ withTimezone: true, mode: "date" }),
+  lastFaultClass: text(),
+  lastFaultCode: text(),
+  lastFaultAt: timestamp({ withTimezone: true, mode: "date" }),
+  lastInspectedAt: timestamp({ withTimezone: true, mode: "date" }),
+  readiness: jsonb().$type<TruckReadiness>(),
+  updatedAt: timestamp({ withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.accountId, t.scopeKind, t.scopeKey] }),
+  check("SendingTruckHealth_scopeKind_check", sql`${t.scopeKind} in ('account', 'domain', 'pool', 'ip')`),
+  check("SendingTruckHealth_state_check", sql`${t.state} in ('ok', 'degraded', 'open', 'half_open', 'suspended')`),
+  check("SendingTruckHealth_account_scope_check", sql`${t.scopeKind} <> 'account' or ${t.scopeKey} = ''`),
+]);
 
 export const sendingConnection = pgTable("SendingConnection", {
   id: uuid().primaryKey().defaultRandom(),
@@ -135,6 +181,47 @@ export const newsletterDefault = pgTable("NewsletterDefault", {
   updatedAt: updatedAt(),
 });
 
+export type RoutingStickiness = "contact" | "none";
+export const routingPolicy = pgTable("RoutingPolicy", {
+  id: uuid().primaryKey().defaultRandom(),
+  publisherId: uuid().notNull().references(() => publisher.workspaceId, { onDelete: "cascade" }),
+  scope: text().$type<"publisher" | "newsletter">().notNull(),
+  newsletterId: uuid().references(() => newsletter.workspaceId, { onDelete: "cascade" }),
+  revision: integer().default(1).notNull(),
+  stickiness: text().$type<RoutingStickiness>(),
+  maxTruckAttempts: integer(),
+  breaker: jsonb().$type<BreakerOverrides>(),
+  replaceInherited: boolean().default(false).notNull(),
+  updatedBy: text().notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  uniqueIndex("RoutingPolicy_publisher_unique").on(t.publisherId).where(sql`${t.scope} = 'publisher'`),
+  uniqueIndex("RoutingPolicy_newsletter_unique").on(t.newsletterId).where(sql`${t.newsletterId} is not null`),
+  check("RoutingPolicy_scope_check", sql`${t.scope} in ('publisher', 'newsletter') and ((${t.scope} = 'publisher') = (${t.newsletterId} is null))`),
+  check("RoutingPolicy_stickiness_check", sql`${t.stickiness} is null or ${t.stickiness} in ('contact', 'none')`),
+  check("RoutingPolicy_maxTruckAttempts_check", sql`${t.maxTruckAttempts} is null or ${t.maxTruckAttempts} between 1 and 10`),
+]);
+
+export const routingEntry = pgTable("RoutingEntry", {
+  policyId: uuid().notNull().references(() => routingPolicy.id, { onDelete: "cascade" }),
+  accountId: uuid().notNull().references(() => publisherSendgridAccount.id, { onDelete: "restrict" }),
+  laneKey: text().notNull(),
+  laneMode: text().$type<"automatic" | "pool" | "ip">().notNull(),
+  poolId: uuid().references(() => sendingPool.id, { onDelete: "restrict" }),
+  ipId: uuid().references(() => sendingIp.id, { onDelete: "restrict" }),
+  tier: integer(),
+  weight: integer(),
+  state: text().$type<"include" | "exclude">().default("include").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.policyId, t.accountId, t.laneKey] }),
+  index("RoutingEntry_accountId_idx").on(t.accountId),
+  check("RoutingEntry_state_check", sql`${t.state} in ('include', 'exclude')`),
+  check("RoutingEntry_tier_check", sql`${t.tier} is null or ${t.tier} between 0 and 100`),
+  check("RoutingEntry_weight_check", sql`${t.weight} is null or ${t.weight} between 1 and 1000`),
+  check("RoutingEntry_lane_check", sql`(${t.laneMode} = 'automatic' and ${t.poolId} is null and ${t.ipId} is null and ${t.laneKey} = 'automatic') or (${t.laneMode} = 'pool' and ${t.poolId} is not null and ${t.ipId} is null and ${t.laneKey} = 'pool:' || ${t.poolId}::text) or (${t.laneMode} = 'ip' and ${t.ipId} is not null and ${t.poolId} is null and ${t.laneKey} = 'ip:' || ${t.ipId}::text)`),
+]);
+
 export const publisherSuppression = pgTable("PublisherSuppression", {
   id: uuid().primaryKey().defaultRandom(),
   publisherId: uuid().notNull().references(() => publisher.workspaceId, { onDelete: "cascade" }),
@@ -151,14 +238,14 @@ export const publisherSuppression = pgTable("PublisherSuppression", {
 export const newsletterSend = pgTable("NewsletterSend", {
   id: uuid().primaryKey().defaultRandom(),
   publisherId: uuid().notNull().references(() => publisher.workspaceId, { onDelete: "cascade" }),
-  accountId: uuid().notNull().references(() => publisherSendgridAccount.id, { onDelete: "restrict" }),
-  accountRevision: integer().notNull(),
-  selection: jsonb().$type<EspSelection>().notNull(),
-  candidateIpIds: jsonb().$type<string[]>().notNull(),
+  accountId: uuid().references(() => publisherSendgridAccount.id, { onDelete: "restrict" }),
+  accountRevision: integer(),
+  selection: jsonb().$type<EspSelection>(),
+  candidateIpIds: jsonb().$type<string[]>(),
   actualIp: text(),
   workspaceId: uuid().notNull().references(() => newsletter.workspaceId, { onDelete: "cascade" }),
-  connectionId: uuid().notNull().references(() => sendingConnection.id, { onDelete: "restrict" }),
-  connectionRevision: integer().notNull(),
+  connectionId: uuid().references(() => sendingConnection.id, { onDelete: "restrict" }),
+  connectionRevision: integer(),
   ipId: uuid().references(() => sendingIp.id, { onDelete: "restrict" }),
   poolId: uuid().references(() => sendingPool.id, { onDelete: "restrict" }),
   routeVersion: integer(),
@@ -188,7 +275,51 @@ export const newsletterSend = pgTable("NewsletterSend", {
   nextAttemptAt: createdAt(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [unique().on(t.workspaceId, t.logicalMessageId), uniqueIndex("NewsletterSend_openTrackingTokenHash_unique").on(t.openTrackingTokenHash).where(sql`${t.openTrackingTokenHash} is not null`), index().on(t.state, t.nextAttemptAt), index().on(t.workspaceId, t.userId), index().on(t.connectionId, t.providerMessageId), index().on(t.connectionId, t.providerSmtpId), index().on(t.workspaceId, t.broadcastId, t.state), index().on(t.workspaceId, t.journeyId, t.state), index("NewsletterSend_publisher_period_sender_idx").on(t.publisherId, t.createdAt, t.accountId, t.senderDomain)]);
+  routingOverride: jsonb().$type<{ pin: EspSelection } | null>(),
+}, (t) => [
+  unique().on(t.workspaceId, t.logicalMessageId),
+  uniqueIndex("NewsletterSend_openTrackingTokenHash_unique").on(t.openTrackingTokenHash).where(sql`${t.openTrackingTokenHash} is not null`),
+  index().on(t.state, t.nextAttemptAt),
+  index().on(t.workspaceId, t.userId),
+  index().on(t.connectionId, t.providerMessageId),
+  index().on(t.connectionId, t.providerSmtpId),
+  index().on(t.workspaceId, t.broadcastId, t.state),
+  index().on(t.workspaceId, t.journeyId, t.state),
+  index("NewsletterSend_publisher_period_sender_idx").on(t.publisherId, t.createdAt, t.accountId, t.senderDomain),
+  check("NewsletterSend_route_mirror_check", sql`(${t.accountId} is null) = (${t.connectionId} is null) and (${t.accountId} is null) = (${t.accountRevision} is null) and (${t.accountId} is null) = (${t.connectionRevision} is null) and (${t.accountId} is null) = (${t.selection} is null) and (${t.accountId} is null) = (${t.candidateIpIds} is null)`),
+  check("NewsletterSend_route_state_check", sql`${t.state} not in ('submitting', 'accepted', 'unknown') or ${t.accountId} is not null`),
+]);
+
+export const newsletterSendAttempt = pgTable("NewsletterSendAttempt", {
+  id: uuid().primaryKey().defaultRandom(),
+  sendId: uuid().notNull().references(() => newsletterSend.id, { onDelete: "cascade" }),
+  attemptNo: integer().notNull(),
+  accountId: uuid().notNull().references(() => publisherSendgridAccount.id, { onDelete: "restrict" }),
+  connectionId: uuid().notNull().references(() => sendingConnection.id, { onDelete: "restrict" }),
+  accountRevision: integer().notNull(),
+  connectionRevision: integer().notNull(),
+  provider: text().notNull(),
+  lane: jsonb().$type<EspSelection>().notNull(),
+  candidateIpIds: jsonb().$type<string[]>().notNull(),
+  providerPoolName: text(),
+  state: text().$type<"reserved" | "submitting" | "accepted" | "refused" | "rejected" | "unknown" | "released">().notNull(),
+  failoverClass: text(),
+  providerStatus: integer(),
+  providerCode: text(),
+  providerMessageId: text(),
+  reservation: jsonb().$type<AttemptCharge[]>().default([]).notNull(),
+  routeDecision: jsonb().$type<Record<string, unknown>>(),
+  startedAt: createdAt(),
+  endedAt: timestamp({ withTimezone: true, mode: "date" }),
+  deferUntil: timestamp({ withTimezone: true, mode: "date" }),
+}, (t) => [
+  unique().on(t.sendId, t.attemptNo),
+  index("NewsletterSendAttempt_accountId_idx").on(t.accountId),
+  index("NewsletterSendAttempt_connectionId_idx").on(t.connectionId),
+  index("NewsletterSendAttempt_account_started_idx").on(t.accountId, t.startedAt.desc()),
+  index("NewsletterSendAttempt_account_accepted_idx").on(t.accountId, t.endedAt.desc()).where(sql`${t.state} = 'accepted'`),
+  check("NewsletterSendAttempt_state_check", sql`${t.state} in ('reserved', 'submitting', 'accepted', 'refused', 'rejected', 'unknown', 'released')`),
+]);
 
 export const sendingIpBudget = pgTable("SendingIpBudget", {
   ipId: uuid().notNull().references(() => sendingIp.id, { onDelete: "cascade" }),
@@ -196,6 +327,59 @@ export const sendingIpBudget = pgTable("SendingIpBudget", {
   windowSeconds: integer().notNull(),
   reserved: integer().default(0).notNull(),
 }, (t) => [primaryKey({ columns: [t.ipId, t.windowStart, t.windowSeconds] })]);
+
+export const newsletterCapacityUsage = pgTable("NewsletterCapacityUsage", {
+  newsletterId: uuid().notNull().references(() => newsletter.workspaceId, { onDelete: "cascade" }),
+  ipId: uuid().notNull().references(() => sendingIp.id, { onDelete: "cascade" }),
+  windowStart: timestamp({ withTimezone: true, mode: "date" }).notNull(),
+  windowSeconds: integer().notNull(),
+  reserved: integer().default(0).notNull(),
+}, (t) => [primaryKey({ columns: [t.newsletterId, t.ipId, t.windowStart, t.windowSeconds] })]);
+
+export const sendingScopePolicy = pgTable("SendingScopePolicy", {
+  accountId: uuid().notNull().references(() => publisherSendgridAccount.id, { onDelete: "cascade" }),
+  scopeKind: text().$type<SendingScopeKind>().notNull(),
+  scopeKey: text().default("").notNull(),
+  status: text().$type<"active" | "paused">().default("paused").notNull(),
+  hourlyLimit: integer().notNull(),
+  dailyLimit: integer().notNull(),
+  warmupStartedAt: timestamp({ withTimezone: true, mode: "date" }),
+  warmupSchedule: jsonb().$type<{ afterDays: number; hourlyLimit: number; dailyLimit: number }[]>().default([]).notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  primaryKey({ columns: [t.accountId, t.scopeKind, t.scopeKey] }),
+  check("SendingScopePolicy_scopeKind_check", sql`${t.scopeKind} in ('account', 'domain')`),
+  check("SendingScopePolicy_status_check", sql`${t.status} in ('active', 'paused')`),
+  check("SendingScopePolicy_scopeKey_check", sql`(${t.scopeKind} = 'account' and ${t.scopeKey} = '') or (${t.scopeKind} = 'domain' and ${t.scopeKey} <> '')`),
+  check("SendingScopePolicy_limits_check", sql`${t.hourlyLimit} >= 0 and ${t.dailyLimit} >= 0`),
+]);
+
+export const sendingScopeBudget = pgTable("SendingScopeBudget", {
+  accountId: uuid().notNull(),
+  scopeKind: text().$type<SendingScopeKind>().notNull(),
+  scopeKey: text().default("").notNull(),
+  windowStart: timestamp({ withTimezone: true, mode: "date" }).notNull(),
+  windowSeconds: integer().notNull(),
+  reserved: integer().default(0).notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.accountId, t.scopeKind, t.scopeKey, t.windowStart, t.windowSeconds] }),
+  foreignKey({ name: "SendingScopeBudget_policy_fk", columns: [t.accountId, t.scopeKind, t.scopeKey], foreignColumns: [sendingScopePolicy.accountId, sendingScopePolicy.scopeKind, sendingScopePolicy.scopeKey] }).onDelete("cascade"),
+  check("SendingScopeBudget_windowSeconds_check", sql`${t.windowSeconds} in (3600, 86400)`),
+]);
+
+export const newsletterScopeUsage = pgTable("NewsletterScopeUsage", {
+  newsletterId: uuid().notNull().references(() => newsletter.workspaceId, { onDelete: "cascade" }),
+  accountId: uuid().notNull(),
+  scopeKind: text().$type<SendingScopeKind>().notNull(),
+  scopeKey: text().default("").notNull(),
+  windowStart: timestamp({ withTimezone: true, mode: "date" }).notNull(),
+  windowSeconds: integer().notNull(),
+  reserved: integer().default(0).notNull(),
+}, (t) => [
+  primaryKey({ name: "NewsletterScopeUsage_pk", columns: [t.newsletterId, t.accountId, t.scopeKind, t.scopeKey, t.windowStart, t.windowSeconds] }),
+  foreignKey({ name: "NewsletterScopeUsage_policy_fk", columns: [t.accountId, t.scopeKind, t.scopeKey], foreignColumns: [sendingScopePolicy.accountId, sendingScopePolicy.scopeKind, sendingScopePolicy.scopeKey] }).onDelete("cascade"),
+]);
 
 export const newsletterWebhookReceipt = pgTable("NewsletterWebhookReceipt", {
   id: uuid().primaryKey().defaultRandom(),

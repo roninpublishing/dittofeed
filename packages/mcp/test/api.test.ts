@@ -330,3 +330,173 @@ test("history tool needs the read grant and sends filters under the configured w
   await assert.rejects(bridge.invoke(operation, { query: { workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
   assert.equal(urls.length, 1);
 });
+
+const routingPath = "/api/admin/publications/infrastructure/routing";
+const laneSchema = { type: "object", required: ["mode"], properties: { mode: { type: "string", enum: ["automatic", "pool", "ip"] }, poolId: { type: "string" }, ipId: { type: "string" } } };
+const routingDocument: ApiDocument = { paths: {
+  [routingPath]: {
+    get: { parameters: ["workspaceId", "newsletterId"].map((name) => ({ name, in: "query", required: name === "workspaceId", schema: { type: "string" } })) },
+    put: { requestBody: { required: true, content: { "application/json": { schema: {
+      type: "object", additionalProperties: false, required: ["workspaceId", "entries"],
+      properties: {
+        workspaceId: { type: "string" },
+        newsletterId: { type: "string" },
+        replaceInherited: { type: "boolean" },
+        entries: { type: "array", maxItems: 50, items: {
+          type: "object", additionalProperties: false, required: ["accountId", "lane"],
+          properties: {
+            accountId: { type: "string" }, lane: laneSchema,
+            weight: { type: "integer", minimum: 1, maximum: 1000 },
+            state: { type: "string", enum: ["include", "exclude"] },
+          },
+        } },
+      },
+    } } } } },
+  },
+  [`${routingPath}/preview`]: { post: { requestBody: { required: true, content: { "application/json": { schema: {
+    type: "object", additionalProperties: false, required: ["workspaceId", "newsletterId"],
+    properties: { workspaceId: { type: "string" }, newsletterId: { type: "string" }, mailbox: { type: "string" }, mailboxHash: { type: "string", pattern: "^[0-9a-fA-F]{64}$" } },
+  } } } } } },
+  [`${routingPath}/fairness`]: { put: { requestBody: { required: true, content: { "application/json": { schema: {
+    type: "object", additionalProperties: false, required: ["workspaceId"],
+    properties: {
+      workspaceId: { type: "string" },
+      enabled: { type: "boolean" },
+      share: { type: "integer", minimum: 1, maximum: 100 },
+      priority: { type: "integer", minimum: 0, maximum: 100 },
+    },
+  } } } } } },
+} };
+
+test("routing tools follow the independent read and write grants and send workspace-scoped bodies", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(routingDocument, scopes).values()].map((item) => `${item.method} ${item.path.slice(routingPath.length)}`).sort();
+  assert.deepEqual(listed(["read"]), ["GET ", "POST /preview"]);
+  assert.deepEqual(listed(["write"]), ["PUT ", "PUT /fairness"]);
+  assert.deepEqual(listed(["sensitive", "destructive"]), []);
+  const calls: { method: string; path: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: ["read", "write"] }, async (input, init) => {
+    calls.push({ method: init!.method!, path: new URL(String(input)).pathname, body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{"revision":1,"changed":true}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (method: string, suffix: string) => {
+    const value = [...createOperations(routingDocument, ["read", "write"]).values()].find((item) => item.method === method && item.path === `${routingPath}${suffix}`);
+    assert.ok(value);
+    return value;
+  };
+  const accountId = "0f6a4a5e-0b7e-4b8e-9a43-1b1f2c5a7d10";
+  const newsletterId = "7bb3105f-5dcf-4d49-a2e2-3585b5795261";
+  const entries = [{ accountId, lane: { mode: "automatic" }, weight: 3 }];
+  assert.equal((await bridge.invoke(find("PUT", ""), { body: { entries } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", ""), { body: { newsletterId, replaceInherited: true, entries: [{ accountId, lane: { mode: "automatic" }, state: "exclude" }] } })).status, 200);
+  assert.equal((await bridge.invoke(find("POST", "/preview"), { body: { newsletterId, mailbox: "reader@example.com" } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/fairness"), { body: { enabled: true, share: 50, priority: 10 } })).status, 200);
+  assert.deepEqual(calls.map((call) => [call.method, call.path.slice(routingPath.length)]), [["PUT", ""], ["PUT", ""], ["POST", "/preview"], ["PUT", "/fairness"]]);
+  assert.deepEqual(calls[0]!.body, { entries, workspaceId });
+  assert.deepEqual(calls[3]!.body, { enabled: true, share: 50, priority: 10, workspaceId });
+  await assert.rejects(bridge.invoke(find("PUT", ""), { body: { entries: [{ accountId, lane: { mode: "automatic" }, weight: 0 }] } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/fairness"), { body: { enabled: true, share: 101, priority: 10 } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("POST", "/preview"), { body: { newsletterId, mailboxHash: "short" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", ""), { body: { workspaceId: "other", entries } }), /Invalid tool arguments|configured workspace/);
+  const readOnly = new ApiBridge(config, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(readOnly.invoke(find("PUT", ""), { body: { entries } }), /not granted/);
+  assert.equal(calls.length, 4);
+});
+
+const fleetBase = "/api/admin/publications/infrastructure";
+const fleetDocument: ApiDocument = { paths: {
+  [`${fleetBase}/fleet`]: { get: { parameters: [{ name: "workspaceId", in: "query", required: true, schema: { type: "string" } }] } },
+  [`${fleetBase}/accounts/state`]: { put: { requestBody: { required: true, content: { "application/json": { schema: {
+    type: "object", additionalProperties: false, required: ["workspaceId", "accountId", "state"],
+    properties: {
+      workspaceId: { type: "string" }, accountId: { type: "string" },
+      state: { type: "string", enum: ["active", "paused", "draining", "retired"] },
+      reason: { type: "string", maxLength: 200 },
+    },
+  } } } } } },
+  [`${fleetBase}/fleet/state`]: { put: { requestBody: { required: true, content: { "application/json": { schema: {
+    type: "object", additionalProperties: false, required: ["workspaceId", "action"],
+    properties: { workspaceId: { type: "string" }, action: { type: "string", enum: ["pause_all", "resume_all"] }, reason: { type: "string", maxLength: 200 } },
+  } } } } } },
+} };
+
+test("fleet tools list with the read grant and change truck state only with the write grant", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(fleetDocument, scopes).values()].map((item) => `${item.method} ${item.path.slice(fleetBase.length)}`).sort();
+  assert.deepEqual(listed(["read"]), ["GET /fleet"]);
+  assert.deepEqual(listed(["write"]), ["PUT /accounts/state", "PUT /fleet/state"]);
+  assert.deepEqual(listed(["sensitive", "destructive"]), []);
+  const calls: { method: string; path: string; search: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: ["read", "write"] }, async (input, init) => {
+    const url = new URL(String(input));
+    calls.push({ method: init!.method!, path: url.pathname, search: url.search, body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (method: string, suffix: string) => {
+    const value = [...createOperations(fleetDocument, ["read", "write"]).values()].find((item) => item.method === method && item.path === `${fleetBase}${suffix}`);
+    assert.ok(value);
+    return value;
+  };
+  const accountId = "0f6a4a5e-0b7e-4b8e-9a43-1b1f2c5a7d10";
+  assert.equal((await bridge.invoke(find("GET", "/fleet"), {})).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/accounts/state"), { body: { accountId, state: "draining", reason: "rotation" } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/fleet/state"), { body: { action: "pause_all" } })).status, 200);
+  assert.equal(new URLSearchParams(calls[0]!.search).get("workspaceId"), workspaceId);
+  assert.deepEqual(calls[1]!.body, { accountId, state: "draining", reason: "rotation", workspaceId });
+  assert.deepEqual(calls[2]!.body, { action: "pause_all", workspaceId });
+  await assert.rejects(bridge.invoke(find("PUT", "/accounts/state"), { body: { accountId, state: "exploded" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/fleet/state"), { body: { action: "pause_all", workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  const readOnly = new ApiBridge(config, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(readOnly.invoke(find("PUT", "/fleet/state"), { body: { action: "pause_all" } }), /not granted/);
+  assert.equal(calls.length, 3);
+});
+
+const capacityDocument: ApiDocument = { paths: {
+  [`${fleetBase}/capacity/scopes`]: {
+    get: { parameters: [
+      { name: "workspaceId", in: "query", required: true, schema: { type: "string" } },
+      { name: "accountId", in: "query", required: false, schema: { type: "string" } },
+    ] },
+    put: { requestBody: { required: true, content: { "application/json": { schema: {
+      type: "object", additionalProperties: false, required: ["workspaceId", "accountId", "scopeKind", "hourlyLimit", "dailyLimit"],
+      properties: {
+        workspaceId: { type: "string" }, accountId: { type: "string" },
+        scopeKind: { type: "string", enum: ["account", "domain"] },
+        scopeKey: { type: "string", minLength: 1, maxLength: 253 },
+        status: { type: "string", enum: ["active", "paused"] },
+        hourlyLimit: { type: "integer", minimum: 1 }, dailyLimit: { type: "integer", minimum: 1 },
+      },
+    } } } } },
+  },
+} };
+
+test("capacity scope tools list with the read grant and change policies only with the write grant", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(capacityDocument, scopes).values()].map((item) => `${item.method} ${item.path.slice(fleetBase.length)}`).sort();
+  assert.deepEqual(listed(["read"]), ["GET /capacity/scopes"]);
+  assert.deepEqual(listed(["write"]), ["PUT /capacity/scopes"]);
+  assert.deepEqual(listed(["sensitive", "destructive"]), []);
+  const calls: { method: string; search: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: ["read", "write"] }, async (input, init) => {
+    const url = new URL(String(input));
+    calls.push({ method: init!.method!, search: url.search, body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (method: string) => {
+    const value = [...createOperations(capacityDocument, ["read", "write"]).values()].find((item) => item.method === method);
+    assert.ok(value);
+    return value;
+  };
+  const accountId = "0f6a4a5e-0b7e-4b8e-9a43-1b1f2c5a7d10";
+  assert.equal((await bridge.invoke(find("GET"), { query: { accountId } })).status, 200);
+  const policy = { accountId, scopeKind: "domain", scopeKey: "example.com", status: "active", hourlyLimit: 50, dailyLimit: 500 };
+  assert.equal((await bridge.invoke(find("PUT"), { body: policy })).status, 200);
+  assert.equal(new URLSearchParams(calls[0]!.search).get("workspaceId"), workspaceId);
+  assert.equal(new URLSearchParams(calls[0]!.search).get("accountId"), accountId);
+  assert.deepEqual(calls[1]!.body, { ...policy, workspaceId });
+  await assert.rejects(bridge.invoke(find("PUT"), { body: { ...policy, scopeKind: "pool" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT"), { body: { ...policy, workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  const readOnly = new ApiBridge(config, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(readOnly.invoke(find("PUT"), { body: policy }), /not granted/);
+  assert.equal(calls.length, 2);
+});

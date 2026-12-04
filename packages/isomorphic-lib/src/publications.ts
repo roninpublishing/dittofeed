@@ -168,7 +168,79 @@ export const ConfigureSendgridAccountRequest = Type.Object({
 }, { additionalProperties: false });
 export const ConnectionOperationRequest = Type.Object({ workspaceId: Id, connectionId: Id }, { additionalProperties: false });
 export const InspectSendgridAccountRequest = Type.Object({ workspaceId: Id, accountId: Id }, { additionalProperties: false });
-export const NewsletterDefaultRequest = Type.Object({ workspaceId: Id, newsletterId: Id, selection: Type.Union([EspSelection, Type.Null()]) }, { additionalProperties: false });
+// routing contracts
+export const RoutingLane = Type.Union([
+  Type.Object({ mode: Type.Literal("automatic"), poolId: Type.Optional(Type.Never()), ipId: Type.Optional(Type.Never()) }, { additionalProperties: false }),
+  Type.Object({ mode: Type.Literal("pool"), poolId: SelectionId, ipId: Type.Optional(Type.Never()) }, { additionalProperties: false }),
+  Type.Object({ mode: Type.Literal("ip"), ipId: SelectionId, poolId: Type.Optional(Type.Never()) }, { additionalProperties: false }),
+]);
+export type RoutingLane = Static<typeof RoutingLane>;
+export const RoutingEntryRequest = Type.Object({
+  accountId: SelectionId,
+  lane: RoutingLane,
+  tier: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })),
+  weight: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000 })),
+  state: Type.Optional(Type.Union([Type.Literal("include"), Type.Literal("exclude")])),
+}, { additionalProperties: false });
+export type RoutingEntryRequest = Static<typeof RoutingEntryRequest>;
+export const RoutingStickiness = Type.Union([Type.Literal("contact"), Type.Literal("none")]);
+export const BreakerSettingsRequest = Type.Object({
+  faultThreshold: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
+  faultWindowSeconds: Type.Optional(Type.Integer({ minimum: 10, maximum: 86400 })),
+  cooldownSeconds: Type.Optional(Type.Integer({ minimum: 10, maximum: 86400 })),
+  maxCooldownSeconds: Type.Optional(Type.Integer({ minimum: 10, maximum: 86400 })),
+  readinessTtlSeconds: Type.Optional(Type.Integer({ minimum: 30, maximum: 86400 })),
+  shortDeferSeconds: Type.Optional(Type.Integer({ minimum: 1, maximum: 3600 })),
+  refusalDeferSeconds: Type.Optional(Type.Integer({ minimum: 1, maximum: 86400 })),
+}, { additionalProperties: false });
+export const RoutingPolicyRequest = Type.Object({
+  workspaceId: Id,
+  newsletterId: Type.Optional(Id),
+  replaceInherited: Type.Optional(Type.Boolean()),
+  stickiness: Type.Optional(RoutingStickiness),
+  maxTruckAttempts: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
+  breaker: Type.Optional(BreakerSettingsRequest),
+  entries: Type.Array(RoutingEntryRequest, { maxItems: 50 }),
+}, { additionalProperties: false });
+export const RoutingQuery = Type.Object({ workspaceId: Id, newsletterId: Type.Optional(Id) }, { additionalProperties: false });
+export const RoutingPreviewRequest = Type.Object({
+  workspaceId: Id,
+  newsletterId: Id,
+  mailbox: Type.Optional(Mailbox),
+  mailboxHash: Type.Optional(Type.String({ pattern: "^[0-9a-fA-F]{64}$" })),
+  senderDomain: Type.Optional(Type.String({ minLength: 1, maxLength: 253 })),
+}, { additionalProperties: false });
+export const RoutingFairnessRequest = Type.Object({
+  workspaceId: Id,
+  newsletterId: Type.Optional(Id),
+  enabled: Type.Optional(Type.Boolean()),
+  share: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+  priority: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })),
+}, { additionalProperties: false });
+export const FleetQuery = PublisherQuery;
+export const TruckStateRequest = Type.Object({
+  workspaceId: Id,
+  accountId: Id,
+  state: Type.Union([Type.Literal("active"), Type.Literal("paused"), Type.Literal("draining"), Type.Literal("retired")]),
+  reason: Type.Optional(Type.String({ maxLength: 200 })),
+}, { additionalProperties: false });
+export const FleetStateRequest = Type.Object({
+  workspaceId: Id,
+  action: Type.Union([Type.Literal("pause_all"), Type.Literal("resume_all")]),
+  reason: Type.Optional(Type.String({ maxLength: 200 })),
+}, { additionalProperties: false });
+export const CapacityScopesQuery = Type.Object({ workspaceId: Id, accountId: Type.Optional(Id) }, { additionalProperties: false });
+export const CapacityScopePolicyRequest = Type.Object({
+  workspaceId: Id,
+  accountId: Id,
+  scopeKind: Type.Union([Type.Literal("account"), Type.Literal("domain")]),
+  scopeKey: Type.Optional(Type.String({ minLength: 1, maxLength: 253 })),
+  status: Type.Optional(Type.Union([Type.Literal("active"), Type.Literal("paused")])),
+  hourlyLimit: Type.Integer({ minimum: 1, maximum: 100000000 }),
+  dailyLimit: Type.Integer({ minimum: 1, maximum: 1000000000 }),
+  warmupStartedAt: Type.Optional(Type.Union([Type.Null(), Type.String({ format: "date-time" })])),
+  warmupSchedule: Type.Optional(Type.Array(Type.Object({ afterDays: Type.Integer({ minimum: 0 }), hourlyLimit: Type.Integer({ minimum: 1 }), dailyLimit: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }), { maxItems: 366 })),
+}, { additionalProperties: false });
 export const SendingOptionsQuery = PublisherQuery;
 export const DeliveryHealthQuery = Type.Object({ workspaceId: Id, accountId: Type.Optional(Id) }, { additionalProperties: false });
 export const SendgridDomainRequest = Type.Object({

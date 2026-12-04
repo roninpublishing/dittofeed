@@ -31,6 +31,7 @@ import {
 import TrackingDomains, {
   NewsletterDomainSetup,
 } from "../publications/trackingDomains";
+import { DomainCapacity, useCapacityScopes } from "./capacityScopes";
 import {
   DeliveryMetricCards,
   deliveryMetricValue,
@@ -200,6 +201,13 @@ function SendingDomainDetails({
           </Button>
         )}
       </Stack>
+      <DomainCapacity
+        workspaceId={props.workspaceId}
+        apiBase={props.apiBase}
+        onComplete={props.onComplete}
+        account={account}
+        hostname={domain.hostname}
+      />
       {error && <Alert severity="error">{error}</Alert>}
       {domain.evidence.inspectedAt !== undefined && (
         <Typography variant="body2" color="text.secondary">
@@ -262,6 +270,7 @@ const domainColumns: {
   { key: "sends", label: "Attempts (30d)", numeric: true },
   { key: "delivered", label: "Delivered", numeric: true },
   { key: "deliverabilityRate", label: "Deliverability", numeric: true },
+  { key: "capacity", label: "Capacity" },
 ];
 
 export default function Domains({
@@ -274,9 +283,14 @@ export default function Domains({
   const [sort, setSort] = useState<DomainSortKey>("hostname");
   const [direction, setDirection] = useState<InventorySortDirection>("asc");
   const health = useDeliveryHealth(props.apiBase, props.workspaceId);
+  const capacity = useCapacityScopes(props.apiBase, props.workspaceId);
   let healthState: "loading" | "unavailable" | "ready" = "ready";
   if (health.isPending) healthState = "loading";
   if (health.isError) healthState = "unavailable";
+  const capacityText = (label: string) => {
+    if (capacity.isError) return "Unavailable";
+    return capacity.isPending ? "Loading" : label;
+  };
   const accounts = useMemo(
     () => rows(props.infrastructure.accounts),
     [props.infrastructure.accounts],
@@ -296,8 +310,9 @@ export default function Domains({
     [accounts, newsletterRows],
   );
   const tableRows = useMemo(
-    () => buildDomainTableRows(domains, owners, health.data),
-    [domains, owners, health.data],
+    () =>
+      buildDomainTableRows(domains, owners, health.data, capacity.data?.scopes),
+    [domains, owners, health.data, capacity.data?.scopes],
   );
   const visibleRows = useMemo(
     () => selectDomainTableRows(tableRows, filters, sort, direction),
@@ -570,12 +585,15 @@ export default function Domains({
                         </TableCell>
                       ),
                     )}
+                    <TableCell>
+                      {item.capacity ? capacityText(item.capacity.label) : ""}
+                    </TableCell>
                     <TableCell aria-label="Reputation not available" />
                   </TableRow>
                 ))}
                 {!visibleRows.length && (
                   <TableRow>
-                    <TableCell colSpan={9}>
+                    <TableCell colSpan={10}>
                       {tableRows.length ? "No matching domains" : "No domains"}
                     </TableCell>
                   </TableRow>

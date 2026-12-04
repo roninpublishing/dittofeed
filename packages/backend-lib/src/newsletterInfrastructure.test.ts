@@ -23,12 +23,12 @@ import {
   reassignSendgridIps,
   reconcileSendgridDomain,
   resolveNewsletterSelection,
-  upsertNewsletterDefault,
   upsertSendingIp,
   upsertSendingPool,
   verifyPinnedNewsletterSelection,
 } from "./newsletterInfrastructure";
 import { NEWSLETTER_WEBHOOK_EVENTS } from "./newsletterSendgrid";
+import { putRoutingPolicy } from "./routing/store";
 
 interface ProviderFixture {
   username: string;
@@ -289,7 +289,7 @@ describe("independent ESP registry with read-only HTTP provider inspection", () 
     expect(edited.status).toBe("ready");
     const registry = await getSendingInfrastructure(publisherId);
     expect(registry.accounts).toHaveLength(2);
-    expect(registry.defaults).toEqual([{ newsletterId, selection: null }]);
+    expect(registry).not.toHaveProperty("defaults");
     expect(
       registry.accounts.every(
         (row) =>
@@ -325,10 +325,12 @@ describe("independent ESP registry with read-only HTTP provider inspection", () 
     await expect(
       resolveNewsletterSelection({ publisherId, newsletterId }),
     ).rejects.toThrow("esp_selection_required");
-    await upsertNewsletterDefault({
+    await putRoutingPolicy({
       publisherId,
       newsletterId,
-      selection: { accountId: first.id, mode: "automatic" },
+      replaceInherited: true,
+      entries: [{ accountId: first.id, lane: { mode: "automatic" } }],
+      actor: "test",
     });
     expect(
       (await resolveNewsletterSelection({ publisherId, newsletterId })).account
@@ -343,10 +345,11 @@ describe("independent ESP registry with read-only HTTP provider inspection", () 
         })
       ).account.id,
     ).toBe(second.id);
-    await upsertNewsletterDefault({
+    await putRoutingPolicy({
       publisherId,
       newsletterId,
-      selection: null,
+      entries: [],
+      actor: "test",
     });
     await expect(
       resolveNewsletterSelection({ publisherId, newsletterId }),
@@ -359,7 +362,7 @@ describe("independent ESP registry with read-only HTTP provider inspection", () 
       }),
     ).rejects.toThrow("esp_selection_required");
     const options = await getNewsletterSendingOptions(newsletterId);
-    expect(options.selection).toBeNull();
+    expect(options.routed).toBe(false);
     expect(options.accounts).toHaveLength(2);
     expect(JSON.stringify(options)).not.toMatch(
       /allowRealSends|hasManagementKey|callbackBaseUrl|encrypted/,
@@ -388,10 +391,14 @@ describe("independent ESP registry with read-only HTTP provider inspection", () 
       ipIds: [firstIp.id],
     });
     await expect(
-      upsertNewsletterDefault({
+      putRoutingPolicy({
         publisherId,
         newsletterId,
-        selection: { accountId: second.id, mode: "pool", poolId: pool.id },
+        replaceInherited: true,
+        entries: [
+          { accountId: second.id, lane: { mode: "pool", poolId: pool.id } },
+        ],
+        actor: "test",
       }),
     ).rejects.toThrow("pool_account_mismatch");
     await expect(
@@ -620,11 +627,6 @@ describe("independent ESP registry with read-only HTTP provider inspection", () 
       candidateIpIds: selected.ips.map((row) => row.id),
       providerPoolName: selected.providerPoolName,
     };
-    await upsertNewsletterDefault({
-      publisherId,
-      newsletterId,
-      selection: null,
-    });
     await expect(
       verifyPinnedNewsletterSelection(pinned),
     ).resolves.toBeUndefined();

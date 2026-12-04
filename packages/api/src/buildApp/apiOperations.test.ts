@@ -87,6 +87,27 @@ describe("machine API operation policy", () => {
   });
 
   it.each([
+    ["PUT", "/api/publications/infrastructure/routing", "write"],
+    ["PUT", "/api/publications/infrastructure/routing/fairness", "write"],
+    ["GET", "/api/publications/infrastructure/routing", "read"],
+    ["GET", "/api/publications/infrastructure/fleet", "read"],
+    ["PUT", "/api/publications/infrastructure/accounts/state", "write"],
+    ["PUT", "/api/publications/infrastructure/fleet/state", "write"],
+    ["GET", "/api/publications/infrastructure/capacity/scopes", "read"],
+    ["PUT", "/api/publications/infrastructure/capacity/scopes", "write"],
+    ["POST", "/api/publications/infrastructure/routing/preview", "read"],
+  ] as const)(
+    "classifies %s %s as an independent %s grant, never credential administration",
+    (method, path, scope) => {
+      for (const root of ["/api", "/api/admin"]) {
+        const url = `${root}${path.slice(4)}`;
+        expect(classifyApiOperation(method, url)).toBe(scope);
+        expect(requiredApiScopes(method, url)).toEqual([scope]);
+      }
+    },
+  );
+
+  it.each([
     "admin-keys",
     "secrets",
     "settings",

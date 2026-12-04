@@ -40,13 +40,11 @@ interface StoredBroadcast {
 
 describe("broadcast confirmation selection snapshots", () => {
   let stored: StoredBroadcast;
-  let currentDefault: EspSelection;
   let queuedMessages: BroadcastV2Config["message"][];
   const start = jest.fn();
 
   beforeEach(() => {
     jest.clearAllMocks();
-    currentDefault = first;
     queuedMessages = [];
     stored = {
       config: { type: "V2", message: { type: "Email" } },
@@ -61,7 +59,7 @@ describe("broadcast confirmation selection snapshots", () => {
     };
     (db as jest.Mock).mockReturnValue({ transaction: async (callback: (value: typeof tx) => unknown) => callback(tx) });
     jest.mocked(confirmEmailSelection).mockImplementation(async ({ espSelection }) =>
-      espSelection ?? currentDefault,
+      espSelection ?? undefined,
     );
     start.mockImplementation(async (_workflow, options) => {
       // Temporal serializes the workflow arguments; retain that immutable input.
@@ -70,24 +68,19 @@ describe("broadcast confirmation selection snapshots", () => {
     (connectWorkflowClient as jest.Mock).mockResolvedValue({ start });
   });
 
-  it("persists the chosen default before queueing and does not resolve it again on repeated confirmation", async () => {
+  it("stores no selection when none is chosen and does not confirm again on repeated starts", async () => {
     await startBroadcastWorkflow({ workspaceId, broadcastId });
-    expect(stored.config.message).toMatchObject({ espSelection: first });
+    expect(stored.config.message).toEqual({ type: "Email" });
     expect(stored.triggeredAt).toBeInstanceOf(Date);
-    currentDefault = second;
     await startBroadcastWorkflow({ workspaceId, broadcastId, espSelection: second });
     expect(confirmEmailSelection).toHaveBeenCalledTimes(1);
-    expect(queuedMessages).toEqual([
-      { type: "Email", espSelection: first },
-      { type: "Email", espSelection: first },
-    ]);
+    expect(queuedMessages).toEqual([{ type: "Email" }, { type: "Email" }]);
   });
 
   it("pins an explicit account and pool override instead of the optional default", async () => {
     await startBroadcastWorkflow({ workspaceId, broadcastId, espSelection: second });
     expect(confirmEmailSelection).toHaveBeenCalledWith(expect.objectContaining({ espSelection: second }));
     expect(queuedMessages).toEqual([{ type: "Email", espSelection: second }]);
-    currentDefault = first;
     expect(stored.config.message).toMatchObject({ espSelection: second });
   });
 

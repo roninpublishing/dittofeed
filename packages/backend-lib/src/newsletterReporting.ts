@@ -324,8 +324,14 @@ export async function getPublisherDeliveryHealth(
   const ipAttempts = new Map<string, number>();
   const poolAttempts = new Map<string, number>();
   let totalAttempts = 0;
+  let unroutedSends = 0;
   for (const row of sendCounts) {
     totalAttempts += row.sends;
+    // unrouted bucket
+    if (!row.accountId) {
+      unroutedSends += row.sends;
+      continue;
+    }
     accountAttempts.set(row.accountId, (accountAttempts.get(row.accountId) ?? 0) + row.sends);
     const domainKey = cohortKey(row.accountId, row.senderDomain);
     domainAttempts.set(domainKey, (domainAttempts.get(domainKey) ?? 0) + row.sends);
@@ -353,6 +359,7 @@ export async function getPublisherDeliveryHealth(
     observations,
     observationsAvailable,
     summary: summarize(totalAttempts, totalOutcome),
+    unrouted: accountId ? null : unroutedSends,
     domains: [...outcomes.entries()].map(([key, cohort]) => ({
       accountId: cohort.accountId,
       senderDomain: cohort.senderDomain,

@@ -6,7 +6,6 @@ import { isIP } from "net";
 import { db } from "./db";
 import {
   newsletter,
-  newsletterDefault,
   publisher,
   publisherSendgridAccount,
   sendingConnection,
@@ -31,6 +30,11 @@ import {
   SendgridWebhook,
   webhookIsReady,
 } from "./newsletterSendgrid";
+// eslint-disable-next-line import/no-cycle
+import { recordReadiness } from "./routing/health";
+import { orderEntries, selectionOf } from "./routing/policy";
+// eslint-disable-next-line import/no-cycle
+import { loadEffectivePolicy } from "./routing/store";
 
 export { NewsletterInfrastructureError } from "./newsletterSendgrid";
 
@@ -341,7 +345,7 @@ export function publicSendingConnection(connection: Connection) {
 
 export async function getSendingInfrastructure(publisherId: string) {
   await requirePublisher(publisherId);
-  const [accounts, connections, ips, pools, memberships, bindings, defaults] =
+  const [accounts, connections, ips, pools, memberships, bindings] =
     await Promise.all([
       db()
         .select()
@@ -377,17 +381,6 @@ export async function getSendingInfrastructure(publisherId: string) {
           eq(sendingConnection.id, sendingPoolBinding.connectionId),
         )
         .where(eq(sendingConnection.publisherId, publisherId)),
-      db()
-        .select({
-          newsletterId: newsletter.workspaceId,
-          selection: newsletterDefault.selection,
-        })
-        .from(newsletter)
-        .leftJoin(
-          newsletterDefault,
-          eq(newsletter.workspaceId, newsletterDefault.newsletterId),
-        )
-        .where(eq(newsletter.publisherId, publisherId)),
     ]);
   return {
     accounts: accounts.map((account) =>
@@ -401,7 +394,6 @@ export async function getSendingInfrastructure(publisherId: string) {
     pools,
     memberships,
     bindings,
-    defaults,
   };
 }
 
@@ -702,6 +694,10 @@ export async function inspectSendgridAccount(input: {
       .update(sendingConnection)
       .set({ provisioning: report, status: "error", updatedAt: new Date() })
       .where(eq(sendingConnection.id, connection.id));
+    await recordReadiness(input.accountId, {
+      ready: false,
+      findings: report.findings,
+    });
     return report;
   }
 }
@@ -846,6 +842,11 @@ async function inspectConnectionState(input: ConnectionInput) {
 export async function inspectSendgridConnection(input: ConnectionInput) {
   return recordInspection(input);
 }
+// readiness without recording
+export async function inspectConnectionReadiness(input: ConnectionInput) {
+  const { report } = await inspectConnectionState(input);
+  return { ready: report.ready, findings: report.findings };
+}
 async function recordInspection(input: ConnectionInput) {
   const result = await inspectConnectionState(input);
   const previousKeys = result.connection.webhookKeys;
@@ -878,6 +879,10 @@ async function recordInspection(input: ConnectionInput) {
       updatedAt: new Date(),
     })
     .where(eq(sendingConnection.id, result.connection.id));
+  await recordReadiness(result.account.id, {
+    ready: result.report.ready,
+    findings: result.report.findings,
+  });
   return result.report;
 }
 
@@ -1332,7 +1337,7 @@ export async function upsertPoolBinding(input: PoolBindingInput) {
     .returning();
   return binding!;
 }
-async function selectionResources(
+export async function selectionResources(
   publisherId: string,
   selection: EspSelection,
 ): Promise<ResolvedNewsletterSelection> {
@@ -1401,35 +1406,6 @@ async function selectionResources(
     providerPoolName: pool.providerPoolName,
   };
 }
-export async function getNewsletterDefaultSelection(input: {
-  publisherId: string;
-  newsletterId: string;
-}): Promise<EspSelection | null> {
-  await requireNewsletter(input.publisherId, input.newsletterId);
-  const [row] = await db()
-    .select()
-    .from(newsletterDefault)
-    .where(eq(newsletterDefault.newsletterId, input.newsletterId));
-  return row?.selection ?? null;
-}
-export async function upsertNewsletterDefault(input: {
-  publisherId: string;
-  newsletterId: string;
-  selection: EspSelection | null;
-}) {
-  await requireNewsletter(input.publisherId, input.newsletterId);
-  if (input.selection)
-    await selectionResources(input.publisherId, input.selection);
-  const [row] = await db()
-    .insert(newsletterDefault)
-    .values({ newsletterId: input.newsletterId, selection: input.selection })
-    .onConflictDoUpdate({
-      target: newsletterDefault.newsletterId,
-      set: { selection: input.selection, updatedAt: new Date() },
-    })
-    .returning();
-  return { newsletterId: row!.newsletterId, selection: row!.selection };
-}
 export async function getNewsletterSendingOptions(newsletterId: string) {
   const [publication] = await db()
     .select()
@@ -1477,10 +1453,12 @@ export async function getNewsletterSendingOptions(newsletterId: string) {
       providerPoolName,
     })),
     memberships: inventory.memberships,
-    selection: await getNewsletterDefaultSelection({
-      publisherId: publication.publisherId,
-      newsletterId,
-    }),
+    routed: (
+      await loadEffectivePolicy({
+        publisherId: publication.publisherId,
+        newsletterId,
+      })
+    ).effective.entries.length > 0,
   };
 }
 export async function resolveNewsletterSelection(input: {
@@ -1489,12 +1467,31 @@ export async function resolveNewsletterSelection(input: {
   selection?: EspSelection | null;
 }) {
   await requireNewsletter(input.publisherId, input.newsletterId);
-  const selection =
-    input.selection === undefined
-      ? await getNewsletterDefaultSelection(input)
-      : input.selection;
-  if (!selection) fail("esp_selection_required", 400);
-  const resolved = await selectionResources(input.publisherId, selection);
+  if (input.selection === null) fail("esp_selection_required", 400);
+  if (input.selection) {
+    const resolved = await selectionResources(
+      input.publisherId,
+      input.selection,
+    );
+    return readyResolved(resolved);
+  }
+  // policy entries
+  const { effective } = await loadEffectivePolicy(input);
+  if (!effective.entries.length) fail("esp_selection_required", 400);
+  let failure: Error | undefined;
+  for (const entry of orderEntries(effective.entries)) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      return await readyResolved(
+        await selectionResources(input.publisherId, selectionOf(entry)),
+      );
+    } catch (error) {
+      if (error instanceof Error) failure ??= error;
+    }
+  }
+  throw failure ?? new NewsletterInfrastructureError(409, "esp_account_not_ready");
+}
+async function readyResolved(resolved: ResolvedNewsletterSelection) {
   if (
     resolved.connection.status !== "ready" ||
     !resolved.connection.encryptedApiKey

@@ -950,7 +950,7 @@ export async function confirmJourneyEmailSelections(
   definition: JourneyDefinition,
 ): Promise<JourneyDefinition> {
   const nodes: JourneyDefinition["nodes"] = [];
-  const defaults = new Map<string, Promise<EspSelection | null>>();
+  const defaults = new Map<string, Promise<EspSelection | null | undefined>>();
   for (const node of definition.nodes) {
     if (
       node.type === JourneyNodeType.MessageNode &&
@@ -961,7 +961,7 @@ export async function confirmJourneyEmailSelections(
         providerOverride: node.variant.providerOverride,
         espSelection: node.variant.espSelection,
       };
-      let selection: Promise<EspSelection | null>;
+      let selection: Promise<EspSelection | null | undefined>;
       if (input.espSelection === undefined) {
         const key = input.providerOverride ?? "SendGrid";
         selection = defaults.get(key) ?? confirmEmailSelection(input);

@@ -1,0 +1,178 @@
+import { MailDataRequired } from "@sendgrid/mail";
+
+import { Db } from "../db";
+import {
+  AttemptCharge,
+  newsletterSend,
+  publisherSendgridAccount,
+  sendingConnection,
+  TruckReadiness,
+} from "../db/publisherSchema";
+import {
+  EmailServiceProviderFailure,
+  EmailServiceProviderSuccess,
+  InternalEventType,
+  MessageEmailSuccess,
+  MessageSuccess,
+} from "../types";
+
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+export type Send = typeof newsletterSend.$inferSelect;
+export type SendingProviderKind = "SendGrid";
+
+export type AcceptedMessage = Extract<
+  MessageSuccess,
+  { type: InternalEventType.MessageSent }
+>;
+export interface AcceptedTemplate {
+  type: InternalEventType.MessageSent;
+  variant: Omit<MessageEmailSuccess, "provider">;
+}
+
+export type NeutralAddress = string | { email: string; name?: string };
+export interface NeutralAttachment {
+  content: string;
+  filename: string;
+  type?: string;
+}
+// neutral message
+export interface NeutralMessage {
+  from: NeutralAddress;
+  to: NeutralAddress;
+  subject?: string;
+  html: string;
+  replyTo?: NeutralAddress;
+  headers?: Record<string, string>;
+  attachments?: NeutralAttachment[];
+}
+export interface EnvelopeLane {
+  providerPoolName?: string;
+}
+
+// stored v1
+export interface EnvelopeV1 {
+  mailData: MailDataRequired;
+  success: AcceptedMessage;
+  tags: Record<string, string>;
+  recipients: string[];
+  subscriptionGroupId?: string;
+  providerPoolName?: string;
+  region: "global" | "eu";
+}
+// stored v2
+export interface EnvelopeV2 {
+  version: 2;
+  newsletterSendId: string;
+  mailData: NeutralMessage;
+  success: AcceptedTemplate;
+  tags: Record<string, string>;
+  recipients: string[];
+  subscriptionGroupId?: string;
+  lane?: EnvelopeLane;
+}
+export type StoredEnvelope = EnvelopeV1 | EnvelopeV2;
+
+// adapter input
+export interface NeutralEnvelope extends EnvelopeV2 {
+  legacy?: { mailData: MailDataRequired; region: "global" | "eu" };
+}
+
+export interface SendingTruck {
+  account: typeof publisherSendgridAccount.$inferSelect;
+  connection: typeof sendingConnection.$inferSelect;
+}
+export interface RequestContext {
+  sendId: string;
+  lane: EnvelopeLane;
+  region: "global" | "eu";
+}
+export interface SendgridRequest {
+  provider: "SendGrid";
+  mailData: MailDataRequired;
+  region: "global" | "eu";
+}
+export type ProviderRequest = SendgridRequest;
+
+export type SubmitOutcome =
+  | { kind: "accepted"; providerMessageId: string | null }
+  | { kind: "refused_truck"; status: number }
+  | { kind: "refused_scope"; status: number }
+  | { kind: "rate_limited"; status: number }
+  | { kind: "rejected_message"; status: number }
+  | {
+      kind: "unknown";
+      reason: "unexpected_response";
+      providerMessageId: string | null;
+    }
+  | { kind: "unknown"; reason: "provider_status"; status?: number }
+  | { kind: "unknown"; reason: "uncertain" };
+
+export interface CapacityReservation {
+  charges: AttemptCharge[];
+  commit(tx: Tx): Promise<void>;
+}
+export interface CapacityScope {
+  kind: "ip" | "policy";
+  check(
+    tx: Tx,
+    now: Date,
+    held: AttemptCharge[],
+  ): Promise<CapacityReservation | null>;
+}
+
+// claimed route
+export interface RoutedSend {
+  publisherId: string;
+  recipientCount: number;
+  accountId: string;
+  candidateIpIds: string[];
+  fromDomain?: string | null;
+  share?: { newsletterId: string; percent: number };
+}
+
+export interface WebhookSignatureInput {
+  rawBody: Buffer;
+  signature: string;
+  timestamp: string;
+  keys: { key: string; validUntil?: string }[];
+  now?: number;
+}
+export type SettingsRisk =
+  | "existing"
+  | "account_wide"
+  | "deliverability"
+  | "delivery"
+  | "domain_level";
+export interface SettingsDescriptor {
+  groups: { key: string; risk: SettingsRisk }[];
+}
+
+export interface SendingAdapter {
+  kind: SendingProviderKind;
+  capabilities: {
+    automatic: boolean;
+    pool: boolean;
+    ip: boolean;
+    idempotency: "none" | "key_24h";
+    lookupByMetadata: boolean;
+    domainAuthentication: boolean;
+    webhookManagement: "api" | "manual_only";
+  };
+  buildRequest(envelope: NeutralEnvelope, ctx: RequestContext): ProviderRequest;
+  submit(input: {
+    credential: string;
+    request: ProviderRequest;
+  }): Promise<SubmitOutcome>;
+  acceptedProvider(
+    providerMessageId: string | null,
+  ): EmailServiceProviderSuccess;
+  failure(status: number, body: string): EmailServiceProviderFailure;
+  capacityScopes(
+    row: RoutedSend,
+    truck: SendingTruck,
+    now: Date,
+  ): CapacityScope[];
+  inbound: { verify(input: WebhookSignatureInput): boolean };
+  settings: SettingsDescriptor;
+  inspect(truck: SendingTruck): Promise<TruckReadiness>;
+}

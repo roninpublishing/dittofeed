@@ -137,8 +137,45 @@ describe("Google browser authorization boundaries", () => {
       requiredGoogleApiRole("PUT", "/api/publications/infrastructure/accounts"),
     ).toBe(RoleEnum.WorkspaceManager);
     expect(
-      requiredGoogleApiRole("PUT", "/api/publications/infrastructure/defaults"),
+      requiredGoogleApiRole("PUT", "/api/publications/infrastructure/routing"),
     ).toBe(RoleEnum.WorkspaceManager);
+    expect(
+      requiredGoogleApiRole(
+        "PUT",
+        "/api/publications/infrastructure/routing/fairness",
+      ),
+    ).toBe(RoleEnum.WorkspaceManager);
+    expect(
+      requiredGoogleApiRole("GET", "/api/publications/infrastructure/routing"),
+    ).toBe(RoleEnum.Viewer);
+    expect(
+      requiredGoogleApiRole(
+        "POST",
+        "/api/publications/infrastructure/routing/preview",
+      ),
+    ).toBe(RoleEnum.Viewer);
+    for (const path of [
+      "/api/publications/infrastructure/accounts/state",
+      "/api/publications/infrastructure/fleet/state",
+    ])
+      expect(requiredGoogleApiRole("PUT", path)).toBe(
+        RoleEnum.WorkspaceManager,
+      );
+    expect(
+      requiredGoogleApiRole("GET", "/api/publications/infrastructure/fleet"),
+    ).toBe(RoleEnum.Viewer);
+    expect(
+      requiredGoogleApiRole(
+        "PUT",
+        "/api/publications/infrastructure/capacity/scopes",
+      ),
+    ).toBe(RoleEnum.WorkspaceManager);
+    expect(
+      requiredGoogleApiRole(
+        "GET",
+        "/api/publications/infrastructure/capacity/scopes",
+      ),
+    ).toBe(RoleEnum.Viewer);
   });
 
   it("lets Viewers read held mailboxes while requiring a manager to release, suppress or configure them", () => {

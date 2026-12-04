@@ -67,6 +67,10 @@ import {
   setFleetState,
   setTruckState,
 } from "backend-lib/src/routing/fleet";
+import {
+  listScopePolicies,
+  putScopePolicy,
+} from "backend-lib/src/routing/scopes";
 import { previewRoute } from "backend-lib/src/routing/select";
 import {
   getRoutingPolicies,
@@ -778,6 +782,43 @@ export default async function publicationsController(fastify: FastifyInstance) {
       respond(reply, async () => {
         const { workspaceId, ...body } = request.body;
         return setFleetState({
+          ...body,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.get(
+    "/infrastructure/capacity/scopes",
+    {
+      schema: {
+        ...base,
+        description:
+          "List the account and domain capacity policies of the workspace, optionally for one ESP account, with status, limits, warm-up schedule, effective limits and usage in the current UTC hour and day. An account or domain without a policy is not capacity-limited at that scope; physical IP limits apply separately.",
+        querystring: contracts.CapacityScopesQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () =>
+        listScopePolicies(await publisher(request.query.workspaceId), {
+          accountId: request.query.accountId,
+        }),
+      ),
+  );
+  f.put(
+    "/infrastructure/capacity/scopes",
+    {
+      schema: {
+        ...base,
+        description:
+          "Create or update one account or domain capacity policy (hourly and daily limits in UTC windows, optional warm-up schedule). A new policy is paused and never admits until set active; omitted status and warm-up fields keep their stored values. A send is charged to every scope that has a policy, all or nothing. Audited; never sends mail.",
+        body: contracts.CapacityScopePolicyRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...body } = request.body;
+        return putScopePolicy({
           ...body,
           publisherId: await trackingPublisher(request, workspaceId, true),
           actor: heldMailboxActor(request),

@@ -7,6 +7,8 @@ import {
   sendingConnection,
   sendingIp,
   sendingIpBudget,
+  SendingScopeKind,
+  sendingScopePolicy,
   sendingTruckHealth,
   TruckCircuitState,
   TruckOperatorState,
@@ -24,6 +26,7 @@ import {
   recentFaults,
   resolveBreaker,
 } from "./breaker";
+import { loadScopeBudgets, policyWindows } from "./scopes";
 import { loadPolicyViews } from "./store";
 
 export const TRUCK_STATES: readonly TruckOperatorState[] = [
@@ -157,6 +160,7 @@ export async function setFleetState(input: {
 }
 
 export interface FleetCapacity {
+  scope: { kind: "ip" | SendingScopeKind; key: string } | null;
   window: "hourly" | "daily";
   limit: number;
   reserved: number;
@@ -261,7 +265,7 @@ export async function getFleet(publisherId: string, now: Date = new Date()) {
   const ids = accounts.map(({ account }) => account.id);
   if (!ids.length) return { generatedAt: now, breaker: settings, trucks: [] };
   const since = new Date(now.getTime() - 24 * 3600 * 1000);
-  const [healthRows, activity, accepted, ips] = await Promise.all([
+  const [healthRows, activity, accepted, ips, scoped] = await Promise.all([
     db()
       .select()
       .from(sendingTruckHealth)
@@ -294,7 +298,12 @@ export async function getFleet(publisherId: string, now: Date = new Date()) {
       )
       .groupBy(newsletterSendAttempt.accountId),
     db().select().from(sendingIp).where(inArray(sendingIp.accountId, ids)),
+    db()
+      .select()
+      .from(sendingScopePolicy)
+      .where(inArray(sendingScopePolicy.accountId, ids)),
   ]);
+  const scopeBudgets = await loadScopeBudgets(db(), ids, now);
   const hourStart = windowStart(now, 3600);
   const dayStart = windowStart(now, 86_400);
   const roots = [...new Set(ips.map((ip) => ip.canonicalIpId))];
@@ -318,8 +327,9 @@ export async function getFleet(publisherId: string, now: Date = new Date()) {
     )?.reserved ?? 0;
   const capacityOf = (accountId: string): FleetCapacity | null => {
     const own = ips.filter((ip) => ip.accountId === accountId);
-    if (!own.length) return null;
-    let tightest: FleetCapacity | null = null;
+    const policies = scoped.filter((policy) => policy.accountId === accountId);
+    if (!own.length && !policies.length) return null;
+    const found: FleetCapacity[] = [];
     for (const ip of own.filter((candidate) => candidate.status === "active")) {
       const limits = newsletterCapacityLimits(ip, now);
       for (const [window, limit, seconds, start] of [
@@ -327,13 +337,34 @@ export async function getFleet(publisherId: string, now: Date = new Date()) {
         ["daily", limits.daily, 86_400, dayStart],
       ] as const) {
         const held = reserved(ip.canonicalIpId, seconds, start);
-        const remaining = Math.max(0, limit - held);
-        if (!tightest || remaining < tightest.remaining)
-          tightest = { window, limit, reserved: held, remaining };
+        found.push({
+          scope: { kind: "ip", key: ip.address },
+          window,
+          limit,
+          reserved: held,
+          remaining: Math.max(0, limit - held),
+        });
       }
     }
-    return (
-      tightest ?? { window: "hourly", limit: 0, reserved: 0, remaining: 0 }
+    for (const policy of policies)
+      for (const w of policyWindows(policy, now, scopeBudgets))
+        found.push({
+          scope: { kind: policy.scopeKind, key: policy.scopeKey },
+          window: w.window,
+          limit: w.limit,
+          reserved: w.reserved,
+          remaining: w.remaining,
+        });
+    return found.reduce(
+      (tightest, next) =>
+        next.remaining < tightest.remaining ? next : tightest,
+      found[0] ?? {
+        scope: null,
+        window: "hourly",
+        limit: 0,
+        reserved: 0,
+        remaining: 0,
+      },
     );
   };
   const trucks: FleetTruck[] = accounts.map(({ account, connectionStatus }) => {

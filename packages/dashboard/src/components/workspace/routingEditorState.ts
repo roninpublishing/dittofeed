@@ -753,6 +753,14 @@ export function buildPreviewBody({
   };
 }
 
+export interface PreviewCapacityReason {
+  kind: "ip" | "account" | "domain";
+  key: string;
+  label: string | null;
+  window: "hourly" | "daily" | null;
+  reason: "paused" | "full";
+}
+
 export interface PreviewCandidate {
   rank: number;
   accountName: string;
@@ -761,6 +769,40 @@ export interface PreviewCandidate {
   weight: number | null;
   status: string;
   until: string | null;
+  capacity: PreviewCapacityReason[];
+}
+
+function parseCapacityReasons(value: unknown): PreviewCapacityReason[] {
+  return rows(value).flatMap((item) => {
+    const { kind, reason } = item;
+    if (kind !== "ip" && kind !== "account" && kind !== "domain") return [];
+    if (reason !== "paused" && reason !== "full") return [];
+    const window =
+      item.window === "hourly" || item.window === "daily" ? item.window : null;
+    return [
+      {
+        kind,
+        key: str(item.key),
+        label:
+          typeof item.label === "string" && item.label !== ""
+            ? item.label
+            : null,
+        window,
+        reason,
+      },
+    ];
+  });
+}
+
+export function capacityReasonText(reasons: PreviewCapacityReason[]): string {
+  return reasons
+    .map((item) => {
+      const name = item.kind === "account" ? "" : item.label ?? item.key;
+      return [item.kind, name, item.window ?? "", item.reason]
+        .filter((part) => part !== "")
+        .join(" ");
+    })
+    .join(", ");
 }
 
 export function parsePreview(data: unknown): {
@@ -788,6 +830,7 @@ export function parsePreview(data: unknown): {
             typeof item.until === "string" && item.until !== ""
               ? item.until
               : null,
+          capacity: parseCapacityReasons(item.capacity),
         },
       ];
     }),

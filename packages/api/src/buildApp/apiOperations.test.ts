@@ -93,6 +93,8 @@ describe("machine API operation policy", () => {
     ["GET", "/api/publications/infrastructure/fleet", "read"],
     ["PUT", "/api/publications/infrastructure/accounts/state", "write"],
     ["PUT", "/api/publications/infrastructure/fleet/state", "write"],
+    ["GET", "/api/publications/infrastructure/capacity/scopes", "read"],
+    ["PUT", "/api/publications/infrastructure/capacity/scopes", "write"],
     ["POST", "/api/publications/infrastructure/routing/preview", "read"],
   ] as const)(
     "classifies %s %s as an independent %s grant, never credential administration",

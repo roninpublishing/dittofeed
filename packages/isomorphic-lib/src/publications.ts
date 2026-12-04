@@ -229,6 +229,18 @@ export const FleetStateRequest = Type.Object({
   action: Type.Union([Type.Literal("pause_all"), Type.Literal("resume_all")]),
   reason: Type.Optional(Type.String({ maxLength: 200 })),
 }, { additionalProperties: false });
+export const CapacityScopesQuery = Type.Object({ workspaceId: Id, accountId: Type.Optional(Id) }, { additionalProperties: false });
+export const CapacityScopePolicyRequest = Type.Object({
+  workspaceId: Id,
+  accountId: Id,
+  scopeKind: Type.Union([Type.Literal("account"), Type.Literal("domain")]),
+  scopeKey: Type.Optional(Type.String({ minLength: 1, maxLength: 253 })),
+  status: Type.Optional(Type.Union([Type.Literal("active"), Type.Literal("paused")])),
+  hourlyLimit: Type.Integer({ minimum: 1, maximum: 100000000 }),
+  dailyLimit: Type.Integer({ minimum: 1, maximum: 1000000000 }),
+  warmupStartedAt: Type.Optional(Type.Union([Type.Null(), Type.String({ format: "date-time" })])),
+  warmupSchedule: Type.Optional(Type.Array(Type.Object({ afterDays: Type.Integer({ minimum: 0 }), hourlyLimit: Type.Integer({ minimum: 1 }), dailyLimit: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }), { maxItems: 366 })),
+}, { additionalProperties: false });
 export const SendingOptionsQuery = PublisherQuery;
 export const DeliveryHealthQuery = Type.Object({ workspaceId: Id, accountId: Type.Optional(Id) }, { additionalProperties: false });
 export const SendgridDomainRequest = Type.Object({

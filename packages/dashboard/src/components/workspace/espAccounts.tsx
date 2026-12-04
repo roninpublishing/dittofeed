@@ -31,6 +31,7 @@ import {
   text,
 } from "../publications/settingsShared";
 import type { AccountOperation } from "./accountOperations";
+import { AccountCapacity } from "./capacityScopes";
 import { deliveryMetricValue, useDeliveryHealth } from "./deliveryMetrics";
 import {
   actionConfirmations,
@@ -81,7 +82,13 @@ const AccountOperations = dynamic(() => import("./accountOperations"));
 const AccountActivity = dynamic(() => import("./accountActivity"));
 const RoutingEditor = dynamic(() => import("./routingEditor"));
 
-type Section = "overview" | "configuration" | "ips" | "pools" | "activity";
+type Section =
+  | "overview"
+  | "configuration"
+  | "capacity"
+  | "ips"
+  | "pools"
+  | "activity";
 
 function AccountDetails({
   account,
@@ -129,6 +136,7 @@ function AccountDetails({
   const tabs: { id: Section; label: string }[] = [
     { id: "overview", label: "Overview" },
     { id: "configuration", label: "Configuration" },
+    { id: "capacity", label: "Capacity" },
     ...(hasIps ? [{ id: "ips" as const, label: "Dedicated IPs" }] : []),
     ...(hasPools ? [{ id: "pools" as const, label: "Shared IPs" }] : []),
     { id: "activity", label: "Activity" },
@@ -422,6 +430,14 @@ function AccountDetails({
               </>
             )}
           </Stack>
+        )}
+        {section === "capacity" && (
+          <AccountCapacity
+            workspaceId={workspaceId}
+            apiBase={apiBase}
+            account={account}
+            onComplete={onComplete}
+          />
         )}
         {section === "ips" && (
           <IpResources {...props} accountId={text(account.id)} kind="ips" />

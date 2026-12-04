@@ -4,6 +4,7 @@ import {
   buildPreviewBody,
   buildRoutingBody,
   buildRoutingInventory,
+  capacityReasonText,
   draftFromFairness,
   draftFromPolicy,
   entryKey,
@@ -566,8 +567,63 @@ describe("preview", () => {
         weight: 1,
         status: "Attempt limit reached",
         until: null,
+        capacity: [],
       },
     ]);
+  });
+
+  it("lists capacity scopes that have a reason", () => {
+    const preview = parsePreview({
+      candidates: [
+        {
+          rank: 1,
+          accountName: "Alpha",
+          lane: auto,
+          available: false,
+          reason: "capacity",
+          capacity: [
+            {
+              kind: "ip",
+              key: "ip-1",
+              label: "192.0.2.1",
+              window: "hourly",
+              limit: 5,
+              reserved: 5,
+              remaining: 0,
+              reason: "full",
+            },
+            {
+              kind: "account",
+              key: "",
+              label: null,
+              window: null,
+              limit: 0,
+              reserved: 0,
+              remaining: 0,
+              reason: "paused",
+            },
+            {
+              kind: "domain",
+              key: "example.com",
+              label: null,
+              window: "daily",
+              limit: 9,
+              reserved: 1,
+              remaining: 8,
+              reason: null,
+            },
+            { kind: "bogus", reason: "full" },
+          ],
+        },
+        { rank: 2, accountName: "Beta", lane: auto, available: true },
+      ],
+    });
+    expect(preview.candidates[0]?.status).toBe("At capacity");
+    expect(capacityReasonText(preview.candidates[0]?.capacity ?? [])).toBe(
+      "ip 192.0.2.1 hourly full, account paused",
+    );
+    expect(preview.candidates[1]?.capacity).toEqual([]);
+    expect(capacityReasonText([])).toBe("");
   });
 
   it("carries the deferral end time", () => {

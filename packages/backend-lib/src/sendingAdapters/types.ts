@@ -112,7 +112,7 @@ export interface CapacityReservation {
   commit(tx: Tx): Promise<void>;
 }
 export interface CapacityScope {
-  kind: "ip";
+  kind: "ip" | "policy";
   check(
     tx: Tx,
     now: Date,
@@ -126,6 +126,7 @@ export interface RoutedSend {
   recipientCount: number;
   accountId: string;
   candidateIpIds: string[];
+  fromDomain?: string | null;
   share?: { newsletterId: string; percent: number };
 }
 

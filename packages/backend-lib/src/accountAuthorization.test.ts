@@ -164,6 +164,18 @@ describe("Google browser authorization boundaries", () => {
     expect(
       requiredGoogleApiRole("GET", "/api/publications/infrastructure/fleet"),
     ).toBe(RoleEnum.Viewer);
+    expect(
+      requiredGoogleApiRole(
+        "PUT",
+        "/api/publications/infrastructure/capacity/scopes",
+      ),
+    ).toBe(RoleEnum.WorkspaceManager);
+    expect(
+      requiredGoogleApiRole(
+        "GET",
+        "/api/publications/infrastructure/capacity/scopes",
+      ),
+    ).toBe(RoleEnum.Viewer);
   });
 
   it("lets Viewers read held mailboxes while requiring a manager to release, suppress or configure them", () => {

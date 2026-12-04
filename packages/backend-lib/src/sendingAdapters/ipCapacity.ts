@@ -9,6 +9,24 @@ import {
 import { newsletterCapacityLimits, windowStart } from "./capacity";
 import { CapacityScope, RoutedSend } from "./types";
 
+// physical windows
+export function physicalWindows(
+  physical: (typeof sendingIp.$inferSelect)[],
+  now: Date,
+) {
+  const limits = physical.map((ip) => newsletterCapacityLimits(ip, now));
+  return [
+    {
+      seconds: 3600,
+      limit: Math.min(...limits.map((limit) => limit.hourly)),
+    },
+    {
+      seconds: 86400,
+      limit: Math.min(...limits.map((limit) => limit.daily)),
+    },
+  ];
+}
+
 /**
  * A provider may choose any candidate. Charge the entire message to every
  * physical budget, never a divided/summed approximation of pool capacity.
@@ -86,17 +104,7 @@ export function ipCapacityScope(row: RoutedSend): CapacityScope {
         const physical = peers.filter((ip) => ip.canonicalIpId === ipId);
         if (!physical.length || physical.some((ip) => ip.status !== "active"))
           return null;
-        const limits = physical.map((ip) => newsletterCapacityLimits(ip, now));
-        const windows = [
-          {
-            seconds: 3600,
-            limit: Math.min(...limits.map((limit) => limit.hourly)),
-          },
-          {
-            seconds: 86400,
-            limit: Math.min(...limits.map((limit) => limit.daily)),
-          },
-        ];
+        const windows = physicalWindows(physical, now);
         for (const w of windows) {
           const start = windowStart(now, w.seconds);
           // held charge

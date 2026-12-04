@@ -30,11 +30,17 @@ export interface FleetScope {
   openUntil: string | null;
 }
 
+export interface FleetCapacityScope {
+  kind: "ip" | "account" | "domain";
+  key: string;
+}
+
 export interface FleetCapacity {
   window: "hourly" | "daily";
   limit: number;
   reserved: number;
   remaining: number;
+  scope: FleetCapacityScope | null;
 }
 
 export interface FleetTruck {
@@ -96,6 +102,22 @@ function parseScope(input: RecordValue): FleetScope {
   };
 }
 
+function parseCapacityScope(input: unknown): FleetCapacityScope | null {
+  if (input === null || typeof input !== "object") return null;
+  const scope = record(input);
+  if (
+    scope.kind !== "ip" &&
+    scope.kind !== "account" &&
+    scope.kind !== "domain"
+  ) {
+    return null;
+  }
+  return {
+    kind: scope.kind,
+    key: typeof scope.key === "string" ? scope.key : "",
+  };
+}
+
 function parseCapacity(input: unknown): FleetCapacity | null {
   if (input === null || typeof input !== "object") return null;
   const capacity = record(input);
@@ -107,7 +129,13 @@ function parseCapacity(input: unknown): FleetCapacity | null {
       ? capacity.window
       : null;
   if (limit === null || remaining === null || window === null) return null;
-  return { window, limit, reserved: reserved ?? 0, remaining };
+  return {
+    window,
+    limit,
+    reserved: reserved ?? 0,
+    remaining,
+    scope: parseCapacityScope(capacity.scope),
+  };
 }
 
 function parseTruck(input: RecordValue): FleetTruck | null {
@@ -213,7 +241,12 @@ export function readinessLabel(truck: FleetTruck): ReadinessLabel {
 
 export function capacityLabel(capacity: FleetCapacity | null): string {
   if (!capacity) return "Unknown";
-  return `${capacity.remaining.toLocaleString()} / ${capacity.limit.toLocaleString()} ${capacity.window}`;
+  const base = `${capacity.remaining.toLocaleString()} / ${capacity.limit.toLocaleString()} ${capacity.window}`;
+  const { scope } = capacity;
+  if (!scope) return base;
+  if (scope.kind === "account" || scope.key === "")
+    return `${base}, ${scope.kind}`;
+  return `${base}, ${scope.kind} ${scope.key}`;
 }
 
 export function countLabel(value: number | null): string {

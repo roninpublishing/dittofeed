@@ -25,6 +25,7 @@ import {
   buildPreviewBody,
   buildRoutingBody,
   buildRoutingInventory,
+  capacityReasonText,
   draftFromFairness,
   draftFromPolicy,
   FairnessDraft,
@@ -605,6 +606,7 @@ function RoutingPreview({
       weight: candidate.weight === null ? "" : String(candidate.weight),
       status: candidate.status,
       until: candidate.until === null ? "" : date(candidate.until),
+      capacity: capacityReasonText(candidate.capacity),
     }),
   );
   return (
@@ -663,6 +665,7 @@ function RoutingPreview({
                 { label: "Weight", render: (item) => text(item.weight) },
                 { label: "Status", render: (item) => text(item.status) },
                 { label: "Until", render: (item) => text(item.until) },
+                { label: "Capacity", render: (item) => text(item.capacity) },
               ]}
             />
           </>

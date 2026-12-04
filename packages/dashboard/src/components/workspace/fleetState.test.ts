@@ -90,6 +90,61 @@ describe("parseFleet", () => {
       "0 / 10 hourly",
     );
   });
+
+  it("names the tightest capacity scope", () => {
+    const parsed = parseFleet({
+      trucks: [
+        truck("a", {
+          capacity: {
+            window: "hourly",
+            limit: 5,
+            reserved: 2,
+            remaining: 3,
+            scope: { kind: "account", key: "" },
+          },
+        }),
+        truck("b", {
+          capacity: {
+            window: "daily",
+            limit: 5,
+            reserved: 5,
+            remaining: 0,
+            scope: { kind: "domain", key: "example.com" },
+          },
+        }),
+        truck("c", {
+          capacity: {
+            window: "hourly",
+            limit: 5,
+            reserved: 0,
+            remaining: 5,
+            scope: { kind: "ip", key: "192.0.2.1" },
+          },
+        }),
+        truck("d", {
+          capacity: {
+            window: "hourly",
+            limit: 5,
+            reserved: 0,
+            remaining: 5,
+            scope: { kind: "bogus", key: "x" },
+          },
+        }),
+      ],
+    });
+    const labels = parsed.trucks.map((item) => capacityLabel(item.capacity));
+    expect(labels).toEqual([
+      "3 / 5 hourly, account",
+      "0 / 5 daily, domain example.com",
+      "5 / 5 hourly, ip 192.0.2.1",
+      "5 / 5 hourly",
+    ]);
+    expect(parsed.trucks[3]?.capacity?.scope).toBeNull();
+    expect(parsed.trucks[0]?.capacity?.scope).toEqual({
+      kind: "account",
+      key: "",
+    });
+  });
 });
 
 describe("labels", () => {

@@ -45,6 +45,7 @@ import {
   rankEntries,
   selectionOf,
 } from "./policy";
+import { candidateHeadroom, ScopeHeadroom } from "./scopes";
 import { loadEffectivePolicy } from "./store";
 
 export const MAX_RECORDED_CANDIDATES = 20;
@@ -404,6 +405,7 @@ export async function selectClaimRoute(input: {
           recipientCount: row.recipientCount,
           accountId: account.id,
           candidateIpIds,
+          fromDomain: domainOf(input.from),
           ...(input.share ? { share: input.share } : {}),
         },
         { account, connection },
@@ -490,6 +492,7 @@ export interface RoutePreviewCandidate {
   available: boolean;
   reason: SkipReason | null;
   until: Date | null;
+  capacity: ScopeHeadroom[];
 }
 
 // route preview
@@ -531,6 +534,21 @@ export async function previewRoute(input: {
       context,
       domain ? `route@${domain}` : undefined,
     );
+    // headroom per scope
+    const capacity = checked.resolved
+      ? // eslint-disable-next-line no-await-in-loop
+        await candidateHeadroom(db(), {
+          accountId: checked.resolved.account.id,
+          candidateIps: checked.resolved.ips,
+          fromDomain: domain,
+          cost: 1,
+          now: context.now,
+        })
+      : [];
+    const full = checked.ok && capacity.some((scope) => scope.reason);
+    let reason: SkipReason | null = null;
+    if (!checked.ok) reason = checked.reason;
+    else if (full) reason = "capacity";
     candidates.push({
       rank: index + 1,
       accountId: entry.accountId,
@@ -541,9 +559,10 @@ export async function previewRoute(input: {
       tier: entry.tier,
       weight: entry.weight,
       sources: entry.sources,
-      available: checked.ok,
-      reason: checked.ok ? null : checked.reason,
+      available: checked.ok && !full,
+      reason,
       until: checked.ok ? null : checked.until ?? null,
+      capacity,
     });
   }
   return {

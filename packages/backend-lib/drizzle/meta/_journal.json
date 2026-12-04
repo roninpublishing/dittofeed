@@ -197,6 +197,13 @@
       "when": 1795651900000,
       "tag": "0027_truck_health",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795652000000,
+      "tag": "0028_capacity_scopes",
+      "breakpoints": true
     }
   ]
 }

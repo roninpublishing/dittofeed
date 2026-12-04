@@ -1,11 +1,12 @@
 import { sql } from "drizzle-orm";
-import { AnyPgColumn, boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { AnyPgColumn, boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 import type { EspSelection } from "isomorphic-lib/src/publications";
 import { broadcast, journey, subscriptionGroup, workspace } from "./schema";
 
 export type NewsletterCiphertext = { iv: string; encryptedData: string; authTag: string };
-export type AttemptCharge = { scopeKind: "ip"; scopeKey: string; windowStart: string; windowSeconds: number; amount: number; newsletterId?: string };
+export type SendingScopeKind = "account" | "domain";
+export type AttemptCharge = { scopeKind: "ip" | SendingScopeKind; scopeKey: string; accountId?: string; windowStart: string; windowSeconds: number; amount: number; newsletterId?: string };
 export type TruckOperatorState = "active" | "paused" | "draining" | "retired";
 export type TruckScopeKind = "account" | "domain" | "pool" | "ip";
 export type TruckCircuitState = "ok" | "degraded" | "open" | "half_open" | "suspended";
@@ -334,6 +335,51 @@ export const newsletterCapacityUsage = pgTable("NewsletterCapacityUsage", {
   windowSeconds: integer().notNull(),
   reserved: integer().default(0).notNull(),
 }, (t) => [primaryKey({ columns: [t.newsletterId, t.ipId, t.windowStart, t.windowSeconds] })]);
+
+export const sendingScopePolicy = pgTable("SendingScopePolicy", {
+  accountId: uuid().notNull().references(() => publisherSendgridAccount.id, { onDelete: "cascade" }),
+  scopeKind: text().$type<SendingScopeKind>().notNull(),
+  scopeKey: text().default("").notNull(),
+  status: text().$type<"active" | "paused">().default("paused").notNull(),
+  hourlyLimit: integer().notNull(),
+  dailyLimit: integer().notNull(),
+  warmupStartedAt: timestamp({ withTimezone: true, mode: "date" }),
+  warmupSchedule: jsonb().$type<{ afterDays: number; hourlyLimit: number; dailyLimit: number }[]>().default([]).notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  primaryKey({ columns: [t.accountId, t.scopeKind, t.scopeKey] }),
+  check("SendingScopePolicy_scopeKind_check", sql`${t.scopeKind} in ('account', 'domain')`),
+  check("SendingScopePolicy_status_check", sql`${t.status} in ('active', 'paused')`),
+  check("SendingScopePolicy_scopeKey_check", sql`(${t.scopeKind} = 'account' and ${t.scopeKey} = '') or (${t.scopeKind} = 'domain' and ${t.scopeKey} <> '')`),
+  check("SendingScopePolicy_limits_check", sql`${t.hourlyLimit} >= 0 and ${t.dailyLimit} >= 0`),
+]);
+
+export const sendingScopeBudget = pgTable("SendingScopeBudget", {
+  accountId: uuid().notNull(),
+  scopeKind: text().$type<SendingScopeKind>().notNull(),
+  scopeKey: text().default("").notNull(),
+  windowStart: timestamp({ withTimezone: true, mode: "date" }).notNull(),
+  windowSeconds: integer().notNull(),
+  reserved: integer().default(0).notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.accountId, t.scopeKind, t.scopeKey, t.windowStart, t.windowSeconds] }),
+  foreignKey({ name: "SendingScopeBudget_policy_fk", columns: [t.accountId, t.scopeKind, t.scopeKey], foreignColumns: [sendingScopePolicy.accountId, sendingScopePolicy.scopeKind, sendingScopePolicy.scopeKey] }).onDelete("cascade"),
+  check("SendingScopeBudget_windowSeconds_check", sql`${t.windowSeconds} in (3600, 86400)`),
+]);
+
+export const newsletterScopeUsage = pgTable("NewsletterScopeUsage", {
+  newsletterId: uuid().notNull().references(() => newsletter.workspaceId, { onDelete: "cascade" }),
+  accountId: uuid().notNull(),
+  scopeKind: text().$type<SendingScopeKind>().notNull(),
+  scopeKey: text().default("").notNull(),
+  windowStart: timestamp({ withTimezone: true, mode: "date" }).notNull(),
+  windowSeconds: integer().notNull(),
+  reserved: integer().default(0).notNull(),
+}, (t) => [
+  primaryKey({ name: "NewsletterScopeUsage_pk", columns: [t.newsletterId, t.accountId, t.scopeKind, t.scopeKey, t.windowStart, t.windowSeconds] }),
+  foreignKey({ name: "NewsletterScopeUsage_policy_fk", columns: [t.accountId, t.scopeKind, t.scopeKey], foreignColumns: [sendingScopePolicy.accountId, sendingScopePolicy.scopeKind, sendingScopePolicy.scopeKey] }).onDelete("cascade"),
+]);
 
 export const newsletterWebhookReceipt = pgTable("NewsletterWebhookReceipt", {
   id: uuid().primaryKey().defaultRandom(),

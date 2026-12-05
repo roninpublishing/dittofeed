@@ -7,7 +7,13 @@ import { sendMail } from "../destinations/sendgrid";
 import { inspectConnectionReadiness } from "../newsletterInfrastructure";
 import { EmailProviderType } from "../types";
 import { ipCapacityScope } from "./ipCapacity";
-import { SendingAdapter, SubmitOutcome, WebhookSignatureInput } from "./types";
+import { sendgridInbound } from "./sendgridInbound";
+import {
+  SendgridRequest,
+  SendingAdapter,
+  SubmitOutcome,
+  WebhookSignatureInput,
+} from "./types";
 
 function providerIdentity(value: string): string {
   return value.split(".")[0] ?? value;
@@ -58,8 +64,9 @@ function verifyWebhookSignature(input: WebhookSignatureInput): boolean {
   });
 }
 
-export const sendgridAdapter: SendingAdapter = {
+export const sendgridAdapter: SendingAdapter<SendgridRequest> = {
   kind: "SendGrid",
+  eventProvider: EmailProviderType.SendGrid,
   capabilities: {
     automatic: true,
     pool: true,
@@ -69,6 +76,7 @@ export const sendgridAdapter: SendingAdapter = {
     domainAuthentication: true,
     webhookManagement: "api",
   },
+  canSend: () => ({ ok: true }),
   buildRequest(envelope, ctx) {
     // v1 baked request
     if (envelope.legacy) {
@@ -130,7 +138,7 @@ export const sendgridAdapter: SendingAdapter = {
     body,
   }),
   capacityScopes: (row) => [ipCapacityScope(row)],
-  inbound: { verify: verifyWebhookSignature },
+  inbound: { verify: verifyWebhookSignature, ...sendgridInbound },
   settings: {
     groups: [
       { key: "domain_authentication", risk: "existing" },

@@ -156,6 +156,7 @@ export const EspSelection = Type.Union([
   Type.Object({ accountId: SelectionId, mode: Type.Literal("ip"), ipId: SelectionId, poolId: Type.Optional(Type.Never()) }, { additionalProperties: false }),
 ]);
 export type EspSelection = Static<typeof EspSelection>;
+// every key declared in both branches
 export const ConfigureSendgridAccountRequest = Type.Object({
   workspaceId: Id, id: Type.Optional(Id), name: Type.String({ minLength: 1, maxLength: 256 }), provider: Type.Literal("SendGrid"),
   managementApiKey: Type.Optional(Type.String({ minLength: 1, maxLength: 512, writeOnly: true })),
@@ -165,7 +166,22 @@ export const ConfigureSendgridAccountRequest = Type.Object({
   callbackBaseUrl: Type.Optional(Type.String({ format: "uri", maxLength: 2048 })),
   senderDomains: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 253 }), { maxItems: 100 })),
   senderEmails: Type.Optional(Type.Array(Mailbox, { maxItems: 100 })),
+  webhookPublicKey: Type.Optional(Type.Never()),
+  sandboxMode: Type.Optional(Type.Never()),
 }, { additionalProperties: false });
+export const ConfigureTelnyxAccountRequest = Type.Object({
+  workspaceId: Id, id: Type.Optional(Id), name: Type.String({ minLength: 1, maxLength: 256 }), provider: Type.Literal("Telnyx"),
+  managementApiKey: Type.Optional(Type.String({ minLength: 1, maxLength: 512, writeOnly: true })),
+  apiKey: Type.Optional(Type.String({ minLength: 1, maxLength: 512, writeOnly: true })),
+  webhookPublicKey: Type.Optional(Type.String({ minLength: 44, maxLength: 44, pattern: "^[A-Za-z0-9+/]{43}=$", writeOnly: true })),
+  sandboxMode: Type.Optional(Type.Boolean()),
+  callbackBaseUrl: Type.Optional(Type.String({ format: "uri", maxLength: 2048 })),
+  senderDomains: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 253 }), { maxItems: 100 })),
+  senderEmails: Type.Optional(Type.Array(Mailbox, { maxItems: 100 })),
+  username: Type.Optional(Type.Never()),
+  region: Type.Optional(Type.Never()),
+}, { additionalProperties: false });
+export const ConfigureEspAccountRequest = Type.Union([ConfigureSendgridAccountRequest, ConfigureTelnyxAccountRequest]);
 export const ConnectionOperationRequest = Type.Object({ workspaceId: Id, connectionId: Id }, { additionalProperties: false });
 export const InspectSendgridAccountRequest = Type.Object({ workspaceId: Id, accountId: Id }, { additionalProperties: false });
 // routing contracts

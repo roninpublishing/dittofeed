@@ -13,7 +13,7 @@ import {
   upsertPublisherSuppression,
 } from "backend-lib/src/newsletterDelivery";
 import {
-  configureSendgridAccount,
+  configureEspAccount,
   createSendgridSenderIdentity,
   getNewsletterSendingOptions,
   getSendingInfrastructure,
@@ -466,17 +466,17 @@ export default async function publicationsController(fastify: FastifyInstance) {
       schema: {
         ...base,
         description:
-          "Register or edit one independent ESP account locally. Keys are write-only; no subuser or provider resource is provisioned.",
-        body: contracts.ConfigureSendgridAccountRequest,
+          "Register or edit one independent ESP account (SendGrid or Telnyx) locally. Keys are write-only; no subuser or provider resource is provisioned.",
+        body: contracts.ConfigureEspAccountRequest,
       },
     },
     async (request, reply) =>
       respond(reply, async () => {
         const { workspaceId, ...body } = request.body;
-        return configureSendgridAccount({
-          ...body,
-          publisherId: await publisher(workspaceId),
-        });
+        return configureEspAccount(
+          { ...body, publisherId: await publisher(workspaceId) },
+          heldMailboxActor(request),
+        );
       }),
   );
   f.post(

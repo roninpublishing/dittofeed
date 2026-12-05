@@ -21,7 +21,12 @@ import {
   isSendingProvider,
   sendingAdapterFor,
 } from "../sendingAdapters/registry";
-import { Send, SendingProviderKind, Tx } from "../sendingAdapters/types";
+import {
+  NeutralEnvelope,
+  Send,
+  SendingProviderKind,
+  Tx,
+} from "../sendingAdapters/types";
 import {
   BreakerSettings,
   evaluateReadiness,
@@ -65,6 +70,8 @@ export type SkipReason =
   | "suspended"
   | "circuit_open"
   | "verification_failed"
+  | "sandbox"
+  | "message_unsupported"
   | "capacity";
 
 type Attempt = typeof newsletterSendAttempt.$inferSelect;
@@ -86,6 +93,8 @@ export const DEFERRAL_MESSAGES: Record<SkipReason, string> = {
   gate_closed: "Release gate closed or paused",
   verification_failed: "Pinned ESP selection not verified",
   capacity: "Capacity deferred",
+  sandbox: "No available route",
+  message_unsupported: "No available route",
 };
 
 export function authorizesSender(
@@ -133,6 +142,7 @@ interface HealthContext {
   now: Date;
   settings: BreakerSettings;
   sendId: string | null;
+  envelope?: NeutralEnvelope;
 }
 
 type StaticCheck =
@@ -170,6 +180,8 @@ async function staticCheck(
       reason: STATE_REASONS[account.operatorState],
       resolved,
     };
+  if (account.provider === "Telnyx" && account.providerConfig.sandboxMode !== false)
+    return { ok: false, reason: "sandbox", resolved };
   if (!gateOpen(publisherId, account, connection))
     return { ok: false, reason: "gate_closed", resolved };
   const readiness = evaluateReadiness(
@@ -180,6 +192,14 @@ async function staticCheck(
   if (!readiness.ok) return { ok: false, reason: readiness.reason, resolved };
   if (from && !authorizesSender(connection, from))
     return { ok: false, reason: "sender_not_authorized", resolved };
+  if (
+    context.envelope &&
+    !sendingAdapterFor(account.provider).canSend(context.envelope, {
+      account,
+      connection,
+    }).ok
+  )
+    return { ok: false, reason: "message_unsupported", resolved };
   const domain = from ? domainOf(from) : null;
   const scopes = domain
     ? [ACCOUNT_SCOPE, domainScope(domain)]
@@ -255,6 +275,7 @@ export async function selectClaimRoute(input: {
   from: string;
   now: Date;
   share: { newsletterId: string; percent: number } | null;
+  envelope?: NeutralEnvelope;
 }): Promise<ClaimRoute> {
   const { tx, row, now } = input;
   const policy = await loadEffectivePolicy({
@@ -289,6 +310,7 @@ export async function selectClaimRoute(input: {
     now,
     settings: effective.breaker,
     sendId: row.id,
+    envelope: input.envelope,
   };
   const records: RecordedCandidate[] = ranked.map((entry) => ({
     accountId: entry.accountId,
@@ -391,7 +413,7 @@ export async function selectClaimRoute(input: {
     }
     const carried =
       prior?.state === "refused" &&
-      prior.failoverClass === "rate_limited" &&
+      (prior.failoverClass === "rate_limited" || prior.providerStatus === 429) &&
       prior.accountId === account.id
         ? prior.reservation
         : [];

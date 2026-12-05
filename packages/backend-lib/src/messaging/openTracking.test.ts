@@ -13,7 +13,7 @@ import * as batch from "../apps/batch";
 import { clickhouseClient } from "../clickhouse";
 import config, { Config } from "../config";
 import { db, pool } from "../db";
-import { newsletterErasure, newsletterSend, newsletterTrackingDomain, newsletterWebhookReceipt } from "../db/schema";
+import { newsletterErasure, newsletterSend, newsletterTrackingDomain, newsletterWebhookReceipt, publisherSendgridAccount } from "../db/schema";
 import { newsletterContactHash } from "../newsletterSubscriptions";
 import { decrypt, encrypt } from "../secrets";
 import { EventType, InternalEventType } from "../types";
@@ -303,6 +303,42 @@ describe("canonical send Queue-to-ClickHouse opens", () => {
       {
         connectionId: newsletter.connectionId, sendId: send.sendId, mailboxHash: "fixture", eventId: randomUUID(),
         encryptedPayload: encrypt(JSON.stringify({ event: "processed", timestamp: (at - 400_000) / 1000 })),
+      },
+    ]);
+    await captureEmailOpenRequests([hit()]);
+    expect(await events()).toEqual([expect.objectContaining({ secondsSinceDelivery: 6, class: "prefetch", counted: false })]);
+  });
+
+  it("reads Telnyx delivery receipts for a Telnyx account, ignoring other messages and other events", async () => {
+    const at = Date.parse(request.receivedAt);
+    const providerMessageId = randomUUID();
+    const [stored] = await db().select().from(newsletterSend).where(eq(newsletterSend.id, send.sendId));
+    await db().update(publisherSendgridAccount).set({ provider: "Telnyx" })
+      .where(eq(publisherSendgridAccount.id, stored!.accountId!));
+    await db().update(newsletterSend).set({ state: "accepted", providerMessageId, acceptedEventAt: new Date(at - 1000) })
+      .where(eq(newsletterSend.id, send.sendId));
+    const telnyxEvent = (type: string, id: string, ms: number) => encrypt(JSON.stringify({
+      data: {
+        id: randomUUID(), event_type: type, record_type: "event", occurred_at: new Date(ms).toISOString(),
+        payload: { id, to: { email: "fixture@example.com", kind: "to" } },
+      },
+    }));
+    await db().insert(newsletterWebhookReceipt).values([
+      {
+        connectionId: newsletter.connectionId, sendId: send.sendId, mailboxHash: "fixture", eventId: randomUUID(),
+        encryptedPayload: telnyxEvent("email.delivered", providerMessageId, at - 6000),
+      },
+      {
+        connectionId: newsletter.connectionId, sendId: send.sendId, mailboxHash: "fixture", eventId: randomUUID(),
+        encryptedPayload: telnyxEvent("email.delivered", randomUUID(), at - 500_000),
+      },
+      {
+        connectionId: newsletter.connectionId, sendId: send.sendId, mailboxHash: "fixture", eventId: randomUUID(),
+        encryptedPayload: telnyxEvent("email.sent", providerMessageId, at - 400_000),
+      },
+      {
+        connectionId: newsletter.connectionId, sendId: send.sendId, mailboxHash: "fixture", eventId: randomUUID(),
+        encryptedPayload: null,
       },
     ]);
     await captureEmailOpenRequests([hit()]);

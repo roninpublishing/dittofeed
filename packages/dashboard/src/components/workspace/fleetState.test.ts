@@ -82,6 +82,23 @@ describe("parseFleet", () => {
     expect(parseFleet(null)).toEqual({ generatedAt: null, trucks: [] });
   });
 
+  it("carries sandbox and defaults it to false", () => {
+    const parsed = parseFleet({
+      trucks: [truck("a", { sandbox: true }), truck("b")],
+    });
+    expect(parsed.trucks.map((item) => item.sandbox)).toEqual([true, false]);
+    const merged = buildFleetRows(
+      [
+        { id: "a", name: "A", provider: "Telnyx" },
+        { id: "b", name: "B", provider: "SendGrid" },
+        { id: "c", name: "C", provider: "Telnyx", sandboxMode: true },
+      ],
+      parsed,
+      null,
+    );
+    expect(merged.map((row) => row.sandbox)).toEqual([true, false, true]);
+  });
+
   it("keeps unknown capacity distinct from zero remaining", () => {
     expect(fleet.trucks[0]?.capacity).toBeNull();
     expect(fleet.trucks[1]?.capacity?.remaining).toBe(0);

@@ -121,6 +121,7 @@ function AccountDetails({
   const readiness = invalidated ? {} : provisioning;
   const capabilities = record(account.capabilities);
   const supported = account.provider === "SendGrid";
+  const telnyx = account.provider === "Telnyx";
   const hasIps =
     capabilities.ip === true || (capabilities.ip === undefined && supported);
   const hasPools =
@@ -184,6 +185,9 @@ function AccountDetails({
         </Stack>
         <Stack direction="row" spacing={1} alignItems="center">
           <Chip size="small" label={text(account.provider)} />
+          {account.sandboxMode === true && (
+            <Chip size="small" label="Sandbox" />
+          )}
           <Readiness
             account={{
               provisioning: {
@@ -199,7 +203,9 @@ function AccountDetails({
           />
           <Button
             disabled={
-              checking || !supported || account.hasManagementKey !== true
+              checking ||
+              !(supported || telnyx) ||
+              (supported && account.hasManagementKey !== true)
             }
             onClick={inspect}
           >
@@ -347,7 +353,10 @@ function AccountDetails({
           <Stack spacing={2}>
             <Stack direction="row" spacing={1} alignItems="center">
               <Typography variant="h6">Configuration</Typography>
-              <Button disabled={!supported} onClick={() => setEditing(true)}>
+              <Button
+                disabled={!(supported || telnyx)}
+                onClick={() => setEditing(true)}
+              >
                 Edit account
               </Button>
             </Stack>
@@ -379,6 +388,21 @@ function AccountDetails({
               Sender emails:{" "}
               {strings(account.senderEmails).join(", ") || "None"}
             </Typography>
+            {telnyx && (
+              <Stack direction="row" spacing={1} alignItems="center">
+                <Typography variant="body2">
+                  Webhook URL: {value(account.callbackUrl)}
+                </Typography>
+                <Chip
+                  size="small"
+                  label={
+                    account.hasWebhookKey === true
+                      ? "Webhook key saved"
+                      : "Webhook key not saved"
+                  }
+                />
+              </Stack>
+            )}
             {supported && (
               <>
                 <Typography variant="subtitle2">
@@ -752,7 +776,12 @@ function FleetTable({
                       </Link>
                     )}
                   </TableCell>
-                  <TableCell>{row.provider}</TableCell>
+                  <TableCell>
+                    <Stack direction="row" spacing={1} alignItems="center">
+                      <span>{row.provider}</span>
+                      {row.sandbox && <Chip size="small" label="Sandbox" />}
+                    </Stack>
+                  </TableCell>
                   <TableCell>
                     {cell(row, (truck) => (
                       <Stack spacing={0.5} alignItems="flex-start">

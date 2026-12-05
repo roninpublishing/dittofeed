@@ -126,6 +126,48 @@ export default async function webhookController(fastify: FastifyInstance) {
   );
 
   fastify.withTypeProvider<TypeBoxTypeProvider>().post(
+    "/telnyx/connections/:connectionId",
+    {
+      config: { rawBody: true },
+      bodyLimit: 1_000_000,
+      schema: {
+        operationId: "receiveNewsletterTelnyxWebhook",
+        description:
+          "Durably receive a raw, Ed25519-signed Telnyx callback for a newsletter sending connection.",
+        tags: ["Webhooks"],
+        params: Type.Object({ connectionId: Type.String({ format: "uuid" }) }),
+        headers: Type.Object({
+          "telnyx-signature-ed25519": Type.String(),
+          "telnyx-timestamp": Type.String(),
+        }),
+        body: Type.Record(Type.String(), Type.Unknown()),
+      },
+    },
+    async (request, reply) => {
+      if (!Buffer.isBuffer(request.rawBody))
+        return reply
+          .status(400)
+          .send({ message: "Raw callback body required" });
+      try {
+        await receiveNewsletterWebhook({
+          connectionId: request.params.connectionId,
+          rawBody: request.rawBody,
+          signature: request.headers["telnyx-signature-ed25519"],
+          timestamp: request.headers["telnyx-timestamp"],
+          provider: "Telnyx",
+        });
+        return reply.status(202).send();
+      } catch (error) {
+        return reply
+          .status(
+            error instanceof NewsletterDeliveryError ? error.statusCode : 503,
+          )
+          .send({ message: "Callback could not be received" });
+      }
+    },
+  );
+
+  fastify.withTypeProvider<TypeBoxTypeProvider>().post(
     "/amazon-ses",
     {
       schema: {

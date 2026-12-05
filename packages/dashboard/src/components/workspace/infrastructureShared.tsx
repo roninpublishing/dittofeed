@@ -37,12 +37,28 @@ export interface InfrastructureProps {
   kind?: "ips" | "pools";
 }
 
-export const providers = {
+export const providers: Record<
+  string,
+  {
+    label: string;
+    domains: boolean;
+    ips: boolean;
+    pools: boolean;
+    webhook: boolean;
+  }
+> = {
   SendGrid: {
     label: "SendGrid",
     domains: true,
     ips: true,
     pools: true,
+    webhook: true,
+  },
+  Telnyx: {
+    label: "Telnyx",
+    domains: false,
+    ips: false,
+    pools: false,
     webhook: true,
   },
 };

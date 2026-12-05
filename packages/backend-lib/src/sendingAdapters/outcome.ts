@@ -26,12 +26,18 @@ export function submitOutcomeUpdate(
         updatedAt: now,
       };
     case "rejected_message":
-      return {
-        state: "rejected",
-        nextAttemptAt: retryAt,
-        error: `Provider status ${outcome.status}`,
-        updatedAt: now,
-      };
+      return outcome.suppressed?.length
+        ? {
+            state: "suppressed",
+            error: "Recipient suppressed by provider",
+            updatedAt: now,
+          }
+        : {
+            state: "rejected",
+            nextAttemptAt: retryAt,
+            error: `Provider status ${outcome.status}`,
+            updatedAt: now,
+          };
     case "unknown":
       switch (outcome.reason) {
         case "unexpected_response":
@@ -46,6 +52,18 @@ export function submitOutcomeUpdate(
             state: "unknown",
             nextAttemptAt: retryAt,
             error: `Provider status ${String(outcome.status)}`,
+            updatedAt: now,
+          };
+        case "in_flight":
+          return {
+            state: "unknown",
+            error: "Provider is still processing the request",
+            updatedAt: now,
+          };
+        case "idempotency_conflict":
+          return {
+            state: "unknown",
+            error: "Idempotency key conflict; reconciliation required",
             updatedAt: now,
           };
         case "uncertain":
@@ -89,6 +107,7 @@ export function attemptOutcome(
         ...base,
         state: "accepted",
         providerStatus: 202,
+        providerCode: outcome.sandbox ? "sandbox" : null,
         providerMessageId: outcome.providerMessageId,
       };
     case "rate_limited":
@@ -96,8 +115,11 @@ export function attemptOutcome(
         ...base,
         state: "refused",
         providerStatus: outcome.status,
+        providerCode: outcome.code ?? null,
         requeue: true,
-        deferUntil: new Date(now.getTime() + settings.shortDeferSeconds * 1000),
+        deferUntil:
+          outcome.until ??
+          new Date(now.getTime() + settings.shortDeferSeconds * 1000),
       };
     case "refused_truck":
     case "refused_scope":
@@ -105,17 +127,20 @@ export function attemptOutcome(
         ...base,
         state: "refused",
         providerStatus: outcome.status,
-        release: true,
+        providerCode: outcome.code ?? null,
+        // 429 budget kept
+        release: outcome.status !== 429,
         requeue: true,
-        deferUntil: new Date(
-          now.getTime() + settings.refusalDeferSeconds * 1000,
-        ),
+        deferUntil:
+          outcome.until ??
+          new Date(now.getTime() + settings.refusalDeferSeconds * 1000),
       };
     case "rejected_message":
       return {
         ...base,
         state: "rejected",
         providerStatus: outcome.status,
+        providerCode: outcome.code ?? null,
         release: true,
       };
     case "unknown":

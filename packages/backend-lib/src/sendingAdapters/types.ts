@@ -1,14 +1,18 @@
 import { MailDataRequired } from "@sendgrid/mail";
+import { SQL } from "drizzle-orm";
 
 import { Db } from "../db";
 import {
   AttemptCharge,
+  EspProvider,
   newsletterSend,
   publisherSendgridAccount,
   sendingConnection,
   TruckReadiness,
 } from "../db/publisherSchema";
 import {
+  BatchTrackData,
+  EmailProviderType,
   EmailServiceProviderFailure,
   EmailServiceProviderSuccess,
   InternalEventType,
@@ -18,7 +22,7 @@ import {
 
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type Send = typeof newsletterSend.$inferSelect;
-export type SendingProviderKind = "SendGrid";
+export type SendingProviderKind = EspProvider;
 
 export type AcceptedMessage = Extract<
   MessageSuccess,
@@ -85,27 +89,78 @@ export interface RequestContext {
   sendId: string;
   lane: EnvelopeLane;
   region: "global" | "eu";
+  attemptId?: string;
+  sandbox?: boolean;
 }
 export interface SendgridRequest {
   provider: "SendGrid";
   mailData: MailDataRequired;
   region: "global" | "eu";
 }
-export type ProviderRequest = SendgridRequest;
+// telnyx wire body
+export interface TelnyxMessageBody {
+  from: { email: string; name?: string };
+  to: { email: string; name?: string }[];
+  subject?: string;
+  html_body: string;
+  reply_to?: string;
+  headers?: Record<string, string>;
+  attachments?: { filename: string; content_type: string; content: string }[];
+  metadata: Record<string, string>;
+  tracking_settings: { open_tracking: false; click_tracking: false };
+  sandbox_mode: boolean;
+}
+export interface TelnyxRequest {
+  provider: "Telnyx";
+  body: TelnyxMessageBody;
+  idempotencyKey: string;
+}
+export type ProviderRequest = SendgridRequest | TelnyxRequest;
+
+// recipient suppression reported by a provider
+export interface ProviderSuppression {
+  reason: string;
+}
+export interface OutcomeHints {
+  code?: string;
+  until?: Date;
+}
 
 export type SubmitOutcome =
-  | { kind: "accepted"; providerMessageId: string | null }
-  | { kind: "refused_truck"; status: number }
-  | { kind: "refused_scope"; status: number }
-  | { kind: "rate_limited"; status: number }
-  | { kind: "rejected_message"; status: number }
+  | {
+      kind: "accepted";
+      providerMessageId: string | null;
+      sandbox?: boolean;
+      reputationWarning?: boolean;
+    }
+  | ({ kind: "refused_truck"; status: number } & OutcomeHints)
+  | ({
+      kind: "refused_scope";
+      status: number;
+      scope?: "account" | "domain";
+      suspended?: boolean;
+    } & OutcomeHints)
+  | ({ kind: "rate_limited"; status: number } & OutcomeHints)
+  | {
+      kind: "rejected_message";
+      status: number;
+      code?: string;
+      suppressed?: ProviderSuppression[];
+    }
   | {
       kind: "unknown";
       reason: "unexpected_response";
       providerMessageId: string | null;
     }
   | { kind: "unknown"; reason: "provider_status"; status?: number }
+  | { kind: "unknown"; reason: "in_flight" }
+  | { kind: "unknown"; reason: "idempotency_conflict" }
   | { kind: "unknown"; reason: "uncertain" };
+
+export type ReconcileResult =
+  | { kind: "accepted"; providerMessageId: string }
+  | { kind: "absent" }
+  | { kind: "unknown" };
 
 export interface CapacityReservation {
   charges: AttemptCharge[];
@@ -147,8 +202,54 @@ export interface SettingsDescriptor {
   groups: { key: string; risk: SettingsRisk }[];
 }
 
-export interface SendingAdapter {
+// neutral view of one stored provider callback
+export type NegativeReason =
+  | "unsubscribe"
+  | "group_unsubscribe"
+  | "complaint"
+  | "invalid_mailbox";
+export type ConsentAction =
+  | "unsubscribe"
+  | "group_unsubscribe"
+  | "group_resubscribe";
+export type DomainChange = "verified" | "degraded" | "suspended";
+export interface InboundClassification {
+  scope: "message" | "domain";
+  eventId: string;
+  mailbox: string | null;
+  occurredAt: Date;
+  negative: NegativeReason | null;
+  suppression: "complaint" | "invalid_mailbox" | null;
+  consent: ConsentAction | null;
+  acceptsSend: boolean;
+  domain: { name: string; change: DomainChange } | null;
+}
+export interface InboundNormalizeInput {
+  payload: Record<string, unknown>;
+  send: Send;
+  tags: Record<string, string>;
+  eventId: string;
+  actualIp?: string | null;
+}
+export interface SendingInbound {
+  verify(input: WebhookSignatureInput): boolean;
+  // validated callback payloads of one verified body
+  parse(rawBody: Buffer): Record<string, unknown>[];
+  classify(payload: Record<string, unknown>): InboundClassification;
+  // send identity predicate for a callback
+  correlation(payload: Record<string, unknown>): SQL | undefined;
+  // provider id of the callback disagrees with the stored send
+  mismatch(send: Send, payload: Record<string, unknown>): boolean;
+  // columns learned from a correlated callback
+  observed(payload: Record<string, unknown>): Partial<Send>;
+  normalize(input: InboundNormalizeInput): BatchTrackData | null;
+  // delivery time in ms from stored evidence, null when not a delivery
+  deliveredAt(raw: string, send: Send): number | null;
+}
+
+export interface SendingAdapter<Req extends ProviderRequest = ProviderRequest> {
   kind: SendingProviderKind;
+  eventProvider: (typeof EmailProviderType)[keyof typeof EmailProviderType];
   capabilities: {
     automatic: boolean;
     pool: boolean;
@@ -158,11 +259,17 @@ export interface SendingAdapter {
     domainAuthentication: boolean;
     webhookManagement: "api" | "manual_only";
   };
-  buildRequest(envelope: NeutralEnvelope, ctx: RequestContext): ProviderRequest;
-  submit(input: {
+  canSend(
+    envelope: NeutralEnvelope,
+    truck: SendingTruck,
+  ): { ok: true } | { ok: false; reason: string };
+  buildRequest(envelope: NeutralEnvelope, ctx: RequestContext): Req;
+  submit(input: { credential: string; request: Req }): Promise<SubmitOutcome>;
+  reconcile?(input: {
     credential: string;
-    request: ProviderRequest;
-  }): Promise<SubmitOutcome>;
+    attemptId: string;
+    sendId: string;
+  }): Promise<ReconcileResult>;
   acceptedProvider(
     providerMessageId: string | null,
   ): EmailServiceProviderSuccess;
@@ -172,7 +279,7 @@ export interface SendingAdapter {
     truck: SendingTruck,
     now: Date,
   ): CapacityScope[];
-  inbound: { verify(input: WebhookSignatureInput): boolean };
+  inbound: SendingInbound;
   settings: SettingsDescriptor;
   inspect(truck: SendingTruck): Promise<TruckReadiness>;
 }

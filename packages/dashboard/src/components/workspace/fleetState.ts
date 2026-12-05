@@ -47,6 +47,7 @@ export interface FleetTruck {
   accountId: string;
   name: string;
   provider: string;
+  sandbox: boolean;
   state: OperatorState;
   pausedByFleet: boolean;
   readiness: {
@@ -71,6 +72,7 @@ export interface FleetRow {
   id: string;
   name: string;
   provider: string;
+  sandbox: boolean;
   truck: FleetTruck | null;
   unrouted: number | null;
 }
@@ -145,6 +147,7 @@ function parseTruck(input: RecordValue): FleetTruck | null {
     accountId: input.accountId,
     name: typeof input.name === "string" ? input.name : "",
     provider: typeof input.provider === "string" ? input.provider : "",
+    sandbox: input.sandbox === true,
     state: parseState(input.operatorState),
     pausedByFleet: input.pausedByFleet === true,
     readiness: {
@@ -325,6 +328,9 @@ export function buildFleetRows(
         id: account.id,
         name: typeof account.name === "string" ? account.name : "",
         provider: typeof account.provider === "string" ? account.provider : "",
+        sandbox:
+          trucks.get(account.id)?.sandbox === true ||
+          account.sandboxMode === true,
         truck: trucks.get(account.id) ?? null,
         unrouted: null,
       },
@@ -335,6 +341,7 @@ export function buildFleetRows(
       id: "unrouted",
       name: "Unrouted",
       provider: "",
+      sandbox: false,
       truck: null,
       unrouted,
     });

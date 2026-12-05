@@ -30,15 +30,28 @@ import {
   SendgridWebhook,
   webhookIsReady,
 } from "./newsletterSendgrid";
+import { recordPublisherAudit } from "./publisherAudit";
 // eslint-disable-next-line import/no-cycle
 import { recordReadiness } from "./routing/health";
 import { orderEntries, selectionOf } from "./routing/policy";
 // eslint-disable-next-line import/no-cycle
 import { loadEffectivePolicy } from "./routing/store";
+import {
+  inspectTelnyxLive,
+  inspectTelnyxTruck,
+  telnyxCallbackUrl,
+} from "./sendingAdapters/telnyxInspect";
 
 export { NewsletterInfrastructureError } from "./newsletterSendgrid";
 
 const PROTECTED_SUBUSER = "aistocknews-ditto";
+const TELNYX_SELECTION_CAPABILITIES = {
+  automatic: true,
+  pool: false,
+  ip: false,
+  multiIp: false,
+  rawIp: false,
+} as const;
 type Connection = typeof sendingConnection.$inferSelect;
 type Account = typeof publisherSendgridAccount.$inferSelect;
 export interface ResolvedNewsletterSelection {
@@ -70,6 +83,20 @@ export interface ConfigureSendgridAccountInput {
   callbackBaseUrl?: string;
   senderDomains?: string[];
   senderEmails?: string[];
+}
+export interface ConfigureTelnyxAccountInput {
+  publisherId: string;
+  id?: string;
+  name: string;
+  provider: "Telnyx";
+  apiKey?: string;
+  managementApiKey?: string;
+  webhookPublicKey?: string;
+  sandboxMode?: boolean;
+  callbackBaseUrl?: string;
+  senderDomains?: string[];
+  senderEmails?: string[];
+  actor?: string;
 }
 export interface SendingIpInput {
   publisherId: string;
@@ -140,6 +167,8 @@ function runtimeKeyId(value: string) {
   return match[1]!;
 }
 function callbackUrl(account: Account, connectionId: string) {
+  if (account.provider === "Telnyx")
+    return telnyxCallbackUrl(account.callbackBaseUrl, connectionId);
   return account.callbackBaseUrl
     ? `${account.callbackBaseUrl}/api/public/webhooks/sendgrid/connections/${connectionId}`
     : null;
@@ -193,6 +222,8 @@ export async function requireAccount(publisherId: string, accountId: string) {
   return account;
 }
 function clientFor(account: Account) {
+  if (account.provider !== "SendGrid")
+    fail("provider_operation_unsupported", 400);
   if (!account.encryptedManagementKey) fail("management_credentials_required");
   return new NewsletterSendgridClient({
     apiKey: decryptNewsletterSecret(account.encryptedManagementKey),
@@ -208,6 +239,11 @@ function publicAccount(account: Account, connection?: Connection) {
     publisherId: account.publisherId,
     name: account.name,
     provider: account.provider,
+    sandboxMode:
+      account.provider === "Telnyx" &&
+      account.providerConfig.sandboxMode !== false,
+    hasWebhookKey: (connection?.webhookKeys.length ?? 0) > 0,
+    callbackUrl: connection ? callbackUrl(account, connection.id) : null,
     hasManagementKey: !!account.encryptedManagementKey,
     hasApiKey: !!connection?.encryptedApiKey,
     region: account.region,
@@ -230,7 +266,10 @@ function publicAccount(account: Account, connection?: Connection) {
       key: undefined,
       webhook: undefined,
     },
-    capabilities: SENDGRID_SELECTION_CAPABILITIES,
+    capabilities:
+      account.provider === "Telnyx"
+        ? TELNYX_SELECTION_CAPABILITIES
+        : SENDGRID_SELECTION_CAPABILITIES,
     createdAt: account.createdAt,
     updatedAt: account.updatedAt,
   };
@@ -442,6 +481,8 @@ export async function configureSendgridAccount(
     const existing = input.id
       ? await requireAccount(input.publisherId, input.id)
       : undefined;
+    if (existing && existing.provider !== "SendGrid")
+      fail("provider_is_immutable", 400);
     const [connection] = existing
       ? await tx
           .select()
@@ -550,6 +591,216 @@ export async function configureSendgridAccount(
   });
 }
 
+function callbackOrigin(value: string): string {
+  try {
+    const url = new URL(value);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      url.pathname !== "/"
+    )
+      fail("invalid_callback_origin", 400);
+    return url.origin;
+  } catch {
+    return fail("invalid_callback_origin", 400);
+  }
+}
+// raw Ed25519 public key, base64
+function telnyxPublicKey(value: string): string {
+  const bytes = Buffer.from(value, "base64");
+  if (bytes.length !== 32 || bytes.toString("base64") !== value)
+    fail("invalid_telnyx_public_key", 400);
+  return value;
+}
+function telnyxAuditSnapshot(account: Account, connection?: Connection) {
+  return {
+    provider: account.provider,
+    name: account.name,
+    revision: account.revision,
+    sandboxMode: account.providerConfig.sandboxMode !== false,
+    callbackBaseUrl: account.callbackBaseUrl,
+    senderDomains: connection?.senderDomains ?? [],
+    senderEmails: connection?.senderEmails ?? [],
+    hasApiKey: !!connection?.encryptedApiKey,
+    hasManagementKey: !!account.encryptedManagementKey,
+    hasWebhookKey: (connection?.webhookKeys.length ?? 0) > 0,
+  };
+}
+
+export async function configureTelnyxAccount(
+  input: ConfigureTelnyxAccountInput,
+) {
+  await requirePublisher(input.publisherId);
+  if (input.provider !== "Telnyx") fail("unsupported_esp_provider", 400);
+  if (!input.name.trim() || input.name.length > 256)
+    fail("invalid_account_name", 400);
+  const baseUrl =
+    input.callbackBaseUrl !== undefined
+      ? callbackOrigin(input.callbackBaseUrl)
+      : undefined;
+  for (const key of [input.apiKey, input.managementApiKey])
+    if (key !== undefined && (!key.trim() || key.length > 512))
+      fail("invalid_telnyx_api_key", 400);
+  const webhookKey =
+    input.webhookPublicKey !== undefined
+      ? telnyxPublicKey(input.webhookPublicKey)
+      : undefined;
+  const senderDomains = input.senderDomains?.map(domainName);
+  const senderEmails = input.senderEmails?.map(mailbox);
+  return db().transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`esp-account:${input.publisherId}:${input.id ?? "new"}`}, 0))`,
+    );
+    const existing = input.id
+      ? await requireAccount(input.publisherId, input.id)
+      : undefined;
+    if (existing && existing.provider !== "Telnyx")
+      fail("provider_is_immutable", 400);
+    const [connection] = existing
+      ? await tx
+          .select()
+          .from(sendingConnection)
+          .where(eq(sendingConnection.accountId, existing.id))
+      : [];
+    if (existing && !connection) fail("account_connection_required");
+    const managementKey =
+      input.managementApiKey ??
+      (existing?.encryptedManagementKey
+        ? decryptNewsletterSecret(existing.encryptedManagementKey)
+        : undefined);
+    const runtimeKey =
+      input.apiKey ??
+      (connection?.encryptedApiKey
+        ? decryptNewsletterSecret(connection.encryptedApiKey)
+        : undefined);
+    if (managementKey && managementKey === runtimeKey)
+      fail("management_and_runtime_keys_must_differ", 400);
+    const sandboxMode =
+      input.sandboxMode ??
+      (existing ? existing.providerConfig.sandboxMode !== false : true);
+    const configurationChanged =
+      !existing ||
+      (input.managementApiKey !== undefined &&
+        (!existing.encryptedManagementKey ||
+          input.managementApiKey !==
+            decryptNewsletterSecret(existing.encryptedManagementKey))) ||
+      (input.apiKey !== undefined &&
+        (!connection?.encryptedApiKey ||
+          decryptNewsletterSecret(connection.encryptedApiKey) !==
+            input.apiKey)) ||
+      (webhookKey !== undefined &&
+        connection?.webhookKeys[0]?.key !== webhookKey) ||
+      sandboxMode !== (existing.providerConfig.sandboxMode !== false) ||
+      (baseUrl !== undefined && baseUrl !== existing.callbackBaseUrl) ||
+      (senderDomains !== undefined &&
+        JSON.stringify(senderDomains) !==
+          JSON.stringify(connection?.senderDomains)) ||
+      (senderEmails !== undefined &&
+        JSON.stringify(senderEmails) !==
+          JSON.stringify(connection?.senderEmails));
+    const id = existing?.id ?? randomUUID();
+    const accountValues = {
+      name: input.name.trim(),
+      provider: "Telnyx" as const,
+      providerConfig: { sandboxMode },
+      ...(input.managementApiKey !== undefined
+        ? {
+            encryptedManagementKey: encryptNewsletterSecret(
+              input.managementApiKey,
+            ),
+          }
+        : {}),
+      ...(baseUrl !== undefined ? { callbackBaseUrl: baseUrl } : {}),
+      revision: existing
+        ? existing.revision + (configurationChanged ? 1 : 0)
+        : 1,
+      updatedAt: new Date(),
+    };
+    const [account] = existing
+      ? await tx
+          .update(publisherSendgridAccount)
+          .set(accountValues)
+          .where(eq(publisherSendgridAccount.id, id))
+          .returning()
+      : await tx
+          .insert(publisherSendgridAccount)
+          .values({ id, publisherId: input.publisherId, ...accountValues })
+          .returning();
+    // previous key stays valid for a day
+    const webhookKeys = webhookKey
+      ? [
+          { key: webhookKey },
+          ...(connection?.webhookKeys ?? [])
+            .filter(
+              (row) =>
+                row.key !== webhookKey &&
+                (!row.validUntil ||
+                  new Date(row.validUntil).getTime() > Date.now()),
+            )
+            .map((row) => ({
+              key: row.key,
+              validUntil:
+                row.validUntil ??
+                new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            })),
+        ].slice(0, 3)
+      : undefined;
+    const connectionValues = {
+      ...(input.apiKey !== undefined
+        ? { encryptedApiKey: encryptNewsletterSecret(input.apiKey) }
+        : {}),
+      ...(senderDomains !== undefined ? { senderDomains } : {}),
+      ...(senderEmails !== undefined ? { senderEmails } : {}),
+      ...(webhookKeys ? { webhookKeys } : {}),
+      ...(configurationChanged
+        ? { status: "draft" as const, provisioning: {} }
+        : {}),
+      revision: connection
+        ? connection.revision + (configurationChanged ? 1 : 0)
+        : 1,
+      updatedAt: new Date(),
+    };
+    const [resource] = connection
+      ? await tx
+          .update(sendingConnection)
+          .set(connectionValues)
+          .where(eq(sendingConnection.id, connection.id))
+          .returning()
+      : await tx
+          .insert(sendingConnection)
+          .values({
+            publisherId: input.publisherId,
+            accountId: id,
+            username: "",
+            administrativeEmail: "",
+            ...connectionValues,
+          })
+          .returning();
+    await recordPublisherAudit(tx, {
+      publisherId: input.publisherId,
+      actor: input.actor ?? "unknown",
+      action: "provider.account_upsert",
+      targetType: "esp_account",
+      targetId: id,
+      previous: existing ? telnyxAuditSnapshot(existing, connection) : null,
+      next: telnyxAuditSnapshot(account!, resource),
+    });
+    return publicAccount(account!, resource);
+  });
+}
+
+export async function configureEspAccount(
+  input: ConfigureSendgridAccountInput | ConfigureTelnyxAccountInput,
+  actor?: string,
+) {
+  return input.provider === "Telnyx"
+    ? configureTelnyxAccount({ ...input, actor })
+    : configureSendgridAccount(input);
+}
+
 async function keyMetadata(
   client: NewsletterSendgridClient,
   username: string,
@@ -649,12 +900,115 @@ async function inspectResources(
   };
 }
 
+interface TelnyxInspectionReport {
+  accountId: string;
+  connectionId: string;
+  username: string;
+  inspectedAt: string;
+  ready: boolean;
+  findings: string[];
+  domains: {
+    domain: string;
+    subdomain: string;
+    valid: boolean;
+    dns: never[];
+  }[];
+  bindings: never[];
+  ips: never[];
+  key: { present: boolean; restricted: boolean; credentialStored: boolean };
+  webhook: {
+    id: string | null;
+    enabled: boolean;
+    signed: boolean;
+    ready: boolean;
+  };
+}
+
+// readiness report of one Telnyx account
+async function inspectTelnyxAccount(account: Account) {
+  const [connection] = await db()
+    .select()
+    .from(sendingConnection)
+    .where(eq(sendingConnection.accountId, account.id));
+  if (!connection) fail("account_connection_required");
+  const report: TelnyxInspectionReport = {
+    accountId: account.id,
+    connectionId: connection.id,
+    username: "",
+    inspectedAt: new Date().toISOString(),
+    ready: false,
+    findings: [],
+    domains: [],
+    bindings: [],
+    ips: [],
+    key: {
+      present: !!connection.encryptedApiKey,
+      restricted: false,
+      credentialStored: !!connection.encryptedApiKey,
+    },
+    webhook: {
+      id: null,
+      enabled: connection.webhookKeys.length > 0,
+      signed: connection.webhookKeys.length > 0,
+      ready: false,
+    },
+  };
+  try {
+    const inspected = await inspectTelnyxTruck({ account, connection });
+    report.ready = inspected.ready;
+    report.findings = inspected.findings;
+    report.domains = inspected.domains.map((item) => ({
+      domain: item.domain,
+      subdomain: "",
+      valid: item.valid,
+      dns: [],
+    }));
+    report.webhook.ready =
+      inspected.domains.length > 0 &&
+      inspected.domains.every((item) => item.webhook === "ready");
+    await db()
+      .update(sendingConnection)
+      .set({
+        provisioning: { ...report },
+        status: report.ready ? "ready" : "provisioning",
+        updatedAt: new Date(),
+      })
+      .where(eq(sendingConnection.id, connection.id));
+    await recordReadiness(account.id, {
+      ready: report.ready,
+      findings: report.findings,
+      source: "telnyx",
+    });
+    return report;
+  } catch (error) {
+    report.findings = [
+      error instanceof NewsletterInfrastructureError
+        ? error.code
+        : "inspection_failed",
+    ];
+    await db()
+      .update(sendingConnection)
+      .set({
+        provisioning: { ...report },
+        status: "error",
+        updatedAt: new Date(),
+      })
+      .where(eq(sendingConnection.id, connection.id));
+    await recordReadiness(account.id, {
+      ready: false,
+      findings: report.findings,
+    });
+    return report;
+  }
+}
+
 /** Account inspection changes no provider resources and stores verified readiness. */
 export async function inspectSendgridAccount(input: {
   publisherId: string;
   accountId: string;
 }) {
-  await requireAccount(input.publisherId, input.accountId);
+  const account = await requireAccount(input.publisherId, input.accountId);
+  if (account.provider === "Telnyx") return inspectTelnyxAccount(account);
   const [connection] = await db()
     .select()
     .from(sendingConnection)
@@ -896,7 +1250,12 @@ async function connectionLock<T>(
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${`newsletter-provider:${input.connectionId}`}, 0))`,
     );
-    await requireConnection(input);
+    const owner = await requireConnection(input);
+    if (
+      (await requireAccount(input.publisherId, owner.accountId)).provider !==
+      "SendGrid"
+    )
+      fail("provider_operation_unsupported", 400);
     try {
       return await action();
     } catch (error) {
@@ -1352,6 +1711,17 @@ export async function selectionResources(
       ),
     );
   if (!connection) fail("account_connection_required");
+  if (account.provider === "Telnyx") {
+    if (selection.mode !== "automatic") fail("unsupported_esp_selection", 400);
+    return {
+      selection,
+      account,
+      connection,
+      ips: [],
+      pool: undefined,
+      providerPoolName: undefined,
+    };
+  }
   if (selection.mode === "pool") {
     const local = await localPool(publisherId, selection.poolId, account.id);
     if (!local.ips.length) fail("pool_has_no_ips");
@@ -1502,6 +1872,11 @@ async function readyResolved(resolved: ResolvedNewsletterSelection) {
 }
 async function verifyResolvedSelection(resolved: ResolvedNewsletterSelection) {
   const { account, connection, selection, ips, providerPoolName } = resolved;
+  if (account.provider === "Telnyx") {
+    if (!(await inspectTelnyxLive({ account, connection })).ready)
+      fail("esp_account_not_ready");
+    return;
+  }
   if (!ips.length) fail("provider_capacity_inventory_required");
   if (ips.some((ip) => ip.status !== "active")) fail("selected_ip_paused");
   const inspected = await inspectConnectionState({
@@ -1561,13 +1936,14 @@ export async function verifyPinnedNewsletterSelection(input: {
       resolved.account.revision !== input.accountRevision)
   )
     fail("pinned_credential_revision_changed");
-  if (
-    resolved.providerPoolName !== input.providerPoolName ||
-    !sameAddresses(
-      resolved.ips.map((ip) => ip.id),
-      input.candidateIpIds,
-    )
-  )
+  const sameIps =
+    resolved.account.provider === "Telnyx"
+      ? resolved.ips.length === 0 && input.candidateIpIds.length === 0
+      : sameAddresses(
+          resolved.ips.map((ip) => ip.id),
+          input.candidateIpIds,
+        );
+  if (resolved.providerPoolName !== input.providerPoolName || !sameIps)
     fail("pinned_selection_changed");
   await verifyResolvedSelection(resolved);
 }

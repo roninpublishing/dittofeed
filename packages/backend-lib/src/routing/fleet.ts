@@ -185,6 +185,7 @@ export interface FleetTruck {
   accountId: string;
   name: string;
   provider: string;
+  sandbox: boolean;
   region: string;
   connectionStatus: string | null;
   operatorState: TruckOperatorState;
@@ -377,6 +378,9 @@ export async function getFleet(publisherId: string, now: Date = new Date()) {
       accountId: account.id,
       name: account.name,
       provider: account.provider,
+      sandbox:
+        account.provider === "Telnyx" &&
+        account.providerConfig.sandboxMode !== false,
       region: account.region,
       connectionStatus,
       operatorState: account.operatorState,

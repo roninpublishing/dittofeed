@@ -537,6 +537,10 @@ describe("preview", () => {
     expect(previewStatusLabel(true, null)).toBe("Available");
     expect(previewStatusLabel(false, "gate_closed")).toBe("Gate closed");
     expect(previewStatusLabel(false, "capacity")).toBe("At capacity");
+    expect(previewStatusLabel(false, "sandbox")).toBe("Sandbox");
+    expect(previewStatusLabel(false, "message_unsupported")).toBe(
+      "Message unsupported",
+    );
     expect(previewStatusLabel(false, "future_reason")).toBe("future_reason");
     expect(previewStatusLabel(false, null)).toBe("Unavailable");
   });

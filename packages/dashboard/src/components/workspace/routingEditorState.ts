@@ -706,6 +706,8 @@ const previewReasons: Record<string, string> = {
   circuit_open: "Circuit open",
   verification_failed: "Verification failed",
   capacity: "At capacity",
+  sandbox: "Sandbox",
+  message_unsupported: "Message unsupported",
 };
 
 export function previewStatusLabel(

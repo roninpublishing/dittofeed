@@ -9,11 +9,11 @@ import { sendgridAdapter } from "./sendgrid";
 import {
   EnvelopeV1,
   EnvelopeV2,
-  ProviderRequest,
+  SendgridRequest,
   SubmitOutcome,
 } from "./types";
 
-const request: ProviderRequest = {
+const request: SendgridRequest = {
   provider: "SendGrid",
   mailData: {
     to: "subscriber@example.com",

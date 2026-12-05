@@ -8,6 +8,8 @@ import { once } from "node:events";
 import type { InitializeResult, ListToolsResult, ReadResourceResult } from "@modelcontextprotocol/server";
 
 type ToolReply = { isError: boolean; content: { type: "text"; text: string }[] };
+import { API_OPERATION_SCOPES, requiredApiScopes } from "isomorphic-lib/src/apiOperations";
+import { ConfigureEspAccountRequest } from "isomorphic-lib/src/publications";
 import { ApiBridge, ApiDocument, BridgeConfig, createOperations, loadBridgeConfig } from "../src/api";
 
 const workspaceId = "6d38dd4e-781f-4ca0-8ee4-cf671721656b";
@@ -498,5 +500,40 @@ test("capacity scope tools list with the read grant and change policies only wit
   await assert.rejects(bridge.invoke(find("PUT"), { body: { ...policy, workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
   const readOnly = new ApiBridge(config, async () => { throw new Error("must not issue a request"); });
   await assert.rejects(readOnly.invoke(find("PUT"), { body: policy }), /not granted/);
+  assert.equal(calls.length, 2);
+});
+
+const accountsPath = `${fleetBase}/accounts`;
+const accountsDocument: ApiDocument = { paths: {
+  [accountsPath]: { put: { requestBody: { required: true, content: { "application/json": { schema: JSON.parse(JSON.stringify(ConfigureEspAccountRequest)) } } } } },
+} };
+
+test("ESP account upsert needs every independent grant, accepts a Telnyx body and rejects the other provider's fields", async () => {
+  assert.deepEqual([...requiredApiScopes("PUT", accountsPath)].sort(), [...API_OPERATION_SCOPES].sort());
+  for (const scopes of [["write"], ["read", "write", "sensitive"]] as BridgeConfig["scopes"][]) {
+    assert.equal(createOperations(accountsDocument, scopes).size, 0, `${scopes.join(",")} must not discover the upsert`);
+  }
+  const full = [...API_OPERATION_SCOPES] as BridgeConfig["scopes"];
+  const operations = [...createOperations(accountsDocument, full).values()];
+  assert.equal(operations.length, 1);
+  const upsert = operations[0]!;
+  const calls: { method: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: full }, async (_input, init) => {
+    calls.push({ method: init!.method!, body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{}}', { headers: { "content-type": "application/json" } });
+  });
+  const publicKey = "A".repeat(43) + "=";
+  const telnyx = { name: "Telnyx", provider: "Telnyx", apiKey: "runtime-secret", webhookPublicKey: publicKey, sandboxMode: true, callbackBaseUrl: "https://df.example.com", senderDomains: ["news.example.com"] };
+  assert.equal((await bridge.invoke(upsert, { body: telnyx })).status, 200);
+  assert.deepEqual(calls[0]!.body, { ...telnyx, workspaceId });
+  const sendgrid = { name: "SendGrid", provider: "SendGrid", managementApiKey: "SG.a.b" };
+  assert.equal((await bridge.invoke(upsert, { body: sendgrid })).status, 200);
+  await assert.rejects(bridge.invoke(upsert, { body: { ...telnyx, region: "eu" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(upsert, { body: { ...telnyx, username: "subuser" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(upsert, { body: { ...sendgrid, sandboxMode: true } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(upsert, { body: { ...telnyx, webhookPublicKey: "short" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(upsert, { body: { ...telnyx, workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  const partial = new ApiBridge({ ...config, scopes: ["read", "write", "sensitive"] }, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(partial.invoke(upsert, { body: telnyx }), /not granted/);
   assert.equal(calls.length, 2);
 });

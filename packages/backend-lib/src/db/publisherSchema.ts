@@ -11,6 +11,8 @@ export type TruckOperatorState = "active" | "paused" | "draining" | "retired";
 export type TruckScopeKind = "account" | "domain" | "pool" | "ip";
 export type TruckCircuitState = "ok" | "degraded" | "open" | "half_open" | "suspended";
 export type TruckReadiness = { ready: boolean; findings: string[]; source?: string };
+export type EspProvider = "SendGrid" | "Telnyx";
+export type AccountProviderConfig = { sandboxMode?: boolean };
 export type BreakerOverrides = Partial<{ faultThreshold: number; faultWindowSeconds: number; cooldownSeconds: number; maxCooldownSeconds: number; readinessTtlSeconds: number; shortDeferSeconds: number; refusalDeferSeconds: number }>;
 const createdAt = () => timestamp({ withTimezone: true, mode: "date" }).defaultNow().notNull();
 const updatedAt = () => createdAt().$onUpdate(() => new Date());
@@ -69,7 +71,7 @@ export const publisherSendgridAccount = pgTable("PublisherSendgridAccount", {
   id: uuid().primaryKey().defaultRandom(),
   publisherId: uuid().notNull().references(() => publisher.workspaceId, { onDelete: "cascade" }),
   name: text().notNull(),
-  provider: text().$type<"SendGrid">().default("SendGrid").notNull(),
+  provider: text().$type<EspProvider>().default("SendGrid").notNull(),
   revision: integer().default(1).notNull(),
   createdAt: createdAt(),
   encryptedManagementKey: encrypted(),
@@ -84,9 +86,11 @@ export const publisherSendgridAccount = pgTable("PublisherSendgridAccount", {
   stateChangedAt: timestamp({ withTimezone: true, mode: "date" }),
   stateChangedBy: text(),
   pausedByFleet: boolean().default(false).notNull(),
+  providerConfig: jsonb().$type<AccountProviderConfig>().default({}).notNull(),
   updatedAt: updatedAt(),
 }, (t) => [
   check("PublisherSendgridAccount_operatorState_check", sql`${t.operatorState} in ('active', 'paused', 'draining', 'retired')`),
+  check("PublisherSendgridAccount_provider_check", sql`${t.provider} in ('SendGrid', 'Telnyx')`),
 ]);
 
 export const sendingTruckHealth = pgTable("SendingTruckHealth", {

@@ -278,3 +278,40 @@ describe("bodies", () => {
     ).toEqual({ workspaceId: "w", action: "resume_all", reason: "r" });
   });
 });
+
+describe("parseFleet webhook fields", () => {
+  it("carries webhook mode, sync and readiness warnings with safe defaults", () => {
+    const parsed = parseFleet({
+      trucks: [
+        truck("a", {
+          webhookMode: "automatic",
+          allowProviderWrites: true,
+          webhookSync: {
+            state: "failed",
+            at: "2026-01-01T00:00:00.000Z",
+            code: "x",
+          },
+          readiness: {
+            ready: true,
+            fresh: true,
+            inspectedAt: null,
+            warnings: ["duplicate_telnyx_receiver", 4],
+          },
+        }),
+        truck("b"),
+      ],
+    });
+    expect(parsed.trucks[0]).toMatchObject({
+      webhookMode: "automatic",
+      allowProviderWrites: true,
+      webhookSync: { state: "failed", code: "x" },
+      warnings: ["duplicate_telnyx_receiver"],
+    });
+    expect(parsed.trucks[1]).toMatchObject({
+      webhookMode: "manual",
+      allowProviderWrites: false,
+      webhookSync: null,
+      warnings: [],
+    });
+  });
+});

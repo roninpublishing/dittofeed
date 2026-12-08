@@ -51,6 +51,11 @@ import {
 } from "./capacityScopesState";
 import { canManageHeldMailboxes } from "./heldMailboxState";
 import { date, EditorDialog } from "./infrastructureShared";
+import {
+  actionErrorMessage,
+  CAPACITY_DELETE_CONFIRMATION,
+  capacityDeleteParams,
+} from "./providerSettingsState";
 
 interface CapacityProps {
   workspaceId: string;
@@ -300,6 +305,8 @@ export function AccountCapacity({
     direction: InventorySortDirection;
   }>({ key: "scope", direction: "asc" });
   const [editing, setEditing] = useState<CapacityDraft | null>(null);
+  const [deleting, setDeleting] = useState<ScopePolicy | null>(null);
+  const queryClient = useQueryClient();
   const scopes = capacity.data?.scopes ?? [];
   const allRows = buildCapacityRows(scopes, accountId);
   const now = Date.now();
@@ -455,6 +462,14 @@ export function AccountCapacity({
                   >
                     Edit
                   </Button>
+                  <Button
+                    size="small"
+                    color="error"
+                    disabled={!canManage}
+                    onClick={() => setDeleting(row.policy)}
+                  >
+                    Delete
+                  </Button>
                 </TableCell>
               </TableRow>
             ))}
@@ -476,6 +491,45 @@ export function AccountCapacity({
           onClose={() => setEditing(null)}
           onComplete={onComplete}
         />
+      )}
+      {deleting && (
+        <EditorDialog
+          title={`Delete limit · ${accountName}`}
+          action="Delete"
+          confirmation={CAPACITY_DELETE_CONFIRMATION}
+          onClose={() => setDeleting(null)}
+          onSubmit={async () => {
+            try {
+              await axios.delete(
+                `${apiBase}/api/publications/infrastructure/capacity/scopes`,
+                {
+                  params: capacityDeleteParams({
+                    workspaceId,
+                    accountId: deleting.accountId,
+                    scopeKind: deleting.scopeKind,
+                    scopeKey: deleting.scopeKey,
+                  }),
+                },
+              );
+            } catch (failure) {
+              throw new Error(actionErrorMessage(failure));
+            }
+            setDeleting(null);
+            await Promise.all([
+              queryClient.invalidateQueries({
+                queryKey: ["workspace-capacity-scopes", apiBase, workspaceId],
+              }),
+              queryClient.invalidateQueries({
+                queryKey: ["workspace-fleet", apiBase, workspaceId],
+              }),
+              onComplete(),
+            ]);
+          }}
+        >
+          <Typography>
+            {deleting.scopeKind === "domain" ? deleting.scopeKey : "Account"}
+          </Typography>
+        </EditorDialog>
       )}
     </Stack>
   );

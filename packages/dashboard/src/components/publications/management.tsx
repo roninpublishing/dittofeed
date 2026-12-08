@@ -39,8 +39,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAppStorePick } from "../../lib/appStore";
 import useWorkspaceSwitch from "../../lib/useWorkspaceSwitch";
+import { ClickTrackingSettings } from "../workspace/clickTracking";
 import { HeldMailboxes, HeldMailboxSettings } from "../workspace/heldMailboxes";
 import { PublisherHistory } from "../workspace/publisherHistory";
+import { ManagerProviderPermission } from "../workspace/providerSettings";
 import { useWorkspaceNavigation } from "../workspace/navigation";
 import CreateNewsletterDialog from "./createNewsletterDialog";
 import CreateWorkspaceForm from "./createWorkspaceForm";
@@ -1255,6 +1257,14 @@ export default function PublicationManagement({
               </Typography>
               <HeldMailboxes workspaceId={workspaceId} apiBase={apiBase} />
               <HeldMailboxSettings
+                workspaceId={workspaceId}
+                apiBase={apiBase}
+              />
+              <ClickTrackingSettings
+                workspaceId={workspaceId}
+                apiBase={apiBase}
+              />
+              <ManagerProviderPermission
                 workspaceId={workspaceId}
                 apiBase={apiBase}
               />

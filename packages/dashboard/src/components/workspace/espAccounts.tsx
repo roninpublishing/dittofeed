@@ -76,6 +76,13 @@ import {
 } from "./infrastructureShared";
 import IpResources from "./ipResources";
 import Link from "./navigation";
+import ProviderSettings from "./providerSettings";
+import {
+  DUPLICATE_RECEIVER,
+  fleetFlags,
+  hasDuplicateReceiver,
+  warningLabel,
+} from "./providerSettingsState";
 
 const AccountEditor = dynamic(() => import("./accountEditor"));
 const AccountOperations = dynamic(() => import("./accountOperations"));
@@ -87,6 +94,7 @@ type Section =
   | "configuration"
   | "capacity"
   | "ips"
+  | "provider"
   | "pools"
   | "activity";
 
@@ -138,6 +146,7 @@ function AccountDetails({
     { id: "overview", label: "Overview" },
     { id: "configuration", label: "Configuration" },
     { id: "capacity", label: "Capacity" },
+    { id: "provider", label: "Provider settings" },
     ...(hasIps ? [{ id: "ips" as const, label: "Dedicated IPs" }] : []),
     ...(hasPools ? [{ id: "pools" as const, label: "Shared IPs" }] : []),
     { id: "activity", label: "Activity" },
@@ -187,6 +196,13 @@ function AccountDetails({
           <Chip size="small" label={text(account.provider)} />
           {account.sandboxMode === true && (
             <Chip size="small" label="Sandbox" />
+          )}
+          {telnyx && hasDuplicateReceiver(strings(provisioning.warnings)) && (
+            <Chip
+              size="small"
+              color="warning"
+              label={warningLabel(DUPLICATE_RECEIVER)}
+            />
           )}
           <Readiness
             account={{
@@ -457,6 +473,14 @@ function AccountDetails({
         )}
         {section === "capacity" && (
           <AccountCapacity
+            workspaceId={workspaceId}
+            apiBase={apiBase}
+            account={account}
+            onComplete={onComplete}
+          />
+        )}
+        {section === "provider" && (
+          <ProviderSettings
             workspaceId={workspaceId}
             apiBase={apiBase}
             account={account}
@@ -832,6 +856,14 @@ function FleetTable({
                             {date(truck.readiness.inspectedAt)}
                           </Typography>
                         )}
+                        {fleetFlags(truck).map((flag) => (
+                          <Chip
+                            key={flag.key}
+                            size="small"
+                            color={flag.color}
+                            label={flag.label}
+                          />
+                        ))}
                       </Stack>
                     ))}
                   </TableCell>

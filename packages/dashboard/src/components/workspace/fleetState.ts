@@ -1,4 +1,9 @@
 import { record, RecordValue, rows } from "../publications/settingsShared";
+import {
+  parseWebhookSync,
+  WebhookMode,
+  WebhookSync,
+} from "./providerSettingsState";
 
 // fleet types
 export const OPERATOR_STATES = [
@@ -61,6 +66,10 @@ export interface FleetTruck {
   sent24h: number | null;
   refused24h: number | null;
   lastAcceptedAt: string | null;
+  webhookMode: WebhookMode;
+  allowProviderWrites: boolean;
+  webhookSync: WebhookSync | null;
+  warnings: string[];
 }
 
 export interface FleetView {
@@ -161,6 +170,14 @@ function parseTruck(input: RecordValue): FleetTruck | null {
     sent24h: numberOrNull(input.sent24h),
     refused24h: numberOrNull(input.refused24h),
     lastAcceptedAt: stringOrNull(input.lastAcceptedAt),
+    webhookMode: input.webhookMode === "automatic" ? "automatic" : "manual",
+    allowProviderWrites: input.allowProviderWrites === true,
+    webhookSync: parseWebhookSync(input.webhookSync),
+    warnings: Array.isArray(readiness.warnings)
+      ? readiness.warnings.filter(
+          (item): item is string => typeof item === "string",
+        )
+      : [],
   };
 }
 

@@ -211,6 +211,20 @@
       "when": 1795652100000,
       "tag": "0029_telnyx_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795652200000,
+      "tag": "0030_provider_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795652300000,
+      "tag": "0031_click_tracking",
+      "breakpoints": true
     }
   ]
 }

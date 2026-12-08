@@ -31,7 +31,7 @@ import { sendgridAdapter } from "../sendingAdapters/sendgrid";
 import { ChannelType, EmailProviderType, InternalEventType } from "../types";
 import { createWorkspace } from "../workspaces";
 import { getFleet } from "./fleet";
-import { listScopePolicies, putScopePolicy } from "./scopes";
+import { deleteScopePolicy, listScopePolicies, putScopePolicy } from "./scopes";
 import { previewRoute } from "./select";
 import { putRoutingPolicy } from "./store";
 
@@ -778,6 +778,101 @@ describe("capacity scopes", () => {
       const oldest = items[2]!;
       expect(oldest.previous).toBeNull();
       expect(oldest.next).toMatchObject({ status: "active", hourlyLimit: 5 });
+    });
+
+    it("deletes a policy with its budgets and usage in one transaction, audits it and returns the scope to no limit", async () => {
+      const [newsletterId] = newsletterIds;
+      const ipless = { ...sendgridAdapter, capacityScopes: () => [] };
+      const run = async () =>
+        db().transaction(async (tx) =>
+          reserveCapacity(
+            tx,
+            ipless,
+            {
+              publisherId,
+              recipientCount: 1,
+              accountId: accountIds[0]!,
+              candidateIpIds: [],
+              fromDomain: "example.com",
+            },
+            await truck(0),
+            NOON,
+          ),
+        );
+      await policy(0, "account", { hourlyLimit: 1, dailyLimit: 5 });
+      await policy(0, "domain", { hourlyLimit: 50, dailyLimit: 500 });
+      await reserve(0, NOON, {
+        share: { newsletterId: newsletterId!, percent: 50 },
+      });
+      expect(await run()).toBeNull();
+      const usageRows = () =>
+        db()
+          .select()
+          .from(tables.newsletterScopeUsage)
+          .where(eq(tables.newsletterScopeUsage.accountId, accountIds[0]!));
+      expect(
+        (await usageRows()).some((row) => row.scopeKind === "account"),
+      ).toBe(true);
+
+      await expect(
+        deleteScopePolicy({
+          publisherId,
+          accountId: accountIds[0]!,
+          scopeKind: "account",
+          actor: "member:remover",
+        }),
+      ).resolves.toMatchObject({ deleted: true, scopeKind: "account" });
+      expect(
+        (await listScopePolicies(publisherId)).scopes.map(
+          (row) => row.scopeKind,
+        ),
+      ).toEqual(["domain"]);
+      expect(
+        (await scopeBudgets()).filter((row) => row[1] === "account"),
+      ).toEqual([]);
+      expect(
+        (await usageRows()).filter((row) => row.scopeKind === "account"),
+      ).toEqual([]);
+      expect((await scopeBudgets()).length).toBeGreaterThan(0);
+      expect((await usageRows()).length).toBeGreaterThan(0);
+      const { items } = await listPublisherAudit(publisherId, {
+        action: "capacity.scope_policy_delete",
+      });
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        actor: "member:remover",
+        targetId: accountIds[0],
+        previous: { scopeKind: "account", hourlyLimit: 1, dailyLimit: 5 },
+        next: null,
+      });
+
+      await deleteScopePolicy({
+        publisherId,
+        accountId: accountIds[0]!,
+        scopeKind: "domain",
+        scopeKey: "Example.com.",
+        actor: "member:remover",
+      });
+      // no policy and no IP scope: not limited
+      expect(await run()).toEqual([]);
+      expect(await scopeBudgets()).toEqual([]);
+      expect(await usageRows()).toEqual([]);
+      await expect(
+        deleteScopePolicy({
+          publisherId,
+          accountId: accountIds[0]!,
+          scopeKind: "account",
+          actor: "member:remover",
+        }),
+      ).rejects.toMatchObject({ code: "scope_policy_not_found" });
+      await expect(
+        deleteScopePolicy({
+          publisherId: randomUUID(),
+          accountId: accountIds[0]!,
+          scopeKind: "account",
+          actor: "member:remover",
+        }),
+      ).rejects.toMatchObject({ code: "esp_account_not_found" });
     });
 
     it("validates scope keys, limits and schedules, and the account owner", async () => {

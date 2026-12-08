@@ -272,7 +272,31 @@ describe("sendgrid adapter request building", () => {
       lane: decoded.lane ?? {},
       region: "global",
     });
-    expect(built.mailData).toBe(baked);
+    expect(built.mailData).toEqual({
+      ...baked,
+      trackingSettings: {
+        openTracking: { enable: false },
+        subscriptionTracking: { enable: false },
+        ganalytics: { enable: false },
+      },
+    });
     expect(built.region).toBe("eu");
+  });
+
+  it.each([
+    ["off", { clickTracking: { enable: false, enableText: false } }],
+    ["provider", { clickTracking: { enable: true, enableText: false } }],
+    [undefined, {}],
+  ] as const)("sets click tracking %s per email and keeps the rest off", (mode, click) => {
+    const built = sendgridAdapter.buildRequest(
+      { ...v2, ...(mode ? { clickTracking: mode } : {}) },
+      { sendId, lane: {}, region: "global" },
+    );
+    expect(built.mailData.trackingSettings).toEqual({
+      ...click,
+      openTracking: { enable: false },
+      subscriptionTracking: { enable: false },
+      ganalytics: { enable: false },
+    });
   });
 });

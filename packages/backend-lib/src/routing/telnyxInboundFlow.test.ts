@@ -412,7 +412,7 @@ describe("telnyx inbound callbacks", () => {
       expect(projected(InternalEventType.EmailDelivered)).toHaveLength(1);
     });
 
-    it("keeps provider opens, clicks and deferrals raw only", async () => {
+    it("projects provider clicks and keeps opens and deferrals raw only", async () => {
       const mailbox = "raw@example.com";
       const { providerMessageId } = await acceptedSend(mailbox);
       for (const type of ["email.opened", "email.clicked", "email.deferred"])
@@ -423,7 +423,11 @@ describe("telnyx inbound callbacks", () => {
         );
       await drainNewsletterWebhookReceipts();
       expect(projected(InternalEventType.EmailOpened)).toEqual([]);
-      expect(projected(InternalEventType.EmailClicked)).toEqual([]);
+      const clicks = projected(InternalEventType.EmailClicked);
+      expect(clicks).toHaveLength(1);
+      expect(clicks[0]!.item).toMatchObject({
+        properties: { url: "https://example.com" },
+      });
       expect(
         (await receipts(world.telnyx.connectionId)).every(
           (receipt) => receipt.processedAt,

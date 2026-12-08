@@ -103,6 +103,21 @@ describe("telnyx request building", () => {
     expect(built.body.html_body).toBe("<p>Hello</p>");
   });
 
+  it.each([
+    ["off", false],
+    ["provider", true],
+    [undefined, false],
+  ] as const)("sets click tracking %s per send with opens off", (mode, click) => {
+    const body = telnyxBody(
+      envelope(mode ? { clickTracking: mode } : {}),
+      { sendId, sandbox: false },
+    );
+    expect(body.tracking_settings).toEqual({
+      open_tracking: false,
+      click_tracking: click,
+    });
+  });
+
   it("carries the send id in metadata and never the contact id", () => {
     const { metadata } = telnyxBody(envelope(), { sendId, sandbox: false });
     expect(metadata).toEqual({
@@ -599,9 +614,8 @@ describe("telnyx submission and replay", () => {
     ).toEqual([]);
     expect(telnyxAdapter.settings.groups.map((group) => group.key)).toEqual([
       "tracking",
-      "domains_dns",
+      "domains",
       "webhooks",
-      "dmarc_inbound",
     ]);
   });
 

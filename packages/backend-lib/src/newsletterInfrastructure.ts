@@ -24,6 +24,7 @@ import {
   NewsletterSendgridClient,
   SENDGRID_SELECTION_CAPABILITIES,
   SendgridApiKey,
+  sendgridCallbackUrl,
   SendgridDomain,
   SendgridIp,
   SendgridSender,
@@ -169,9 +170,7 @@ function runtimeKeyId(value: string) {
 function callbackUrl(account: Account, connectionId: string) {
   if (account.provider === "Telnyx")
     return telnyxCallbackUrl(account.callbackBaseUrl, connectionId);
-  return account.callbackBaseUrl
-    ? `${account.callbackBaseUrl}/api/public/webhooks/sendgrid/connections/${connectionId}`
-    : null;
+  return sendgridCallbackUrl(account.callbackBaseUrl, connectionId);
 }
 async function requirePublisher(publisherId: string) {
   const [row] = await db()
@@ -249,6 +248,9 @@ function publicAccount(account: Account, connection?: Connection) {
     region: account.region,
     callbackBaseUrl: account.callbackBaseUrl,
     allowProviderWrites: account.allowProviderWrites,
+    providerWritesSource: account.providerWritesSource,
+    webhookMode: account.webhookMode,
+    webhookSync: account.webhookSync,
     allowIpReassignment: account.allowIpReassignment,
     allowRealSends: account.allowRealSends,
     allTrafficControlled: account.allTrafficControlled,
@@ -303,6 +305,12 @@ export function publicSendingConnection(connection: Connection) {
               typeof value === "string" && /^[a-z_]+$/.test(value),
           )
         : [],
+      warnings: Array.isArray(connection.provisioning.warnings)
+        ? connection.provisioning.warnings.filter(
+            (value): value is string =>
+              typeof value === "string" && /^[a-z_]+$/.test(value),
+          )
+        : [],
       domains: Array.isArray(connection.provisioning.domains)
         ? connection.provisioning.domains.flatMap((value: unknown) => {
             if (
@@ -338,12 +346,35 @@ export function publicSendingConnection(connection: Connection) {
                     ];
                   })
                 : [];
+            const dmarcValue =
+              "dmarc" in value && value.dmarc && typeof value.dmarc === "object"
+                ? value.dmarc
+                : undefined;
+            const dmarc =
+              dmarcValue && "policy" in dmarcValue
+                ? {
+                    policy:
+                      typeof dmarcValue.policy === "string"
+                        ? dmarcValue.policy
+                        : null,
+                    pct:
+                      "pct" in dmarcValue && typeof dmarcValue.pct === "number"
+                        ? dmarcValue.pct
+                        : null,
+                    status:
+                      "status" in dmarcValue &&
+                      typeof dmarcValue.status === "string"
+                        ? dmarcValue.status
+                        : null,
+                  }
+                : undefined;
             return [
               {
                 domain: value.domain,
                 subdomain: value.subdomain,
                 valid: "valid" in value && value.valid === true,
                 dns,
+                ...(dmarc ? { dmarc } : {}),
               },
             ];
           })
@@ -436,8 +467,24 @@ export async function getSendingInfrastructure(publisherId: string) {
   };
 }
 
+function sendgridAuditSnapshot(account: Account, connection?: Connection) {
+  return {
+    provider: account.provider,
+    name: account.name,
+    revision: account.revision,
+    region: account.region,
+    callbackBaseUrl: account.callbackBaseUrl,
+    username: connection?.username ?? "",
+    senderDomains: connection?.senderDomains ?? [],
+    senderEmails: connection?.senderEmails ?? [],
+    hasApiKey: !!connection?.encryptedApiKey,
+    hasManagementKey: !!account.encryptedManagementKey,
+  };
+}
+
 export async function configureSendgridAccount(
   input: ConfigureSendgridAccountInput,
+  actor?: string,
 ) {
   await requirePublisher(input.publisherId);
   if (input.provider !== "SendGrid") fail("unsupported_esp_provider", 400);
@@ -587,6 +634,15 @@ export async function configureSendgridAccount(
             ...connectionValues,
           })
           .returning();
+    await recordPublisherAudit(tx, {
+      publisherId: input.publisherId,
+      actor: actor ?? "unknown",
+      action: "provider.account_upsert",
+      targetType: "esp_account",
+      targetId: id,
+      previous: existing ? sendgridAuditSnapshot(existing, connection) : null,
+      next: sendgridAuditSnapshot(account!, resource),
+    });
     return publicAccount(account!, resource);
   });
 }
@@ -798,7 +854,7 @@ export async function configureEspAccount(
 ) {
   return input.provider === "Telnyx"
     ? configureTelnyxAccount({ ...input, actor })
-    : configureSendgridAccount(input);
+    : configureSendgridAccount(input, actor);
 }
 
 async function keyMetadata(
@@ -907,11 +963,17 @@ interface TelnyxInspectionReport {
   inspectedAt: string;
   ready: boolean;
   findings: string[];
+  warnings: string[];
   domains: {
     domain: string;
     subdomain: string;
     valid: boolean;
     dns: never[];
+    dmarc?: {
+      policy: string | null;
+      pct: number | null;
+      status: string | null;
+    };
   }[];
   bindings: never[];
   ips: never[];
@@ -938,6 +1000,7 @@ async function inspectTelnyxAccount(account: Account) {
     inspectedAt: new Date().toISOString(),
     ready: false,
     findings: [],
+    warnings: [],
     domains: [],
     bindings: [],
     ips: [],
@@ -957,11 +1020,13 @@ async function inspectTelnyxAccount(account: Account) {
     const inspected = await inspectTelnyxTruck({ account, connection });
     report.ready = inspected.ready;
     report.findings = inspected.findings;
+    report.warnings = inspected.warnings;
     report.domains = inspected.domains.map((item) => ({
       domain: item.domain,
       subdomain: "",
       valid: item.valid,
       dns: [],
+      ...(item.dmarc ? { dmarc: item.dmarc } : {}),
     }));
     report.webhook.ready =
       inspected.domains.length > 0 &&
@@ -977,6 +1042,7 @@ async function inspectTelnyxAccount(account: Account) {
     await recordReadiness(account.id, {
       ready: report.ready,
       findings: report.findings,
+      ...(inspected.warnings.length ? { warnings: inspected.warnings } : {}),
       source: "telnyx",
     });
     return report;
@@ -1823,12 +1889,13 @@ export async function getNewsletterSendingOptions(newsletterId: string) {
       providerPoolName,
     })),
     memberships: inventory.memberships,
-    routed: (
-      await loadEffectivePolicy({
-        publisherId: publication.publisherId,
-        newsletterId,
-      })
-    ).effective.entries.length > 0,
+    routed:
+      (
+        await loadEffectivePolicy({
+          publisherId: publication.publisherId,
+          newsletterId,
+        })
+      ).effective.entries.length > 0,
   };
 }
 export async function resolveNewsletterSelection(input: {
@@ -1859,7 +1926,9 @@ export async function resolveNewsletterSelection(input: {
       if (error instanceof Error) failure ??= error;
     }
   }
-  throw failure ?? new NewsletterInfrastructureError(409, "esp_account_not_ready");
+  throw (
+    failure ?? new NewsletterInfrastructureError(409, "esp_account_not_ready")
+  );
 }
 async function readyResolved(resolved: ResolvedNewsletterSelection) {
   if (

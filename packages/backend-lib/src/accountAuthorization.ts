@@ -54,7 +54,12 @@ export function requiredGoogleApiRole(method: string, url: string): Role {
   if (path.startsWith("/api/admin-keys")) return RoleEnum.Admin;
   if (path === "/api/publications/history") return RoleEnum.WorkspaceManager;
   if (
-    /^\/api\/publications(?:\/(?:publisher|adopt|infrastructure(?:\/.*)?|tracking-domains(?:\/(?:provision|verify))?|suppressions(?:\/.*)?|held-mailboxes(?:\/.*)?))?$/.test(
+    path === "/api/publications/infrastructure/publisher-settings" &&
+    !readMethods.has(method)
+  )
+    return RoleEnum.Admin;
+  if (
+    /^\/api\/publications(?:\/(?:publisher|adopt|infrastructure(?:\/.*)?|tracking-domains(?:\/(?:provision|verify))?|suppressions(?:\/.*)?|held-mailboxes(?:\/.*)?|click-tracking\/settings))?$/.test(
       path,
     ) &&
     !readMethods.has(method) &&

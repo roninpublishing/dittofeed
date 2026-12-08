@@ -2,6 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { Db, db } from "../db";
 import {
+  newsletterScopeUsage,
   publisherSendgridAccount,
   sendingIp,
   sendingIpBudget,
@@ -314,6 +315,98 @@ export async function putScopePolicy(input: ScopePolicyInput) {
       next: snapshot(row!),
     });
     return { accountId: input.accountId, ...key, changed: true };
+  });
+}
+
+// policy delete
+export async function deleteScopePolicy(input: {
+  publisherId: string;
+  accountId: string;
+  scopeKind: SendingScopeKind;
+  scopeKey?: string;
+  actor: string;
+}) {
+  if (!SCOPE_KINDS.includes(input.scopeKind)) fail("invalid_scope_kind");
+  let scopeKey = "";
+  if (input.scopeKind === "account") {
+    if (input.scopeKey) fail("invalid_scope_key");
+  } else {
+    scopeKey = normalizeScopeDomain(input.scopeKey ?? "");
+    if (!DOMAIN_NAME.test(scopeKey)) fail("invalid_scope_key");
+  }
+  return db().transaction(async (tx) => {
+    const [account] = await tx
+      .select({ id: publisherSendgridAccount.id })
+      .from(publisherSendgridAccount)
+      .where(
+        and(
+          eq(publisherSendgridAccount.id, input.accountId),
+          eq(publisherSendgridAccount.publisherId, input.publisherId),
+        ),
+      );
+    if (!account) fail("esp_account_not_found", 404);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${input.accountId}), hashtext('capacity-scope'))`,
+    );
+    const key = {
+      accountId: input.accountId,
+      scopeKind: input.scopeKind,
+      scopeKey,
+    };
+    const [existing] = await tx
+      .select()
+      .from(sendingScopePolicy)
+      .where(
+        and(
+          eq(sendingScopePolicy.accountId, key.accountId),
+          eq(sendingScopePolicy.scopeKind, key.scopeKind),
+          eq(sendingScopePolicy.scopeKey, key.scopeKey),
+        ),
+      )
+      .for("update");
+    if (!existing) return fail("scope_policy_not_found", 404);
+    await tx
+      .delete(newsletterScopeUsage)
+      .where(
+        and(
+          eq(newsletterScopeUsage.accountId, key.accountId),
+          eq(newsletterScopeUsage.scopeKind, key.scopeKind),
+          eq(newsletterScopeUsage.scopeKey, key.scopeKey),
+        ),
+      );
+    await tx
+      .delete(sendingScopeBudget)
+      .where(
+        and(
+          eq(sendingScopeBudget.accountId, key.accountId),
+          eq(sendingScopeBudget.scopeKind, key.scopeKind),
+          eq(sendingScopeBudget.scopeKey, key.scopeKey),
+        ),
+      );
+    await tx
+      .delete(sendingScopePolicy)
+      .where(
+        and(
+          eq(sendingScopePolicy.accountId, key.accountId),
+          eq(sendingScopePolicy.scopeKind, key.scopeKind),
+          eq(sendingScopePolicy.scopeKey, key.scopeKey),
+        ),
+      );
+    await recordPublisherAudit(tx, {
+      publisherId: input.publisherId,
+      actor: input.actor,
+      action: "capacity.scope_policy_delete",
+      targetType: "capacity_scope",
+      targetId: input.accountId,
+      previous: snapshot(existing),
+      next: null,
+    });
+    return {
+      accountId: input.accountId,
+      scopeKind: key.scopeKind,
+      scopeKey,
+      deleted: true,
+    };
   });
 }
 

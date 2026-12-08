@@ -1,5 +1,6 @@
 import { MailDataRequired } from "@sendgrid/mail";
 import { SQL } from "drizzle-orm";
+import type { ClickTrackingMode } from "isomorphic-lib/src/publications";
 
 import { Db } from "../db";
 import {
@@ -73,6 +74,7 @@ export interface EnvelopeV2 {
   recipients: string[];
   subscriptionGroupId?: string;
   lane?: EnvelopeLane;
+  clickTracking?: ClickTrackingMode;
 }
 export type StoredEnvelope = EnvelopeV1 | EnvelopeV2;
 
@@ -107,7 +109,7 @@ export interface TelnyxMessageBody {
   headers?: Record<string, string>;
   attachments?: { filename: string; content_type: string; content: string }[];
   metadata: Record<string, string>;
-  tracking_settings: { open_tracking: false; click_tracking: false };
+  tracking_settings: { open_tracking: false; click_tracking: boolean };
   sandbox_mode: boolean;
 }
 export interface TelnyxRequest {
@@ -198,8 +200,64 @@ export type SettingsRisk =
   | "deliverability"
   | "delivery"
   | "domain_level";
+export type SettingScalar = boolean | string | number | null;
+export interface SettingsItemView {
+  key: string;
+  label: string;
+  readOnly: boolean;
+  values: Record<string, SettingScalar>;
+  writable: string[];
+  managed?: boolean;
+}
+export interface SettingsGroupView {
+  key: string;
+  risk: SettingsRisk;
+  items: SettingsItemView[];
+  warnings: string[];
+  error?: string;
+}
+export interface SettingsMutation {
+  group: string;
+  item: string;
+  changes: Record<string, boolean>;
+}
+// provider webhook subscription work for one scope
+export interface WebhookAction {
+  kind: "create" | "update";
+  scope: string;
+  objectId?: string;
+  events: string[];
+}
+export type WebhookScopeState =
+  | "ready"
+  | "missing"
+  | "foreign_incomplete"
+  | "unverifiable";
+export interface WebhookScopeView {
+  scope: string;
+  state: WebhookScopeState;
+  managed: boolean;
+  legacyReceiver: boolean;
+}
+export interface WebhookPlan {
+  scopes: WebhookScopeView[];
+  actions: WebhookAction[];
+  untouched: { scope: string; reason: "foreign" }[];
+  preconditions: { code: string; ok: boolean }[];
+}
+export interface WebhookManagement {
+  plan(truck: SendingTruck, registered: ReadonlySet<string>): Promise<WebhookPlan>;
+  apply(
+    truck: SendingTruck,
+    action: WebhookAction,
+    onCreated: (objectId: string) => Promise<void>,
+  ): Promise<{ objectId: string }>;
+}
 export interface SettingsDescriptor {
   groups: { key: string; risk: SettingsRisk }[];
+  read(truck: SendingTruck): Promise<SettingsGroupView[]>;
+  write(truck: SendingTruck, mutation: SettingsMutation): Promise<void>;
+  webhooks: WebhookManagement;
 }
 
 // neutral view of one stored provider callback

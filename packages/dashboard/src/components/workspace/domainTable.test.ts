@@ -84,6 +84,7 @@ it("sorts numeric metrics as numbers, keeps unknown/N-A last in both directions,
     status: "active",
     use: "—",
     capacity: null,
+    dmarc: "",
   };
   const rows = [
     { ...base, id: "unknown", metrics: { delivered: null } },

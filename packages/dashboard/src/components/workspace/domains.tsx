@@ -537,6 +537,7 @@ export default function Domains({
                       </TableSortLabel>
                     </TableCell>
                   ))}
+                  <TableCell>DMARC</TableCell>
                   <TableCell>Reputation</TableCell>
                 </TableRow>
               </TableHead>
@@ -588,12 +589,13 @@ export default function Domains({
                     <TableCell>
                       {item.capacity ? capacityText(item.capacity.label) : ""}
                     </TableCell>
+                    <TableCell>{item.dmarc}</TableCell>
                     <TableCell aria-label="Reputation not available" />
                   </TableRow>
                 ))}
                 {!visibleRows.length && (
                   <TableRow>
-                    <TableCell colSpan={10}>
+                    <TableCell colSpan={11}>
                       {tableRows.length ? "No matching domains" : "No domains"}
                     </TableCell>
                   </TableRow>
@@ -601,6 +603,10 @@ export default function Domains({
               </TableBody>
             </Table>
           </TableContainer>
+          <Typography variant="caption" color="text.secondary">
+            Change this in your domain&apos;s DNS settings, then re-verify in
+            each provider.
+          </Typography>
         </>
       )}
       {adding === "sending" && (

@@ -32,13 +32,14 @@ export const TELNYX_MESSAGE_EVENTS: Record<string, InternalEventType> = {
   "email.queued": InternalEventType.EmailProcessed,
   "email.sent": InternalEventType.EmailProcessed,
   "email.delivered": InternalEventType.EmailDelivered,
+  "email.clicked": InternalEventType.EmailClicked,
   "email.bounced": InternalEventType.EmailBounced,
   "email.complained": InternalEventType.EmailMarkedSpam,
   "email.failed": InternalEventType.EmailDropped,
   "email.cancelled": InternalEventType.EmailDropped,
   "email.daily_limit_exceeded": InternalEventType.EmailDropped,
 };
-const ACCEPTING = ["email.queued", "email.sent", "email.delivered"];
+const ACCEPTING = ["email.queued", "email.sent", "email.delivered", "email.clicked"];
 
 function verify(input: WebhookSignatureInput): boolean {
   const now = input.now ?? Date.now();
@@ -206,6 +207,12 @@ function normalize(input: InboundNormalizeInput): BatchTrackData | null {
     const { code, enhanced } = errorCode(payload);
     if (code) properties.errorCode = code;
     if (enhanced) properties.enhancedCode = enhanced;
+  }
+  if (name === InternalEventType.EmailClicked) {
+    properties.engagementClassification = "observed_unqualified";
+    const url = text(field(body, "url"));
+    if (url) properties.url = url;
+    properties.clickedAt = new Date(occurred).toISOString();
   }
   return {
     type: EventType.Track,

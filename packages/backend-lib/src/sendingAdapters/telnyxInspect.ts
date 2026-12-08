@@ -19,6 +19,7 @@ export const TELNYX_WEBHOOK_EVENTS = [
   "email.queued",
   "email.sent",
   ...TELNYX_REQUIRED_EVENTS,
+  "email.clicked",
   "email.cancelled",
   "email.daily_limit_exceeded",
 ] as const;
@@ -27,15 +28,23 @@ const PAGE_SIZE = 100;
 const MAX_PAGES = 20;
 const LIVE_TTL_MS = 30_000;
 
+export interface TelnyxDmarcReport {
+  policy: string | null;
+  pct: number | null;
+  status: string | null;
+}
 export interface TelnyxDomainReport {
   domain: string;
   valid: boolean;
   status: string;
   webhook: "ready" | "missing" | "unverifiable" | "not_checked";
+  legacyReceiver?: boolean;
+  dmarc?: TelnyxDmarcReport;
 }
 export interface TelnyxInspection {
   ready: boolean;
   findings: string[];
+  warnings: string[];
   domains: TelnyxDomainReport[];
 }
 
@@ -48,25 +57,53 @@ export function telnyxCallbackUrl(
     : null;
 }
 
-function credentialOf({ account, connection }: SendingTruck): string | null {
+export function credentialOf({
+  account,
+  connection,
+}: SendingTruck): string | null {
   const stored = account.encryptedManagementKey ?? connection.encryptedApiKey;
   return stored ? decryptNewsletterSecret(stored) : null;
 }
 
-function failure(status: number): NewsletterInfrastructureError {
+export function telnyxFailure(status: number): NewsletterInfrastructureError {
   return status === 401 || status === 403
     ? new NewsletterInfrastructureError(502, "telnyx_credentials_rejected")
     : new NewsletterInfrastructureError(502, "telnyx_unavailable");
 }
+const failure = telnyxFailure;
 
-interface RemoteDomain {
+// per-connection route and the older standalone receiver
+export function isLegacyTelnyxReceiver(url: string): boolean {
+  try {
+    return /\/webhooks\/telnyx\/?$/.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}
+
+export interface TelnyxTracking {
+  open_tracking: boolean;
+  click_tracking: boolean;
+  unsubscribe_tracking: boolean;
+}
+
+export interface TelnyxHook {
+  id: string;
+  url: string;
+  events: string[];
+}
+
+export interface RemoteDomain {
   id: string;
   domain: string;
   status: string;
   usable: boolean;
+  tracking: TelnyxTracking;
+  inboundEnabled: boolean;
+  dmarc: TelnyxDmarcReport & { rua: string | null };
 }
 
-async function remoteDomains(apiKey: string): Promise<RemoteDomain[]> {
+export async function remoteDomains(apiKey: string): Promise<RemoteDomain[]> {
   const found: RemoteDomain[] = [];
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     // eslint-disable-next-line no-await-in-loop
@@ -85,11 +122,28 @@ async function remoteDomains(apiKey: string): Promise<RemoteDomain[]> {
       const id = text(field(item, "id"));
       const domain = text(field(item, "domain"));
       if (!id || !domain) continue;
+      const dmarc = field(item, "dmarc_policy");
+      const pct = field(dmarc, "pct");
+      const tracking = field(item, "tracking");
+      const dmarcStatus = text(field(field(item, "verification"), "dmarc"));
       found.push({
         id,
         domain: domain.toLowerCase(),
         status: text(field(item, "status")) ?? "unknown",
         usable: field(item, "usable_for_sending") === true,
+        tracking: {
+          open_tracking: field(tracking, "open_tracking") === true,
+          click_tracking: field(tracking, "click_tracking") === true,
+          unsubscribe_tracking:
+            field(tracking, "unsubscribe_tracking") === true,
+        },
+        inboundEnabled: field(field(item, "inbound"), "enabled") === true,
+        dmarc: {
+          policy: text(field(dmarc, "p")) ?? null,
+          pct: typeof pct === "number" ? pct : null,
+          rua: text(field(dmarc, "rua")) ?? null,
+          status: dmarcStatus ?? null,
+        },
       });
     }
     const pages = field(field(response.data, "meta"), "total_pages");
@@ -98,30 +152,62 @@ async function remoteDomains(apiKey: string): Promise<RemoteDomain[]> {
   return found;
 }
 
+// webhooks registered on one domain
+export async function remoteWebhooks(
+  apiKey: string,
+  domainId: string,
+): Promise<TelnyxHook[]> {
+  const response = await telnyxRequest({
+    apiKey,
+    method: "GET",
+    path: `/email_domains/${encodeURIComponent(domainId)}/webhooks`,
+    params: { "page[size]": PAGE_SIZE },
+  });
+  if (response.status !== 200) throw failure(response.status);
+  const hooks: TelnyxHook[] = [];
+  for (const hook of list(field(response.data, "data"))) {
+    const url = text(field(hook, "url"));
+    if (!url) continue;
+    hooks.push({
+      id: text(field(hook, "id")) ?? "",
+      url,
+      events: list(field(hook, "events")).filter(
+        (event): event is string => typeof event === "string",
+      ),
+    });
+  }
+  return hooks;
+}
+
+export const hasRequiredEvents = (events: readonly string[]) =>
+  TELNYX_REQUIRED_EVENTS.every((event) => events.includes(event));
+
 async function webhookState(
   apiKey: string,
   domainId: string,
   url: string,
-): Promise<TelnyxDomainReport["webhook"]> {
+): Promise<{
+  state: TelnyxDomainReport["webhook"];
+  legacyReceiver: boolean;
+  perConnection: boolean;
+}> {
   try {
-    const response = await telnyxRequest({
-      apiKey,
-      method: "GET",
-      path: `/email_domains/${encodeURIComponent(domainId)}/webhooks`,
-      params: { "page[size]": PAGE_SIZE },
-    });
-    if (response.status !== 200) return "unverifiable";
-    return list(field(response.data, "data")).some((hook) => {
-      const events = list(field(hook, "events"));
-      return (
-        field(hook, "url") === url &&
-        TELNYX_REQUIRED_EVENTS.every((event) => events.includes(event))
-      );
-    })
-      ? "ready"
-      : "missing";
+    const hooks = await remoteWebhooks(apiKey, domainId);
+    return {
+      state: hooks.some(
+        (hook) => hook.url === url && hasRequiredEvents(hook.events),
+      )
+        ? "ready"
+        : "missing",
+      legacyReceiver: hooks.some((hook) => isLegacyTelnyxReceiver(hook.url)),
+      perConnection: hooks.some((hook) => hook.url === url),
+    };
   } catch {
-    return "unverifiable";
+    return {
+      state: "unverifiable",
+      legacyReceiver: false,
+      perConnection: false,
+    };
   }
 }
 
@@ -147,6 +233,7 @@ export async function inspectTelnyxTruck(
   if (!wanted.length) findings.push("sender_identity_not_verified");
   const apiKey = credentialOf(truck);
   const domains: TelnyxDomainReport[] = [];
+  const warnings: string[] = [];
   if (apiKey && wanted.length) {
     const remote = await remoteDomains(apiKey);
     for (const name of wanted) {
@@ -157,6 +244,15 @@ export async function inspectTelnyxTruck(
         valid,
         status: match?.status ?? "missing",
         webhook: "not_checked",
+        ...(match
+          ? {
+              dmarc: {
+                policy: match.dmarc.policy,
+                pct: match.dmarc.pct,
+                status: match.dmarc.status,
+              },
+            }
+          : {}),
       };
       domains.push(report);
       if (!valid) findings.push("sender_identity_not_verified");
@@ -164,7 +260,11 @@ export async function inspectTelnyxTruck(
       if (match?.status === "suspended") findings.push("domain_suspended");
       if (valid && match && url) {
         // eslint-disable-next-line no-await-in-loop
-        report.webhook = await webhookState(apiKey, match.id, url);
+        const state = await webhookState(apiKey, match.id, url);
+        report.webhook = state.state;
+        if (state.legacyReceiver) report.legacyReceiver = true;
+        if (state.legacyReceiver && state.perConnection)
+          warnings.push("duplicate_telnyx_receiver");
         if (report.webhook === "missing") findings.push("webhook_not_ready");
         if (report.webhook === "unverifiable")
           findings.push("webhook_unverifiable");
@@ -172,7 +272,12 @@ export async function inspectTelnyxTruck(
     }
   }
   const unique = [...new Set(findings)];
-  return { ready: unique.length === 0, findings: unique, domains };
+  return {
+    ready: unique.length === 0,
+    findings: unique,
+    warnings: [...new Set(warnings)],
+    domains,
+  };
 }
 
 // short-lived live check for claim and submit

@@ -9,7 +9,15 @@ import type { InitializeResult, ListToolsResult, ReadResourceResult } from "@mod
 
 type ToolReply = { isError: boolean; content: { type: "text"; text: string }[] };
 import { API_OPERATION_SCOPES, requiredApiScopes } from "isomorphic-lib/src/apiOperations";
-import { ConfigureEspAccountRequest } from "isomorphic-lib/src/publications";
+import {
+  ConfigureEspAccountRequest,
+  ProviderSettingsApplyRequest,
+  ProviderSettingsPlanRequest,
+  ProviderWritesRequest,
+  PublisherSettingsRequest,
+  WebhookModePlanRequest,
+  WebhookModeRequest,
+} from "isomorphic-lib/src/publications";
 import { ApiBridge, ApiDocument, BridgeConfig, createOperations, loadBridgeConfig } from "../src/api";
 
 const workspaceId = "6d38dd4e-781f-4ca0-8ee4-cf671721656b";
@@ -536,4 +544,71 @@ test("ESP account upsert needs every independent grant, accepts a Telnyx body an
   const partial = new ApiBridge({ ...config, scopes: ["read", "write", "sensitive"] }, async () => { throw new Error("must not issue a request"); });
   await assert.rejects(partial.invoke(upsert, { body: telnyx }), /not granted/);
   assert.equal(calls.length, 2);
+});
+
+const queryParameters = (...names: string[]) => names.map((name) => ({ name, in: "query", required: name !== "scopeKey", schema: { type: "string" } }));
+const settingsBody = (schema: unknown) => ({ requestBody: { required: true, content: { "application/json": { schema: JSON.parse(JSON.stringify(schema)) } } } });
+const providerDocument: ApiDocument = { paths: {
+  [`${fleetBase}/accounts/settings`]: {
+    get: { parameters: queryParameters("workspaceId", "accountId") },
+    put: settingsBody(ProviderSettingsApplyRequest),
+  },
+  [`${fleetBase}/accounts/settings/plan`]: { post: settingsBody(ProviderSettingsPlanRequest) },
+  [`${fleetBase}/accounts/provider-writes`]: { put: settingsBody(ProviderWritesRequest) },
+  [`${fleetBase}/accounts/webhook-mode/plan`]: { post: settingsBody(WebhookModePlanRequest) },
+  [`${fleetBase}/accounts/webhook-mode`]: { put: settingsBody(WebhookModeRequest) },
+  [`${fleetBase}/publisher-settings`]: {
+    get: { parameters: queryParameters("workspaceId") },
+    put: settingsBody(PublisherSettingsRequest),
+  },
+  [`${fleetBase}/capacity/scopes`]: { delete: { parameters: queryParameters("workspaceId", "accountId", "scopeKind", "scopeKey") } },
+} };
+
+test("provider settings tools plan with the read grant, change with every grant and delete policies with the destructive grant", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(providerDocument, scopes).values()].map((item) => `${item.method} ${item.path.slice(fleetBase.length)}`).sort();
+  assert.deepEqual(listed(["read"]), [
+    "GET /accounts/settings", "GET /publisher-settings", "POST /accounts/settings/plan", "POST /accounts/webhook-mode/plan",
+  ]);
+  assert.deepEqual(listed(["destructive"]), ["DELETE /capacity/scopes"]);
+  for (const scopes of [["write"], ["read", "write", "sensitive"], ["write", "destructive", "sensitive"]] as BridgeConfig["scopes"][])
+    assert.equal(listed(scopes).some((name) => name.startsWith("PUT ")), false, `${scopes.join(",")} must not discover the changing routes`);
+  const full = [...API_OPERATION_SCOPES] as BridgeConfig["scopes"];
+  assert.deepEqual(listed(full).filter((name) => name.startsWith("PUT ")), [
+    "PUT /accounts/provider-writes", "PUT /accounts/settings", "PUT /accounts/webhook-mode", "PUT /publisher-settings",
+  ]);
+  const calls: { method: string; search: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: full }, async (input, init) => {
+    calls.push({ method: init!.method!, search: new URL(String(input)).search, body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (method: string, suffix: string) => {
+    const value = [...createOperations(providerDocument, full).values()].find((item) => item.method === method && item.path === `${fleetBase}${suffix}`);
+    assert.ok(value);
+    return value;
+  };
+  const accountId = "0f6a4a5e-0b7e-4b8e-9a43-1b1f2c5a7d10";
+  const planHash = "a".repeat(64);
+  const changes = [{ group: "tracking", item: "open", field: "enabled", value: true }];
+  assert.equal((await bridge.invoke(find("GET", "/accounts/settings"), { query: { accountId } })).status, 200);
+  assert.equal((await bridge.invoke(find("POST", "/accounts/settings/plan"), { body: { accountId, changes } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/accounts/provider-writes"), { body: { accountId, enabled: true, confirm: true } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/accounts/settings"), { body: { accountId, changes, confirm: true, planHash } })).status, 200);
+  assert.equal((await bridge.invoke(find("POST", "/accounts/webhook-mode/plan"), { body: { accountId, mode: "automatic" } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/accounts/webhook-mode"), { body: { accountId, mode: "automatic", confirm: true, planHash } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/publisher-settings"), { body: { managerProviderWrites: false, confirm: true } })).status, 200);
+  assert.equal((await bridge.invoke(find("DELETE", "/capacity/scopes"), { query: { accountId, scopeKind: "account" } })).status, 200);
+  assert.equal(new URLSearchParams(calls[0]!.search).get("workspaceId"), workspaceId);
+  assert.deepEqual(calls[3]!.body, { accountId, changes, confirm: true, planHash, workspaceId });
+  assert.deepEqual(calls[6]!.body, { managerProviderWrites: false, confirm: true, workspaceId });
+  assert.equal(calls[7]!.method, "DELETE");
+  assert.equal(new URLSearchParams(calls[7]!.search).get("scopeKind"), "account");
+  await assert.rejects(bridge.invoke(find("PUT", "/accounts/provider-writes"), { body: { accountId, enabled: true } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/accounts/provider-writes"), { body: { accountId, enabled: true, confirm: false } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/accounts/settings"), { body: { accountId, changes, confirm: true, planHash: "short" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/accounts/webhook-mode"), { body: { accountId, mode: "both", confirm: true, planHash } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/publisher-settings"), { body: { managerProviderWrites: false, confirm: true, workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  const partial = new ApiBridge({ ...config, scopes: ["read", "write", "sensitive"] }, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(partial.invoke(find("PUT", "/accounts/provider-writes"), { body: { accountId, enabled: true, confirm: true } }), /not granted/);
+  assert.equal(calls.length, 8);
 });

@@ -71,6 +71,15 @@ export const NEWSLETTER_WEBHOOK_EVENTS = [
   "group_resubscribe",
 ] as const;
 
+export function sendgridCallbackUrl(
+  callbackBaseUrl: string | null,
+  connectionId: string,
+): string | null {
+  return callbackBaseUrl
+    ? `${callbackBaseUrl}/api/public/webhooks/sendgrid/connections/${connectionId}`
+    : null;
+}
+
 // Endpoint contracts: Twilio SendGrid API reference, subusers-api, api-keys,
 // domain-authentication, webhooks, ip-address and ip-pools (2026-11).
 // Never return Axios errors: they include the Authorization header and body.

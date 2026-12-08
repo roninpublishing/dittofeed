@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { AnyPgColumn, boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
-import type { EspSelection } from "isomorphic-lib/src/publications";
+import type { ClickTrackingMode, EspSelection } from "isomorphic-lib/src/publications";
 import { broadcast, journey, subscriptionGroup, workspace } from "./schema";
 
 export type NewsletterCiphertext = { iv: string; encryptedData: string; authTag: string };
@@ -10,9 +10,12 @@ export type AttemptCharge = { scopeKind: "ip" | SendingScopeKind; scopeKey: stri
 export type TruckOperatorState = "active" | "paused" | "draining" | "retired";
 export type TruckScopeKind = "account" | "domain" | "pool" | "ip";
 export type TruckCircuitState = "ok" | "degraded" | "open" | "half_open" | "suspended";
-export type TruckReadiness = { ready: boolean; findings: string[]; source?: string };
+export type TruckReadiness = { ready: boolean; findings: string[]; warnings?: string[]; source?: string };
 export type EspProvider = "SendGrid" | "Telnyx";
 export type AccountProviderConfig = { sandboxMode?: boolean };
+export type WebhookMode = "manual" | "automatic";
+export type ProviderWritesSource = "operator" | "webhook_mode" | "legacy";
+export type WebhookSyncState = { state: "ok" | "failed"; at: string; code?: string; actions?: number };
 export type BreakerOverrides = Partial<{ faultThreshold: number; faultWindowSeconds: number; cooldownSeconds: number; maxCooldownSeconds: number; readinessTtlSeconds: number; shortDeferSeconds: number; refusalDeferSeconds: number }>;
 const createdAt = () => timestamp({ withTimezone: true, mode: "date" }).defaultNow().notNull();
 const updatedAt = () => createdAt().$onUpdate(() => new Date());
@@ -26,6 +29,8 @@ export const publisher = pgTable("Publisher", {
   fairnessEnabled: boolean().default(false).notNull(),
   fairnessShare: integer().default(100).notNull(),
   fairnessPriority: integer().default(50).notNull(),
+  managerProviderWrites: boolean().default(true).notNull(),
+  clickTracking: text().$type<ClickTrackingMode>(),
 });
 
 export const newsletter = pgTable("Newsletter", {
@@ -41,6 +46,7 @@ export const newsletter = pgTable("Newsletter", {
   fairnessEnabled: boolean(),
   fairnessShare: integer(),
   fairnessPriority: integer(),
+  clickTracking: text().$type<ClickTrackingMode>(),
 }, (t) => [unique().on(t.publisherId, t.slug), unique().on(t.publisherId, t.workspaceId)]);
 
 export type TrackingDnsRecord = { type: "CNAME" | "TXT"; name: string; value: string };
@@ -87,10 +93,33 @@ export const publisherSendgridAccount = pgTable("PublisherSendgridAccount", {
   stateChangedBy: text(),
   pausedByFleet: boolean().default(false).notNull(),
   providerConfig: jsonb().$type<AccountProviderConfig>().default({}).notNull(),
+  webhookMode: text().$type<WebhookMode>().default("manual").notNull(),
+  webhookModeChangedAt: timestamp({ withTimezone: true, mode: "date" }),
+  webhookModeChangedBy: text(),
+  providerWritesSource: text().$type<ProviderWritesSource>(),
+  webhookSync: jsonb().$type<WebhookSyncState>(),
   updatedAt: updatedAt(),
 }, (t) => [
   check("PublisherSendgridAccount_operatorState_check", sql`${t.operatorState} in ('active', 'paused', 'draining', 'retired')`),
   check("PublisherSendgridAccount_provider_check", sql`${t.provider} in ('SendGrid', 'Telnyx')`),
+  check("PublisherSendgridAccount_webhookMode_check", sql`${t.webhookMode} in ('manual', 'automatic')`),
+  check("PublisherSendgridAccount_writesSource_check", sql`${t.providerWritesSource} is null or ${t.providerWritesSource} in ('operator', 'webhook_mode', 'legacy')`),
+  check("PublisherSendgridAccount_writesSource_enabled_check", sql`${t.allowProviderWrites} or ${t.providerWritesSource} is null`),
+  check("PublisherSendgridAccount_automatic_writes_check", sql`${t.webhookMode} = 'manual' or ${t.allowProviderWrites}`),
+]);
+
+export const providerWebhookRegistration = pgTable("ProviderWebhookRegistration", {
+  id: uuid().primaryKey().defaultRandom(),
+  accountId: uuid().notNull().references(() => publisherSendgridAccount.id, { onDelete: "cascade" }),
+  providerObjectId: text().notNull(),
+  scopeKey: text().default("").notNull(),
+  events: jsonb().$type<string[]>().default([]).notNull(),
+  createdBy: text().$type<"df">().default("df").notNull(),
+  createdAt: createdAt(),
+  lastSeenAt: timestamp({ withTimezone: true, mode: "date" }),
+}, (t) => [
+  uniqueIndex("ProviderWebhookRegistration_object_unique").on(t.accountId, t.providerObjectId),
+  check("ProviderWebhookRegistration_createdBy_check", sql`${t.createdBy} in ('df')`),
 ]);
 
 export const sendingTruckHealth = pgTable("SendingTruckHealth", {

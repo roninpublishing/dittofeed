@@ -3,6 +3,7 @@ import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   newsletterSendAttempt,
+  ProviderWritesSource,
   publisherSendgridAccount,
   sendingConnection,
   sendingIp,
@@ -12,6 +13,8 @@ import {
   sendingTruckHealth,
   TruckCircuitState,
   TruckOperatorState,
+  WebhookMode,
+  WebhookSyncState,
 } from "../db/publisherSchema";
 import { NewsletterInfrastructureError } from "../newsletterSendgrid";
 import { recordPublisherAudit } from "../publisherAudit";
@@ -193,10 +196,15 @@ export interface FleetTruck {
   stateChangedAt: Date | null;
   stateChangedBy: string | null;
   pausedByFleet: boolean;
+  webhookMode: WebhookMode;
+  allowProviderWrites: boolean;
+  providerWritesSource: ProviderWritesSource | null;
+  webhookSync: WebhookSyncState | null;
   readiness: {
     ready: boolean | null;
     fresh: boolean;
     findings: string[];
+    warnings: string[];
     inspectedAt: Date | null;
   };
   health: FleetScopeHealth;
@@ -388,10 +396,15 @@ export async function getFleet(publisherId: string, now: Date = new Date()) {
       stateChangedAt: account.stateChangedAt,
       stateChangedBy: account.stateChangedBy,
       pausedByFleet: account.pausedByFleet,
+      webhookMode: account.webhookMode,
+      allowProviderWrites: account.allowProviderWrites,
+      providerWritesSource: account.providerWritesSource,
+      webhookSync: account.webhookSync,
       readiness: {
         ready: own?.readiness ? own.readiness.ready : null,
         fresh: readiness.ok || readiness.reason !== "readiness_stale",
         findings: own?.readiness?.findings ?? [],
+        warnings: own?.readiness?.warnings ?? [],
         inspectedAt: own?.lastInspectedAt ?? null,
       },
       health: own

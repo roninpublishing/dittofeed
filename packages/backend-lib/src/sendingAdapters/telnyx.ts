@@ -8,6 +8,12 @@ import { telnyxInbound } from "./telnyxInbound";
 import { inspectTelnyxTruck } from "./telnyxInspect";
 import { field, list, text } from "./telnyxJson";
 import {
+  applyTelnyxWebhook,
+  planTelnyxWebhooks,
+  readTelnyxSettings,
+  writeTelnyxSetting,
+} from "./telnyxSettings";
+import {
   NeutralAddress,
   NeutralEnvelope,
   ReconcileResult,
@@ -114,7 +120,10 @@ export function telnyxBody(
         }
       : {}),
     metadata,
-    tracking_settings: { open_tracking: false, click_tracking: false },
+    tracking_settings: {
+      open_tracking: false,
+      click_tracking: envelope.clickTracking === "provider",
+    },
     sandbox_mode: ctx.sandbox,
   };
 }
@@ -411,15 +420,18 @@ export const telnyxAdapter: SendingAdapter<TelnyxRequest> = {
   settings: {
     groups: [
       { key: "tracking", risk: "account_wide" },
-      { key: "domains_dns", risk: "deliverability" },
+      { key: "domains", risk: "domain_level" },
       { key: "webhooks", risk: "delivery" },
-      { key: "dmarc_inbound", risk: "domain_level" },
     ],
+    read: readTelnyxSettings,
+    write: writeTelnyxSetting,
+    webhooks: { plan: planTelnyxWebhooks, apply: applyTelnyxWebhook },
   },
   inspect: (truck) =>
-    inspectTelnyxTruck(truck).then(({ ready, findings }) => ({
+    inspectTelnyxTruck(truck).then(({ ready, findings, warnings }) => ({
       ready,
       findings,
+      ...(warnings.length ? { warnings } : {}),
       source: "telnyx",
     })),
 };

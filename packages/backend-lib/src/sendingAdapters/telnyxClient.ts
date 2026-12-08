@@ -23,7 +23,7 @@ function headerValue(headers: unknown, name: string): string | undefined {
 // provider request, never throws on an HTTP status
 export async function telnyxRequest(input: {
   apiKey: string;
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PATCH";
   path: string;
   params?: Record<string, string | number>;
   body?: string;

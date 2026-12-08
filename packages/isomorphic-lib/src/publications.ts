@@ -257,6 +257,53 @@ export const CapacityScopePolicyRequest = Type.Object({
   warmupStartedAt: Type.Optional(Type.Union([Type.Null(), Type.String({ format: "date-time" })])),
   warmupSchedule: Type.Optional(Type.Array(Type.Object({ afterDays: Type.Integer({ minimum: 0 }), hourlyLimit: Type.Integer({ minimum: 1 }), dailyLimit: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }), { maxItems: 366 })),
 }, { additionalProperties: false });
+export const CapacityScopeDeleteQuery = Type.Object({
+  workspaceId: Id,
+  accountId: Id,
+  scopeKind: Type.Union([Type.Literal("account"), Type.Literal("domain")]),
+  scopeKey: Type.Optional(Type.String({ minLength: 1, maxLength: 253 })),
+}, { additionalProperties: false });
+// provider settings, gated provider writes, webhook mode
+export const ProviderSettingsQuery = Type.Object({ workspaceId: Id, accountId: Id }, { additionalProperties: false });
+export const ProviderSettingChange = Type.Object({
+  group: Type.String({ minLength: 1, maxLength: 64 }),
+  item: Type.String({ minLength: 1, maxLength: 128 }),
+  field: Type.String({ minLength: 1, maxLength: 64 }),
+  value: Type.Boolean(),
+}, { additionalProperties: false });
+export const ProviderSettingsPlanRequest = Type.Object({
+  workspaceId: Id,
+  accountId: Id,
+  changes: Type.Array(ProviderSettingChange, { minItems: 1, maxItems: 50 }),
+}, { additionalProperties: false });
+export const ProviderSettingsApplyRequest = Type.Object({
+  workspaceId: Id,
+  accountId: Id,
+  changes: Type.Array(ProviderSettingChange, { minItems: 1, maxItems: 50 }),
+  confirm: Type.Literal(true),
+  planHash: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+}, { additionalProperties: false });
+export const ProviderWritesRequest = Type.Object({
+  workspaceId: Id,
+  accountId: Id,
+  enabled: Type.Boolean(),
+  confirm: Type.Literal(true),
+}, { additionalProperties: false });
+export const WebhookModeValue = Type.Union([Type.Literal("manual"), Type.Literal("automatic")]);
+export const WebhookModePlanRequest = Type.Object({ workspaceId: Id, accountId: Id, mode: WebhookModeValue }, { additionalProperties: false });
+export const WebhookModeRequest = Type.Object({
+  workspaceId: Id,
+  accountId: Id,
+  mode: WebhookModeValue,
+  confirm: Type.Literal(true),
+  planHash: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+}, { additionalProperties: false });
+export const PublisherSettingsQuery = PublisherQuery;
+export const PublisherSettingsRequest = Type.Object({
+  workspaceId: Id,
+  managerProviderWrites: Type.Boolean(),
+  confirm: Type.Literal(true),
+}, { additionalProperties: false });
 export const SendingOptionsQuery = PublisherQuery;
 export const DeliveryHealthQuery = Type.Object({ workspaceId: Id, accountId: Type.Optional(Id) }, { additionalProperties: false });
 export const SendgridDomainRequest = Type.Object({
@@ -355,6 +402,15 @@ export const HeldMailboxSettingsRequest = Type.Object({
   workspaceId: Id, newsletterId: Type.Optional(Id),
   mode: Type.Union([HeldMailboxMode, Type.Null()]),
   afterHours: Type.Union([HeldMailboxHours, Type.Null()]),
+}, { additionalProperties: false });
+
+// click tracking
+export const CLICK_TRACKING_MODES = ["off", "provider"] as const;
+export type ClickTrackingMode = (typeof CLICK_TRACKING_MODES)[number];
+export const ClickTrackingModeSchema = Type.Union(CLICK_TRACKING_MODES.map((mode) => Type.Literal(mode)));
+export const ClickTrackingSettingsRequest = Type.Object({
+  workspaceId: Id, newsletterId: Type.Optional(Id),
+  mode: Type.Union([ClickTrackingModeSchema, Type.Null()]),
 }, { additionalProperties: false });
 
 // publisher history

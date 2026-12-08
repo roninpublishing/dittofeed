@@ -213,6 +213,7 @@ describe("telnyx classification", () => {
     ["email.queued", true],
     ["email.sent", true],
     ["email.delivered", true],
+    ["email.clicked", true],
     ["email.failed", false],
     ["email.sandbox", false],
   ])("%s confirms acceptance: %s", (type, accepts) => {
@@ -305,17 +306,35 @@ describe("telnyx normalization", () => {
     ["email.failed", InternalEventType.EmailDropped],
     ["email.cancelled", InternalEventType.EmailDropped],
     ["email.daily_limit_exceeded", InternalEventType.EmailDropped],
+    ["email.clicked", InternalEventType.EmailClicked],
   ])("maps %s", (type, name) => {
     expect(normalize(event(type))?.event).toBe(name);
   });
 
+  it("carries the clicked url and time on a click", () => {
+    const raw = event("email.clicked", { url: "https://example.com/story" });
+    expect(telnyxInbound.classify(raw)).toMatchObject({
+      negative: null,
+      suppression: null,
+      acceptsSend: true,
+    });
+    expect(normalize(raw)).toMatchObject({
+      event: InternalEventType.EmailClicked,
+      messageId: (raw.data as { id: string }).id,
+      properties: {
+        url: "https://example.com/story",
+        clickedAt: "2026-12-02T10:00:00.000Z",
+        engagementClassification: "observed_unqualified",
+      },
+    });
+  });
+
   it.each([
     "email.opened",
-    "email.clicked",
     "email.deferred",
     "email.sandbox",
     "email.unsubscribed",
-  ])("keeps %s raw only, never a native open or click", (type) => {
+  ])("keeps %s raw only, never a native open", (type) => {
     expect(normalize(event(type))).toBeNull();
   });
 

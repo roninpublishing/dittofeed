@@ -1,4 +1,5 @@
 import { MailDataRequired } from "@sendgrid/mail";
+import type { ClickTrackingMode } from "isomorphic-lib/src/publications";
 
 import { verifyTimestampedSignature } from "../crypto";
 // eslint-disable-next-line import/no-cycle
@@ -8,6 +9,12 @@ import { inspectConnectionReadiness } from "../newsletterInfrastructure";
 import { EmailProviderType } from "../types";
 import { ipCapacityScope } from "./ipCapacity";
 import { sendgridInbound } from "./sendgridInbound";
+import {
+  applySendgridWebhook,
+  planSendgridWebhooks,
+  readSendgridSettings,
+  writeSendgridSetting,
+} from "./sendgridSettings";
 import {
   SendgridRequest,
   SendingAdapter,
@@ -64,6 +71,25 @@ function verifyWebhookSignature(input: WebhookSignatureInput): boolean {
   });
 }
 
+// per send tracking
+export function perSendTracking(
+  clickTracking: ClickTrackingMode | undefined,
+): NonNullable<MailDataRequired["trackingSettings"]> {
+  return {
+    ...(clickTracking
+      ? {
+          clickTracking: {
+            enable: clickTracking === "provider",
+            enableText: false,
+          },
+        }
+      : {}),
+    openTracking: { enable: false },
+    subscriptionTracking: { enable: false },
+    ganalytics: { enable: false },
+  };
+}
+
 export const sendgridAdapter: SendingAdapter<SendgridRequest> = {
   kind: "SendGrid",
   eventProvider: EmailProviderType.SendGrid,
@@ -82,7 +108,10 @@ export const sendgridAdapter: SendingAdapter<SendgridRequest> = {
     if (envelope.legacy) {
       return {
         provider: "SendGrid",
-        mailData: envelope.legacy.mailData,
+        mailData: {
+          ...envelope.legacy.mailData,
+          trackingSettings: perSendTracking(undefined),
+        },
         region: envelope.legacy.region,
       };
     }
@@ -100,6 +129,7 @@ export const sendgridAdapter: SendingAdapter<SendgridRequest> = {
         : {}),
       customArgs: { ...envelope.tags, newsletterSendId: ctx.sendId },
       headers: { ...headers, "X-Message-ID": ctx.sendId },
+      trackingSettings: perSendTracking(envelope.clickTracking),
     };
     return { provider: "SendGrid", mailData, region: ctx.region };
   },
@@ -143,10 +173,14 @@ export const sendgridAdapter: SendingAdapter<SendgridRequest> = {
     groups: [
       { key: "domain_authentication", risk: "existing" },
       { key: "sender_identities", risk: "existing" },
-      { key: "event_webhook", risk: "existing" },
+      { key: "tracking", risk: "account_wide" },
+      { key: "event_webhook", risk: "delivery" },
       { key: "pool_bindings", risk: "existing" },
       { key: "ip_reassignment", risk: "existing" },
     ],
+    read: readSendgridSettings,
+    write: writeSendgridSetting,
+    webhooks: { plan: planSendgridWebhooks, apply: applySendgridWebhook },
   },
   inspect: ({ account, connection }) =>
     inspectConnectionReadiness({

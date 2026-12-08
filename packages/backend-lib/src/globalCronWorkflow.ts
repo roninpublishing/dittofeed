@@ -27,6 +27,7 @@ const {
   drainNewsletterWebhookReceipts,
   drainPublicationAutomations,
   refreshTruckHealth,
+  reconcileProviderWebhooks,
 } = proxyActivities<typeof activities>({
   startToCloseTimeout: "5 minutes",
   scheduleToCloseTimeout: "15 minutes",
@@ -64,6 +65,11 @@ export async function globalCronWorkflow() {
     );
     if (patched("fleet-health-refresh-v1")) {
       await run("refreshTruckHealth", () => refreshTruckHealth());
+    }
+    if (patched("provider-webhook-sync-v1")) {
+      await run("reconcileProviderWebhooks", () =>
+        reconcileProviderWebhooks(),
+      );
     }
     await run("drainNewsletterSends", () => drainNewsletterSends());
   }

@@ -8,6 +8,7 @@ import {
 } from "backend-lib/src/db/publisherSchema";
 import { workspace } from "backend-lib/src/db/schema";
 import { createPublisher } from "backend-lib/src/newsletters";
+import { putScopePolicy } from "backend-lib/src/routing/scopes";
 import { randomUUID } from "crypto";
 import { inArray } from "drizzle-orm";
 import fastify, { FastifyInstance } from "fastify";
@@ -327,6 +328,123 @@ describe("capacity scope routes", () => {
       });
       const writer = await key(["write"]);
       expect((await put(writer)).statusCode).toBe(status);
+    },
+  );
+
+  const remove = (apiKey: string, query = "scopeKind=account") =>
+    app.inject({
+      method: "DELETE",
+      url: `${base}?workspaceId=${publisherId}&accountId=${accountIds[0] ?? ""}&${query}`,
+      headers: headers(apiKey),
+    });
+
+  it("deletes a policy only with the destructive grant, audits it and returns the scope to no limit", async () => {
+    const writer = await key(["write"]);
+    const reader = await key(["read"]);
+    expect((await put(writer)).statusCode).toBe(200);
+    expect(
+      (await put(writer, { scopeKind: "domain", scopeKey: "example.com" }))
+        .statusCode,
+    ).toBe(200);
+    const insufficient: Scope[][] = [
+      ["write"],
+      ["read"],
+      ["sensitive"],
+      ["read", "write", "sensitive"],
+    ];
+    const refused = await Promise.all(
+      insufficient.map(async (scopes) => remove(await key(scopes))),
+    );
+    expect(refused.map((result) => result.statusCode)).toEqual([
+      403, 403, 403, 403,
+    ]);
+    expect(await rows(reader)).toHaveLength(2);
+
+    const destroyer = await key(["destructive"]);
+    const deleted = await remove(destroyer);
+    expect(deleted.statusCode).toBe(200);
+    expect(deleted.json<{ data: unknown }>().data).toEqual({
+      accountId: accountIds[0],
+      scopeKind: "account",
+      scopeKey: "",
+      deleted: true,
+    });
+    expect((await rows(reader)).map((row) => row.scopeKind)).toEqual([
+      "domain",
+    ]);
+    const again = await remove(destroyer);
+    expect(again.statusCode).toBe(404);
+    expect(again.json<{ code: string }>().code).toBe("scope_policy_not_found");
+    expect(
+      (await remove(destroyer, "scopeKind=domain&scopeKey=Example.com."))
+        .statusCode,
+    ).toBe(200);
+    expect(await rows(reader)).toEqual([]);
+    expect(
+      (await remove(destroyer, "scopeKind=account&scopeKey=example.com"))
+        .statusCode,
+    ).toBe(400);
+    expect((await remove(destroyer, "scopeKind=pool")).statusCode).toBe(400);
+    const foreign = await createPublisher({
+      name: `foreign-capacity-${randomUUID()}`,
+    });
+    workspaceIds.push(foreign.id);
+    expect(
+      (await remove(await key(["destructive"], foreign.id))).statusCode,
+    ).toBe(401);
+
+    const history = await app.inject({
+      method: "GET",
+      url: `/api/admin/publications/history?workspaceId=${publisherId}&action=capacity.scope_policy_delete`,
+      headers: headers(reader),
+    });
+    const { items } = history.json<{
+      data: { items: { action: string; actor: string; next: unknown }[] };
+    }>().data;
+    expect(items).toHaveLength(2);
+    expect(
+      items.every(
+        (item) => item.actor.startsWith("api-key:") && item.next === null,
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["Viewer", 403],
+    ["Author", 403],
+    ["WorkspaceManager", 200],
+    ["Admin", 200],
+  ] as const)(
+    "applies the %s browser role to policy deletes made with a destructive key",
+    async (role, status) => {
+      await putScopePolicy({
+        publisherId,
+        accountId: accountIds[0]!,
+        scopeKind: "account",
+        hourlyLimit: 5,
+        dailyLimit: 50,
+        actor: "test",
+      });
+      app.addHook("onRequest", (request, _reply, done) => {
+        request.requestContext.set("member", {
+          id: randomUUID(),
+          email: "role@example.test",
+          createdAt: new Date().toISOString(),
+          emailVerified: true,
+        });
+        request.requestContext.set("memberRoles", [
+          {
+            workspaceId: publisherId,
+            workspaceMemberId: randomUUID(),
+            workspaceName: "Capacity workspace",
+            role,
+          },
+        ]);
+        done();
+      });
+      expect((await remove(await key(["destructive"]))).statusCode).toBe(
+        status,
+      );
     },
   );
 });

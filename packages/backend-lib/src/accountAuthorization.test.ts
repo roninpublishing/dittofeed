@@ -176,18 +176,43 @@ describe("Google browser authorization boundaries", () => {
         "/api/publications/infrastructure/capacity/scopes",
       ),
     ).toBe(RoleEnum.Viewer);
+    for (const [method, path] of [
+      ["PUT", "/api/publications/infrastructure/accounts/settings"],
+      ["PUT", "/api/publications/infrastructure/accounts/provider-writes"],
+      ["PUT", "/api/publications/infrastructure/accounts/webhook-mode"],
+      ["POST", "/api/publications/infrastructure/accounts/settings/plan"],
+      ["POST", "/api/publications/infrastructure/accounts/webhook-mode/plan"],
+      ["DELETE", "/api/publications/infrastructure/capacity/scopes"],
+    ] as const)
+      expect(requiredGoogleApiRole(method, path)).toBe(
+        RoleEnum.WorkspaceManager,
+      );
+    // the manager permission is an Admin action
+    expect(
+      requiredGoogleApiRole(
+        "PUT",
+        "/api/publications/infrastructure/publisher-settings",
+      ),
+    ).toBe(RoleEnum.Admin);
+    for (const path of [
+      "/api/publications/infrastructure/publisher-settings",
+      "/api/publications/infrastructure/accounts/settings",
+    ])
+      expect(requiredGoogleApiRole("GET", path)).toBe(RoleEnum.Viewer);
   });
 
   it("lets Viewers read held mailboxes while requiring a manager to release, suppress or configure them", () => {
     for (const path of [
       "/api/publications/held-mailboxes",
       "/api/publications/held-mailboxes/settings",
+      "/api/publications/click-tracking/settings",
     ])
       expect(requiredGoogleApiRole("GET", path)).toBe(RoleEnum.Viewer);
     for (const [method, path] of [
       ["POST", "/api/publications/held-mailboxes/release"],
       ["POST", "/api/publications/held-mailboxes/suppress"],
       ["PUT", "/api/publications/held-mailboxes/settings"],
+      ["PUT", "/api/publications/click-tracking/settings"],
     ] as const)
       expect(requiredGoogleApiRole(method, path)).toBe(
         RoleEnum.WorkspaceManager,

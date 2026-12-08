@@ -58,6 +58,7 @@ describe("machine API operation policy", () => {
     ["POST", "/publications/held-mailboxes/release"],
     ["POST", "/publications/held-mailboxes/suppress"],
     ["PUT", "/publications/held-mailboxes/settings"],
+    ["PUT", "/publications/click-tracking/settings"],
   ])("requires an explicit destructive grant for %s %s", (method, path) => {
     expect(classifyApiOperation(method, `/api/admin${path}`)).toBe(
       "destructive",
@@ -70,6 +71,7 @@ describe("machine API operation policy", () => {
   it.each([
     "/api/publications/held-mailboxes",
     "/api/publications/held-mailboxes/settings",
+    "/api/publications/click-tracking/settings",
   ])("keeps held mailbox reads on the read grant at %s", (path) => {
     expect(requiredApiScopes("GET", path)).toEqual(["read"]);
     expect(requiredApiScopes("GET", `/api/admin${path.slice(4)}`)).toEqual([
@@ -106,6 +108,53 @@ describe("machine API operation policy", () => {
       }
     },
   );
+
+  it.each([
+    ["PUT", "/api/publications/infrastructure/accounts/settings"],
+    ["PUT", "/api/publications/infrastructure/accounts/provider-writes"],
+    ["PUT", "/api/publications/infrastructure/accounts/webhook-mode"],
+    ["PUT", "/api/publications/infrastructure/publisher-settings"],
+  ] as const)(
+    "classifies %s %s as credential administration, never a plain write",
+    (method, path) => {
+      for (const root of ["/api", "/api/admin"]) {
+        const url = `${root}${path.slice(4)}`;
+        expect(classifyApiOperation(method, url)).toBe("sensitive");
+        expect(requiredApiScopes(method, url)).toEqual(API_OPERATION_SCOPES);
+      }
+    },
+  );
+
+  it.each([
+    "/api/publications/infrastructure/accounts/settings",
+    "/api/publications/infrastructure/publisher-settings",
+  ])("keeps reading %s on the read grant", (path) => {
+    for (const root of ["/api", "/api/admin"]) {
+      expect(requiredApiScopes("GET", `${root}${path.slice(4)}`)).toEqual([
+        "read",
+      ]);
+    }
+  });
+
+  it.each([
+    "/api/publications/infrastructure/accounts/settings/plan",
+    "/api/publications/infrastructure/accounts/webhook-mode/plan",
+  ])("plans through %s with the read grant only", (path) => {
+    for (const root of ["/api", "/api/admin"]) {
+      expect(classifyApiOperation("POST", `${root}${path.slice(4)}`)).toBe(
+        "read",
+      );
+    }
+  });
+
+  it("requires the destructive grant to delete a capacity policy", () => {
+    expect(
+      requiredApiScopes(
+        "DELETE",
+        "/api/admin/publications/infrastructure/capacity/scopes",
+      ),
+    ).toEqual(["destructive"]);
+  });
 
   it.each([
     "admin-keys",

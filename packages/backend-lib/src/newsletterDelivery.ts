@@ -12,6 +12,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { SourceType } from "isomorphic-lib/src/constants";
+import { CLICK_TRACKING_MODES, ClickTrackingMode } from "isomorphic-lib/src/publications";
 import { err, ok } from "neverthrow";
 import addressparser from "nodemailer/lib/addressparser";
 import { v5 as uuidv5 } from "uuid";
@@ -623,6 +624,17 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
         workspaceId: input.workspaceId,
         html: input.mailData.html as string,
       }, tx);
+      // click tracking mode
+      const clickTracking =
+        publication.clickTracking ??
+        (
+          await tx
+            .select({ clickTracking: publisher.clickTracking })
+            .from(publisher)
+            .where(eq(publisher.workspaceId, input.publisherId))
+            .limit(1)
+        )[0]?.clickTracking ??
+        null;
       const envelope: EnvelopeV2 = {
         version: 2,
         newsletterSendId: sendId,
@@ -640,6 +652,7 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
           input.subscriptionGroupId ??
           publication.subscriptionGroupId ??
           undefined,
+        ...(clickTracking ? { clickTracking } : {}),
       };
       const payload = JSON.stringify(envelope);
       const [created] = await tx
@@ -2662,6 +2675,98 @@ export async function updateHeldMailboxSettings(input: {
       mode: input.mode,
       afterHours: input.afterHours,
     };
+  });
+}
+
+export async function getClickTrackingSettings(publisherId: string) {
+  const [parent] = await db()
+    .select()
+    .from(publisher)
+    .where(eq(publisher.workspaceId, publisherId))
+    .limit(1);
+  if (!parent) throw new NewsletterDeliveryError("Publisher not found", 404);
+  const children = await db()
+    .select({
+      newsletterId: newsletter.workspaceId,
+      name: workspace.name,
+      mode: newsletter.clickTracking,
+    })
+    .from(newsletter)
+    .innerJoin(workspace, eq(workspace.id, newsletter.workspaceId))
+    .where(eq(newsletter.publisherId, publisherId))
+    .orderBy(workspace.name, newsletter.workspaceId);
+  return { mode: parent.clickTracking, newsletters: children };
+}
+
+export async function updateClickTrackingSettings(input: {
+  publisherId: string;
+  newsletterId?: string;
+  mode: ClickTrackingMode | null;
+  actor: string;
+}) {
+  if (input.mode !== null && !CLICK_TRACKING_MODES.includes(input.mode))
+    throw new NewsletterDeliveryError("Invalid click tracking mode", 400);
+  if (!input.newsletterId && input.mode === null)
+    throw new NewsletterDeliveryError(
+      "Workspace settings require a click tracking mode",
+      400,
+    );
+  return db().transaction(async (tx) => {
+    const target = input.newsletterId
+      ? await tx
+          .select({ mode: newsletter.clickTracking })
+          .from(newsletter)
+          .where(
+            and(
+              eq(newsletter.workspaceId, input.newsletterId),
+              eq(newsletter.publisherId, input.publisherId),
+            ),
+          )
+          .for("update")
+      : await tx
+          .select({ mode: publisher.clickTracking })
+          .from(publisher)
+          .where(eq(publisher.workspaceId, input.publisherId))
+          .for("update");
+    const [previous] = target;
+    if (!previous)
+      throw new NewsletterDeliveryError(
+        input.newsletterId ? "Newsletter not found" : "Publisher not found",
+        404,
+      );
+    if (input.newsletterId)
+      await tx
+        .update(newsletter)
+        .set({ clickTracking: input.mode })
+        .where(eq(newsletter.workspaceId, input.newsletterId));
+    else
+      await tx
+        .update(publisher)
+        .set({ clickTracking: input.mode })
+        .where(eq(publisher.workspaceId, input.publisherId));
+    await recordPublisherAudit(tx, {
+      publisherId: input.publisherId,
+      newsletterId: input.newsletterId ?? null,
+      actor: input.actor,
+      action: "click_tracking.settings",
+      targetType: input.newsletterId
+        ? "newsletter_click_tracking_settings"
+        : "publisher_click_tracking_settings",
+      targetId: input.newsletterId ?? input.publisherId,
+      previous,
+      next: { mode: input.mode },
+    });
+    logger().info(
+      {
+        publisherId: input.publisherId,
+        newsletterId: input.newsletterId ?? null,
+        actor: input.actor,
+        previous,
+        next: { mode: input.mode },
+      },
+      "Click tracking settings changed",
+    );
+    return { newsletterId: input.newsletterId ?? null, mode: input.mode };
   });
 }
 

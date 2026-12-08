@@ -22,6 +22,7 @@ import * as infrastructure from "../newsletterInfrastructure";
 import { decrypt, encrypt } from "../secrets";
 import { ChannelType, EmailProviderType, InternalEventType } from "../types";
 import { createWorkspace } from "../workspaces";
+import { perSendTracking } from "./sendgrid";
 import { EnvelopeV1, EnvelopeV2 } from "./types";
 
 describe("stored newsletter envelopes", () => {
@@ -336,7 +337,10 @@ describe("stored newsletter envelopes", () => {
     expect(provider).toHaveBeenCalledWith({
       apiKey: "restricted-key-envelope",
       region: "global",
-      mailData: JSON.parse(payload).mailData,
+      mailData: {
+        ...JSON.parse(payload).mailData,
+        trackingSettings: perSendTracking(undefined),
+      },
     });
     const sent = await sendRow(sendId);
     expect(sent.state).toBe("accepted");

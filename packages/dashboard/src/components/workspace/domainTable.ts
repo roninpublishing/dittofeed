@@ -11,6 +11,7 @@ import {
   ScopePolicy,
 } from "./capacityScopesState";
 import { domainDeliverySummary } from "./deliveryMetrics";
+import { domainDmarcLabel } from "./providerSettingsState";
 
 export interface DomainTableRow {
   id: string;
@@ -23,6 +24,7 @@ export interface DomainTableRow {
   use: string;
   metrics?: RecordValue;
   capacity: { label: string; value: number | null } | null;
+  dmarc: string;
 }
 export type DomainSortKey =
   | "hostname"
@@ -83,6 +85,7 @@ export function buildDomainTableRows(
         domain.kind === "sending"
           ? domainCapacity(capacityScopes, domain.ownerId, domain.hostname)
           : null,
+      dmarc: domainDmarcLabel(domain),
     };
   });
   for (const cohort of rows(health?.domains)) {
@@ -104,6 +107,7 @@ export function buildDomainTableRows(
       use: "—",
       metrics: cohort,
       capacity: null,
+      dmarc: "",
     });
   }
   return result;

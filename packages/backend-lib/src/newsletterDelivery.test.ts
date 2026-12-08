@@ -31,6 +31,7 @@ import {
   drainNewsletterWebhookReceipts,
   getNewsletterEmailContext,
   getNewsletterSendStatusByMessageId,
+  getClickTrackingSettings,
   getHeldMailboxSettings,
   getNewsletterDeliveryHealth,
   listHeldMailboxes,
@@ -41,6 +42,7 @@ import {
   releaseHeldMailbox,
   sendNewsletterEmail,
   suppressHeldMailbox,
+  updateClickTrackingSettings,
   updateHeldMailboxSettings,
   upsertPublisherSuppression,
   verifyNewsletterWebhookSignature,
@@ -2491,6 +2493,76 @@ describe("durable newsletter sends and signed inbox", () => {
         ).rejects.toMatchObject({ statusCode: 400 });
         await db().delete(workspace).where(eq(workspace.id, otherPublisher));
       });
+    });
+  });
+  describe("click tracking", () => {
+    const actor = "member:operator";
+    const configure = (mode: "off" | "provider" | null, newsletterId?: string) =>
+      updateClickTrackingSettings({ publisherId, newsletterId, mode, actor });
+    const storedMode = async () => {
+      const queued = await enqueue();
+      const row = await sendRow(queued.sendId);
+      const envelope: { clickTracking?: string } = JSON.parse(
+        decrypt(row.encryptedPayload!)!,
+      );
+      return envelope.clickTracking;
+    };
+
+    it("leaves legacy publishers on the account default and stores the effective mode per email", async () => {
+      expect(await getClickTrackingSettings(publisherId)).toMatchObject({
+        mode: null,
+        newsletters: [{ mode: null }, { mode: null }],
+      });
+      expect(await storedMode()).toBeUndefined();
+      await configure("provider");
+      expect(await storedMode()).toBe("provider");
+      await configure("off", newsletterIds[0]);
+      expect(await storedMode()).toBe("off");
+      await configure(null, newsletterIds[0]);
+      expect(await storedMode()).toBe("provider");
+    });
+
+    it("validates the mode and never returns the workspace to the account default", async () => {
+      await expect(configure(null)).rejects.toMatchObject({ statusCode: 400 });
+      await expect(
+        configure("bogus" as "off"),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      await expect(
+        configure("off", randomUUID()),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      await expect(configure(null, newsletterIds[0])).resolves.toMatchObject({
+        mode: null,
+      });
+      await configure("off");
+      expect(await getClickTrackingSettings(publisherId)).toMatchObject({
+        mode: "off",
+      });
+    });
+
+    it("records workspace and newsletter changes in the history", async () => {
+      await configure("provider");
+      await configure("off", newsletterIds[1]);
+      const { items } = await listPublisherAudit(publisherId, {
+        action: "click_tracking",
+      });
+      expect(items).toHaveLength(2);
+      expect(items).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          actor,
+          action: "click_tracking.settings",
+          targetType: "newsletter_click_tracking_settings",
+          targetId: newsletterIds[1],
+          previous: { mode: null },
+          next: { mode: "off" },
+        }),
+        expect.objectContaining({
+          action: "click_tracking.settings",
+          targetType: "publisher_click_tracking_settings",
+          targetId: publisherId,
+          previous: { mode: null },
+          next: { mode: "provider" },
+        }),
+      ]));
     });
   });
   it("synchronizes native unsubscribe before a first send and protects newer explicit resubscribe from late callbacks", async () => {

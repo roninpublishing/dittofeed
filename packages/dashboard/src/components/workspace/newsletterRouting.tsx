@@ -9,6 +9,7 @@ import {
   rows,
   text,
 } from "../publications/settingsShared";
+import { ClickTrackingSettings } from "./clickTracking";
 import { HeldMailboxSettings } from "./heldMailboxes";
 import Link from "./navigation";
 import RoutingEditor from "./routingEditor";
@@ -80,6 +81,11 @@ export default function NewsletterRouting({
         onComplete={onComplete}
       />
       <HeldMailboxSettings
+        workspaceId={workspaceId}
+        apiBase={apiBase}
+        newsletterId={newsletterId}
+      />
+      <ClickTrackingSettings
         workspaceId={workspaceId}
         apiBase={apiBase}
         newsletterId={newsletterId}

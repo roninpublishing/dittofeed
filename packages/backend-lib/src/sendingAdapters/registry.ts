@@ -1,3 +1,4 @@
+import type { AccountProviderConfig } from "../db/publisherSchema";
 // eslint-disable-next-line import/no-cycle
 import { sendgridAdapter } from "./sendgrid";
 // eslint-disable-next-line import/no-cycle
@@ -35,5 +36,35 @@ export function sendingAdapterFor(kind: SendingProviderKind): SendingAdapter {
 export function replayableProviders(): SendingProviderKind[] {
   return SENDING_PROVIDERS.filter(
     (kind) => adapters()[kind].capabilities.idempotency === "key_24h",
+  );
+}
+
+export type ProviderCapabilities = SendingAdapter["capabilities"] & {
+  multiIp: boolean;
+  rawIp: boolean;
+  settingsGroups: string[];
+};
+
+// capabilities of one provider for readers
+export function providerCapabilities(
+  kind: SendingProviderKind,
+): ProviderCapabilities {
+  const adapter = sendingAdapterFor(kind);
+  return {
+    ...adapter.capabilities,
+    multiIp: adapter.capabilities.ip,
+    rawIp: false,
+    settingsGroups: adapter.settings.groups.map((group) => group.key),
+  };
+}
+
+// sandbox check
+export function isSandboxAccount(account: {
+  provider: string;
+  providerConfig: AccountProviderConfig;
+}): boolean {
+  return (
+    account.provider === "Telnyx" &&
+    account.providerConfig.sandboxMode !== false
   );
 }

@@ -86,6 +86,10 @@ import {
   setTruckState,
 } from "backend-lib/src/routing/fleet";
 import {
+  getDomainMatrix,
+  getNewsletterEligibility,
+} from "backend-lib/src/routing/matrix";
+import {
   deleteScopePolicy,
   listScopePolicies,
   putScopePolicy,
@@ -801,6 +805,40 @@ export default async function publicationsController(fastify: FastifyInstance) {
         getFleet(await publisher(request.query.workspaceId)),
       ),
   );
+  f.get(
+    "/infrastructure/domains/matrix",
+    {
+      schema: {
+        ...base,
+        description:
+          "Read the From domain by ESP account matrix: for every domain in use by a newsletter or known to an account, each account's authorization state (verified, pending, failed, missing or not applicable) from its last stored inspection with the check time, whether the account is eligible for that From and the first blocker (sandbox, paused, draining or retired, closed release gate, stale or failed readiness, open circuit or deferral, restricted Telnyx shared domain), the newsletters using the domain and read-only DMARC. One aggregated local read: no provider call.",
+        querystring: contracts.DomainMatrixQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () =>
+        getDomainMatrix(await publisher(request.query.workspaceId)),
+      ),
+  );
+  f.get(
+    "/infrastructure/routing/eligibility",
+    {
+      schema: {
+        ...base,
+        description:
+          "List the routes of a newsletter's effective routing policy that can carry its From, per From domain (observed in its sends over 90 days, or the given senderDomain), with the blocker of each route that cannot. Uses the same eligibility rules as the claim. Local reads only: no provider call.",
+        querystring: contracts.RoutingEligibilityQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...query } = request.query;
+        return getNewsletterEligibility({
+          ...query,
+          publisherId: await publisher(workspaceId),
+        });
+      }),
+  );
   f.put(
     "/infrastructure/accounts/state",
     {
@@ -1453,16 +1491,23 @@ export default async function publicationsController(fastify: FastifyInstance) {
       schema: {
         ...base,
         description:
-          "Inspect scoped historical delivery observations and conservative shared-IP admission budgets.",
+          "Inspect scoped historical delivery observations, conservative shared-IP admission budgets and account and domain capacity policies. Optional periodStart and periodEnd (ISO date-times, default the last 30 days, at most 366 days). With includeTrucks=true it adds a per ESP account and per newsletter breakdown from the attempt ledger (accepted, refused, deferred, failed over, failed, unknown) with provider outcomes attributed to the accepting account.",
         querystring: contracts.DeliveryHealthQuery,
       },
     },
     async (request, reply) =>
-      respond(reply, async () =>
-        getPublisherDeliveryHealth(
-          await publisher(request.query.workspaceId),
-          request.query.accountId,
-        ),
-      ),
+      respond(reply, async () => {
+        const { workspaceId, accountId, periodStart, periodEnd, includeTrucks } =
+          request.query;
+        return getPublisherDeliveryHealth(
+          await publisher(workspaceId),
+          accountId,
+          {
+            ...(periodStart ? { periodStart: new Date(periodStart) } : {}),
+            ...(periodEnd ? { periodEnd: new Date(periodEnd) } : {}),
+            trucks: includeTrucks === true,
+          },
+        );
+      }),
   );
 }

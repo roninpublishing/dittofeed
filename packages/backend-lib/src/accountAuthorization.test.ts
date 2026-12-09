@@ -164,6 +164,11 @@ describe("Google browser authorization boundaries", () => {
     expect(
       requiredGoogleApiRole("GET", "/api/publications/infrastructure/fleet"),
     ).toBe(RoleEnum.Viewer);
+    for (const path of [
+      "/api/publications/infrastructure/domains/matrix",
+      "/api/publications/infrastructure/routing/eligibility",
+    ])
+      expect(requiredGoogleApiRole("GET", path)).toBe(RoleEnum.Viewer);
     expect(
       requiredGoogleApiRole(
         "PUT",

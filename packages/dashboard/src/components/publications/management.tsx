@@ -27,6 +27,7 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  TableSortLabel,
   Tabs,
   TextField,
   Typography,
@@ -38,8 +39,27 @@ import { useRouter } from "next/router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAppStorePick } from "../../lib/appStore";
+import { InventorySortDirection } from "../../lib/tableSorting";
 import useWorkspaceSwitch from "../../lib/useWorkspaceSwitch";
 import { ClickTrackingSettings } from "../workspace/clickTracking";
+import {
+  buildEspRows,
+  buildLaneRows,
+  buildScopeRows,
+  DEFAULT_PERIOD_DAYS,
+  emailActivityHeading,
+  ESP_COLUMNS,
+  EspColumnKey,
+  isEspColumn,
+  LANE_COLUMNS,
+  parseCapacityScopeReports,
+  parseTruckBreakdown,
+  periodKeyPart,
+  periodParams,
+  REPORT_PERIODS,
+  sortEspRows,
+  tableData,
+} from "../workspace/espReportState";
 import { HeldMailboxes, HeldMailboxSettings } from "../workspace/heldMailboxes";
 import { PublisherHistory } from "../workspace/publisherHistory";
 import { ManagerProviderPermission } from "../workspace/providerSettings";
@@ -89,9 +109,15 @@ function optionList(value: unknown, idKey: string, labelKey: string): Option[] {
 function DataTable({
   data,
   columns,
+  sort,
 }: {
   data: unknown;
   columns: [string, string][];
+  sort?: {
+    key: string;
+    direction: InventorySortDirection;
+    onChange: (key: string) => void;
+  };
 }) {
   const items = rows(data);
   if (!items.length)
@@ -105,7 +131,22 @@ function DataTable({
         <TableHead>
           <TableRow>
             {columns.map(([key, label]) => (
-              <TableCell key={key}>{label}</TableCell>
+              <TableCell
+                key={key}
+                sortDirection={sort?.key === key ? sort.direction : false}
+              >
+                {sort ? (
+                  <TableSortLabel
+                    active={sort.key === key}
+                    direction={sort.key === key ? sort.direction : "asc"}
+                    onClick={() => sort.onChange(key)}
+                  >
+                    {label}
+                  </TableSortLabel>
+                ) : (
+                  label
+                )}
+              </TableCell>
             ))}
           </TableRow>
         </TableHead>
@@ -384,6 +425,10 @@ export default function PublicationManagement({
   const [tab, setTab] = useState(0);
   const [reportAccountId, setReportAccountId] = useState("");
   const [reportIpId, setReportIpId] = useState("");
+  const [reportPeriodDays, setReportPeriodDays] = useState(DEFAULT_PERIOD_DAYS);
+  const [espSort, setEspSort] = useState<EspColumnKey>("account");
+  const [espDirection, setEspDirection] =
+    useState<InventorySortDirection>("asc");
   const [creating, setCreating] = useState(false);
   const [openingNewsletter, setOpeningNewsletter] = useState<string | null>(
     null,
@@ -432,6 +477,10 @@ export default function PublicationManagement({
               workspaceId,
               key,
               key === "health" ? reportAccountId : "",
+              ...(key === "health" && reportPeriodDays !== DEFAULT_PERIOD_DAYS
+                ? [periodKeyPart(reportPeriodDays)]
+                : []),
+              ...(key === "health" && section === "reports" ? ["trucks"] : []),
             ],
       enabled: Boolean(publisherId) && isPublisher,
       staleTime: 15_000,
@@ -444,6 +493,12 @@ export default function PublicationManagement({
               workspaceId,
               ...(key === "health" && reportAccountId
                 ? { accountId: reportAccountId }
+                : {}),
+              ...(key === "health"
+                ? periodParams(reportPeriodDays, new Date())
+                : {}),
+              ...(key === "health" && section === "reports"
+                ? { includeTrucks: true }
                 : {}),
               ...(["suppressions", "sends"].includes(key) ? { limit: 25 } : {}),
             },
@@ -542,6 +597,14 @@ export default function PublicationManagement({
   const reportObservations = rows(record(data.health).observations).filter(
     (item) => !reportIpId || item.ipId === reportIpId,
   );
+  const espBreakdown = parseTruckBreakdown(data.health);
+  const espRows = buildEspRows(espBreakdown);
+  const laneRows = buildLaneRows(espBreakdown);
+  const scopeRows = buildScopeRows(parseCapacityScopeReports(data.health));
+  const changeEspSort = (key: EspColumnKey) => {
+    setEspDirection(espSort === key && espDirection === "asc" ? "desc" : "asc");
+    setEspSort(key);
+  };
 
   if (!publisherId)
     return (
@@ -844,7 +907,7 @@ export default function PublicationManagement({
           </Paper>
           <Paper variant="outlined" sx={{ p: 2, borderRadius: 1 }}>
             <Typography variant="h4" sx={{ mb: 2 }}>
-              Email activity · last 30 days
+              {emailActivityHeading(reportPeriodDays)}
             </Typography>
             <Stack
               direction={{ xs: "column", sm: "row" }}
@@ -889,6 +952,22 @@ export default function PublicationManagement({
                     </MenuItem>
                   ))}
               </TextField>
+              <TextField
+                select
+                size="small"
+                label="Period"
+                value={reportPeriodDays}
+                onChange={(event) =>
+                  setReportPeriodDays(Number(event.target.value))
+                }
+                sx={{ minWidth: 160 }}
+              >
+                {REPORT_PERIODS.map((period) => (
+                  <MenuItem key={period.days} value={period.days}>
+                    {period.label}
+                  </MenuItem>
+                ))}
+              </TextField>
             </Stack>
             {reportObservations.length ? (
               <DataTable
@@ -914,6 +993,66 @@ export default function PublicationManagement({
               </Typography>
             )}
           </Paper>
+          <Paper variant="outlined" sx={{ p: 2, borderRadius: 1 }}>
+            <Typography variant="h4" sx={{ mb: 2 }}>
+              By ESP account
+            </Typography>
+            {espBreakdown ? (
+              <DataTable
+                data={tableData(sortEspRows(espRows, espSort, espDirection))}
+                columns={ESP_COLUMNS.map((column): [string, string] => [
+                  column.key,
+                  column.label,
+                ])}
+                sort={{
+                  key: espSort,
+                  direction: espDirection,
+                  onChange: (key) => {
+                    if (isEspColumn(key)) changeEspSort(key);
+                  },
+                }}
+              />
+            ) : (
+              <Typography
+                color="text.secondary"
+                role={healthQuery?.isPending ? "status" : undefined}
+              >
+                {emailActivityMessage}
+              </Typography>
+            )}
+          </Paper>
+          {laneRows.length > 0 && (
+            <Paper variant="outlined" sx={{ p: 2, borderRadius: 1 }}>
+              <Typography variant="h4" sx={{ mb: 2 }}>
+                By lane
+              </Typography>
+              <DataTable
+                data={laneRows}
+                columns={LANE_COLUMNS.map((column): [string, string] => [
+                  column.key,
+                  column.label,
+                ])}
+              />
+            </Paper>
+          )}
+          {scopeRows.length > 0 && (
+            <Paper variant="outlined" sx={{ p: 2, borderRadius: 1 }}>
+              <Typography variant="h4" sx={{ mb: 2 }}>
+                Capacity scopes
+              </Typography>
+              <DataTable
+                data={scopeRows}
+                columns={[
+                  ["account", "ESP account"],
+                  ["kind", "Scope"],
+                  ["key", "Key"],
+                  ["status", "Status"],
+                  ["hourly", "Hourly"],
+                  ["daily", "Daily"],
+                ]}
+              />
+            </Paper>
+          )}
         </Stack>
       )}
       {section === "subscribers" && (

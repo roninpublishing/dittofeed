@@ -31,6 +31,12 @@ import {
 import TrackingDomains, {
   NewsletterDomainSetup,
 } from "../publications/trackingDomains";
+import {
+  canAuthenticateDomain,
+  canCheckDomainAccount,
+  domainAuthenticationAccounts,
+  offersDomainAuthentication,
+} from "./capabilityState";
 import { DomainCapacity, useCapacityScopes } from "./capacityScopes";
 import {
   DeliveryMetricCards,
@@ -38,6 +44,7 @@ import {
   domainDeliverySummary,
   useDeliveryHealth,
 } from "./deliveryMetrics";
+import DomainMatrix from "./domainMatrix";
 import {
   buildDomainTableRows,
   DomainSortKey,
@@ -146,11 +153,7 @@ function SendingDomainDetails({
         result,
       ]
     : authentications;
-  const providerAllowed =
-    account.provider === "SendGrid" &&
-    account.allowProviderWrites === true &&
-    account.hasManagementKey === true &&
-    typeof account.connectionId === "string";
+  const providerAllowed = canAuthenticateDomain(account);
   const check = async () => {
     setChecking(true);
     setError(null);
@@ -177,17 +180,13 @@ function SendingDomainDetails({
           </Link>
         </Typography>
         <Button
-          disabled={account.provider !== "SendGrid"}
+          disabled={!offersDomainAuthentication(account)}
           onClick={() => setRegistration(true)}
         >
           Edit registration
         </Button>
         <Button
-          disabled={
-            checking ||
-            account.provider !== "SendGrid" ||
-            account.hasManagementKey !== true
-          }
+          disabled={checking || !canCheckDomainAccount(account)}
           onClick={() => void check()}
         >
           {checking ? "Checking…" : "Check account"}
@@ -367,7 +366,7 @@ export default function Domains({
         {!props.resourceId && (
           <Stack direction="row" spacing={1}>
             <Button
-              disabled={!accounts.some((item) => item.provider === "SendGrid")}
+              disabled={!domainAuthenticationAccounts(accounts).length}
               onClick={() => setAdding("sending")}
             >
               Sending domain
@@ -607,12 +606,16 @@ export default function Domains({
             Change this in your domain&apos;s DNS settings, then re-verify in
             each provider.
           </Typography>
+          <DomainMatrix
+            apiBase={props.apiBase}
+            workspaceId={props.workspaceId}
+          />
         </>
       )}
       {adding === "sending" && (
         <SendingRegistration
           {...props}
-          accounts={accounts.filter((item) => item.provider === "SendGrid")}
+          accounts={domainAuthenticationAccounts(accounts)}
           onClose={() => setAdding(null)}
         />
       )}

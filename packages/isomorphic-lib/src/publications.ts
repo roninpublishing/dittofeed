@@ -234,6 +234,8 @@ export const RoutingFairnessRequest = Type.Object({
   priority: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })),
 }, { additionalProperties: false });
 export const FleetQuery = PublisherQuery;
+export const DomainMatrixQuery = PublisherQuery;
+export const RoutingEligibilityQuery = Type.Object({ workspaceId: Id, newsletterId: Id, senderDomain: Type.Optional(Type.String({ minLength: 1, maxLength: 253 })) }, { additionalProperties: false });
 export const TruckStateRequest = Type.Object({
   workspaceId: Id,
   accountId: Id,
@@ -305,7 +307,7 @@ export const PublisherSettingsRequest = Type.Object({
   confirm: Type.Literal(true),
 }, { additionalProperties: false });
 export const SendingOptionsQuery = PublisherQuery;
-export const DeliveryHealthQuery = Type.Object({ workspaceId: Id, accountId: Type.Optional(Id) }, { additionalProperties: false });
+export const DeliveryHealthQuery = Type.Object({ workspaceId: Id, accountId: Type.Optional(Id), periodStart: Type.Optional(Type.String({ format: "date-time" })), periodEnd: Type.Optional(Type.String({ format: "date-time" })), includeTrucks: Type.Optional(Type.Boolean()) }, { additionalProperties: false });
 export const SendgridDomainRequest = Type.Object({
   workspaceId: Id, connectionId: Id, domain: Type.String({ minLength: 1, maxLength: 253 }),
   subdomain: Type.Optional(Type.String({ minLength: 1, maxLength: 253 })), validate: Type.Optional(Type.Boolean()),

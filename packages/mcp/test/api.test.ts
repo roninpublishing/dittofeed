@@ -511,6 +511,57 @@ test("capacity scope tools list with the read grant and change policies only wit
   assert.equal(calls.length, 2);
 });
 
+const matrixDocument: ApiDocument = { paths: {
+  [`${fleetBase}/domains/matrix`]: { get: { parameters: [{ name: "workspaceId", in: "query", required: true, schema: { type: "string" } }] } },
+  [`${fleetBase}/routing/eligibility`]: { get: { parameters: [
+    { name: "workspaceId", in: "query", required: true, schema: { type: "string" } },
+    { name: "newsletterId", in: "query", required: true, schema: { type: "string" } },
+    { name: "senderDomain", in: "query", required: false, schema: { type: "string" } },
+  ] } },
+  "/api/admin/publications/delivery-health": { get: { parameters: [
+    { name: "workspaceId", in: "query", required: true, schema: { type: "string" } },
+    { name: "accountId", in: "query", required: false, schema: { type: "string" } },
+    { name: "periodStart", in: "query", required: false, schema: { type: "string", format: "date-time" } },
+    { name: "periodEnd", in: "query", required: false, schema: { type: "string", format: "date-time" } },
+    { name: "includeTrucks", in: "query", required: false, schema: { type: "boolean" } },
+  ] } },
+} };
+
+test("domain matrix, eligibility and per-account report tools are read-only and keep the configured workspace", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(matrixDocument, scopes).values()].map((item) => item.path).sort();
+  assert.deepEqual(listed(["read"]), [
+    "/api/admin/publications/delivery-health",
+    `${fleetBase}/domains/matrix`,
+    `${fleetBase}/routing/eligibility`,
+  ]);
+  assert.deepEqual(listed(["write", "sensitive", "destructive"]), []);
+  const calls: { path: string; search: string }[] = [];
+  const bridge = new ApiBridge(config, async (input) => {
+    const url = new URL(String(input));
+    calls.push({ path: url.pathname, search: url.search });
+    return new Response('{"data":{}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (suffix: string) => {
+    const value = [...createOperations(matrixDocument, ["read"]).values()].find((item) => item.path.endsWith(suffix));
+    assert.ok(value);
+    return value;
+  };
+  const newsletterId = "7bb3105f-5dcf-4d49-a2e2-3585b5795261";
+  assert.equal((await bridge.invoke(find("/domains/matrix"), {})).status, 200);
+  assert.equal((await bridge.invoke(find("/routing/eligibility"), { query: { newsletterId, senderDomain: "example.com" } })).status, 200);
+  assert.equal((await bridge.invoke(find("/delivery-health"), { query: { periodStart: "2026-12-01T00:00:00.000Z", periodEnd: "2026-12-08T00:00:00.000Z", includeTrucks: true } })).status, 200);
+  assert.equal(new URLSearchParams(calls[0]!.search).get("workspaceId"), workspaceId);
+  assert.equal(new URLSearchParams(calls[1]!.search).get("newsletterId"), newsletterId);
+  assert.equal(new URLSearchParams(calls[1]!.search).get("senderDomain"), "example.com");
+  assert.equal(new URLSearchParams(calls[2]!.search).get("periodStart"), "2026-12-01T00:00:00.000Z");
+  assert.equal(new URLSearchParams(calls[2]!.search).get("includeTrucks"), "true");
+  assert.equal(new URLSearchParams(calls[2]!.search).get("workspaceId"), workspaceId);
+  await assert.rejects(bridge.invoke(find("/routing/eligibility"), { query: { senderDomain: "example.com" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("/domains/matrix"), { query: { workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  assert.equal(calls.length, 3);
+});
+
 const accountsPath = `${fleetBase}/accounts`;
 const accountsDocument: ApiDocument = { paths: {
   [accountsPath]: { put: { requestBody: { required: true, content: { "application/json": { schema: JSON.parse(JSON.stringify(ConfigureEspAccountRequest)) } } } } },

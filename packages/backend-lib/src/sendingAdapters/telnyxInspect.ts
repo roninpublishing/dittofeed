@@ -37,6 +37,7 @@ export interface TelnyxDomainReport {
   domain: string;
   valid: boolean;
   status: string;
+  limit?: "shared";
   webhook: "ready" | "missing" | "unverifiable" | "not_checked";
   legacyReceiver?: boolean;
   dmarc?: TelnyxDmarcReport;
@@ -103,7 +104,10 @@ export interface RemoteDomain {
   dmarc: TelnyxDmarcReport & { rua: string | null };
 }
 
-export async function remoteDomains(apiKey: string): Promise<RemoteDomain[]> {
+export async function remoteDomains(
+  apiKey: string,
+  type: "custom" | "shared" = "custom",
+): Promise<RemoteDomain[]> {
   const found: RemoteDomain[] = [];
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     // eslint-disable-next-line no-await-in-loop
@@ -114,7 +118,7 @@ export async function remoteDomains(apiKey: string): Promise<RemoteDomain[]> {
       params: {
         "page[number]": page,
         "page[size]": PAGE_SIZE,
-        "filter[type]": "custom",
+        "filter[type]": type,
       },
     });
     if (response.status !== 200) throw failure(response.status);
@@ -236,13 +240,22 @@ export async function inspectTelnyxTruck(
   const warnings: string[] = [];
   if (apiKey && wanted.length) {
     const remote = await remoteDomains(apiKey);
+    // shared domains lookup
+    const unmatched = wanted.filter(
+      (name) => !remote.some((item) => item.domain === name),
+    );
+    const shared = unmatched.length
+      ? await remoteDomains(apiKey, "shared").catch(() => [])
+      : [];
     for (const name of wanted) {
       const match = remote.find((item) => item.domain === name);
+      const restricted = shared.some((item) => item.domain === name);
       const valid = match?.status === "verified" && match.usable;
       const report: TelnyxDomainReport = {
         domain: name,
         valid,
-        status: match?.status ?? "missing",
+        status: match?.status ?? (restricted ? "shared" : "missing"),
+        ...(restricted && !match ? { limit: "shared" as const } : {}),
         webhook: "not_checked",
         ...(match
           ? {
@@ -255,6 +268,7 @@ export async function inspectTelnyxTruck(
           : {}),
       };
       domains.push(report);
+      if (report.limit) findings.push("shared_domain_unsupported");
       if (!valid) findings.push("sender_identity_not_verified");
       if (match?.status === "degraded") findings.push("domain_degraded");
       if (match?.status === "suspended") findings.push("domain_suspended");

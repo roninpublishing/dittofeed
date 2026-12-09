@@ -708,6 +708,7 @@ const previewReasons: Record<string, string> = {
   capacity: "At capacity",
   sandbox: "Sandbox",
   message_unsupported: "Message unsupported",
+  domain_restricted: "Shared domain",
 };
 
 export function previewStatusLabel(

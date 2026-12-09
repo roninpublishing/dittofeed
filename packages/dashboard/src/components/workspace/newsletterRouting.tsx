@@ -13,6 +13,7 @@ import { ClickTrackingSettings } from "./clickTracking";
 import { HeldMailboxSettings } from "./heldMailboxes";
 import Link from "./navigation";
 import RoutingEditor from "./routingEditor";
+import RoutingEligibility from "./routingEligibility";
 
 export default function NewsletterRouting({
   workspaceId,
@@ -79,6 +80,11 @@ export default function NewsletterRouting({
         infrastructure={infrastructure}
         newsletterId={newsletterId}
         onComplete={onComplete}
+      />
+      <RoutingEligibility
+        workspaceId={workspaceId}
+        apiBase={apiBase}
+        newsletterId={newsletterId}
       />
       <HeldMailboxSettings
         workspaceId={workspaceId}

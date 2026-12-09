@@ -23,6 +23,11 @@ import {
   windowStart,
 } from "../sendingAdapters/capacity";
 import {
+  isSandboxAccount,
+  ProviderCapabilities,
+  providerCapabilities,
+} from "../sendingAdapters/registry";
+import {
   BreakerSettings,
   evaluateReadiness,
   HealthRow,
@@ -189,6 +194,7 @@ export interface FleetTruck {
   name: string;
   provider: string;
   sandbox: boolean;
+  capabilities: ProviderCapabilities;
   region: string;
   connectionStatus: string | null;
   operatorState: TruckOperatorState;
@@ -386,9 +392,8 @@ export async function getFleet(publisherId: string, now: Date = new Date()) {
       accountId: account.id,
       name: account.name,
       provider: account.provider,
-      sandbox:
-        account.provider === "Telnyx" &&
-        account.providerConfig.sandboxMode !== false,
+      sandbox: isSandboxAccount(account),
+      capabilities: providerCapabilities(account.provider),
       region: account.region,
       connectionStatus,
       operatorState: account.operatorState,

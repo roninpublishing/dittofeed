@@ -93,6 +93,8 @@ describe("machine API operation policy", () => {
     ["PUT", "/api/publications/infrastructure/routing/fairness", "write"],
     ["GET", "/api/publications/infrastructure/routing", "read"],
     ["GET", "/api/publications/infrastructure/fleet", "read"],
+    ["GET", "/api/publications/infrastructure/domains/matrix", "read"],
+    ["GET", "/api/publications/infrastructure/routing/eligibility", "read"],
     ["PUT", "/api/publications/infrastructure/accounts/state", "write"],
     ["PUT", "/api/publications/infrastructure/fleet/state", "write"],
     ["GET", "/api/publications/infrastructure/capacity/scopes", "read"],

@@ -89,6 +89,8 @@ Read-only keys can inspect registry/reporting and search contacts. Management-ke
 | `POST /infrastructure/routing/preview` | Rank a newsletter's effective routes, optionally for one `mailbox` or `mailboxHash`, with skip reasons. Read grant; no provider call. |
 | `PUT /infrastructure/routing/fairness` | Set the optional per-newsletter capacity share and claim priority, as a workspace setting with newsletter overrides. |
 | `GET /infrastructure/fleet` | List every ESP account with operator state, readiness snapshot, circuit state, active deferral, recent fault counts, tightest capacity headroom (`null` is unknown, distinct from zero) and 24 hour attempt counts. Read grant; no provider call. |
+| `GET /infrastructure/domains/matrix` | The From domain by ESP account matrix: per cell the authorization state, check time, eligibility and first blocker; per row the newsletters using the domain and read only DMARC. Read grant; no provider call. |
+| `GET /infrastructure/routing/eligibility` | The routes of a newsletter's effective policy that can carry each of its From domains, with blockers. Read grant; no provider call. |
 | `PUT /infrastructure/accounts/state` | Set one account to `active`, `paused`, `draining` or `retired`. Write grant; audited. |
 | `PUT /infrastructure/fleet/state` | `pause_all` or `resume_all` for the workspace. Write grant; one audit entry lists the affected accounts. |
 | `GET /infrastructure/capacity/scopes`, `PUT /infrastructure/capacity/scopes`, `DELETE /infrastructure/capacity/scopes` | List, upsert or delete account and domain capacity policies (status, hourly and daily limits, warm-up schedule) with current usage. Read grant to list; write grant to change; destructive grant to delete; for sessions, Admin or Workspace Manager; audited as `capacity.scope_policy` and `capacity.scope_policy_delete`. |
@@ -101,7 +103,7 @@ Read-only keys can inspect registry/reporting and search contacts. Management-ke
 | `POST /infrastructure/ip-reassignment` | Explicit, separately gated provider assignment with `confirm:true`; never an automatic purchase. |
 | `GET /suppressions`, `POST /suppressions/search`, `PUT /suppressions`, `POST /suppressions/deactivate` | List/search workspace mailbox blocks and explicitly deactivate them. Newsletter resubscription cannot clear these blocks. |
 | `GET /automations`, `PUT /automations`, `DELETE /automations`, `GET /automations/actions` | Configure/retire audited cross-publication rules and inspect outcomes. Retirement retains history. |
-| `GET /sends`, `GET /delivery-health` | Inspect durable attempts, uncertainty, native delivery observations and physical-IP budgets. `delivery-health` reports sends with no claimed account as `unrouted` (null when scoped to one account). |
+| `GET /sends`, `GET /delivery-health` | Inspect durable attempts, uncertainty, native delivery observations and physical-IP budgets. `delivery-health` reports sends with no claimed account as `unrouted` (null when scoped to one account), takes `periodStart` and `periodEnd`, always adds `capacityScopes`, and with `includeTrucks=true` adds `truckBreakdown` (see Reporting by ESP account). |
 | `GET /held-mailboxes`, `POST /held-mailboxes/release`, `POST /held-mailboxes/suppress` | List mailboxes held by a negative receipt (masked address, newsletter, reason, held-since time, receipt status) and release or suppress one. Release and suppress need the destructive grant and a workspace Admin or Workspace Manager. |
 | `GET /held-mailboxes/settings`, `PUT /held-mailboxes/settings` | Read or change automatic handling: off (default), auto-suppress after N hours or auto-release after N hours, as a workspace default with per-newsletter overrides. A null newsletter value inherits the default. Changes need the destructive grant. |
 | `GET /click-tracking/settings`, `PUT /click-tracking/settings` | Read or change click tracking (`off` or `provider`) as a workspace mode with per-newsletter overrides; see Click tracking. A null newsletter value inherits the workspace mode; the workspace mode cannot be set back to null. Changes need the destructive grant and a workspace Admin or Workspace Manager; each change writes `click_tracking.settings` to the change history. |
@@ -233,6 +235,32 @@ An account policy and a domain policy are rows of the same kind as an IP: status
 An account or domain with no policy is not limited at that scope. Existing accounts have no policy until one is created, so their capacity is exactly the IP capacity as before. A truck with no IPs and no policy has unknown capacity: it is not capacity-limited, and the fleet list shows `null` capacity rather than zero. It is still governed by readiness, state, deferrals and the circuit. The fleet list reports the tightest window across IPs, the account policy and domain policies, and says which scope it is (`scope`). The route preview lists headroom per scope (IPs, account, and the domain when `senderDomain` is given), with the reason `paused` or `full` for each scope without room.
 
 `GET /infrastructure/capacity/scopes` lists the policies with effective limits and current usage; `PUT /infrastructure/capacity/scopes` creates or updates one and writes `capacity.scope_policy` to the workspace change history in the same transaction (an identical write records nothing). Omitted status and warm-up fields keep their stored values. `DELETE /infrastructure/capacity/scopes` (account or domain, destructive grant; Admin or Workspace Manager for sessions) removes a policy with its budget and usage rows in one transaction and writes `capacity.scope_policy_delete`; the account or domain returns to no limit at that scope. Physical IP limits are not affected.
+
+## Domain matrix and eligibility
+
+**Domains** shows a matrix of From domains by ESP accounts. A row is a domain that a newsletter used as its From (immutable per send, last 90 days) or that an account lists or reports. Each cell is the account's authorization state for that domain from its last stored inspection, with the check time: **Verified**, **Pending**, **Failed**, **Missing** (the account does not list the domain, or the provider does not have it) or **N/A** (no connection yet, or a Telnyx shared domain). A domain an account authorizes only through single sender addresses shows the readiness of the account. Pending is also shown for a listed domain that has never been inspected. DMARC is shown per account that reports one and is read only; change it in the domain's DNS settings, then re-verify in each provider.
+
+A cell also says whether the account is **eligible** for that From and, when it is not, the first blocker, using the same check as the send claim: `truck_paused`, `truck_draining`, `truck_retired`, `sandbox`, `gate_closed`, `readiness_stale`, `readiness_failed`, `sender_not_authorized`, a deferral (`deferred`, `suspended`) or open circuit (`circuit_open`) on the account or on that domain, and `domain_restricted`. A Telnyx shared domain (inspection reads Telnyx's shared domains for a configured domain that is not a custom one) is `domain_restricted`: Telnyx limits it to `onboarding@` senders and the account owner as recipient, so it never carries a newsletter, and an enqueue whose only routes are retired or restricted fails with `no_route_for_sender` instead of waiting. Telnyx trial accounts have the same recipient limit, but no provider read reports it, so a trial recipient rejection stays a message rejection (see Telnyx accounts).
+
+`GET /infrastructure/domains/matrix` returns the whole matrix in one read from stored data (no provider call, one query set per request). `GET /infrastructure/routing/eligibility?newsletterId=` lists, for each From domain the newsletter used (or the given `senderDomain`), which routes of its effective policy can carry it and the blocker of each that cannot; the newsletter's routing page shows **No eligible ESP account** for a domain with none. Eligibility ignores capacity headroom and the live provider check, which only the claim performs.
+
+## Reporting by ESP account
+
+`GET /delivery-health` takes optional `periodStart` and `periodEnd` (default the last 30 days, at most 366 days) and always returns `capacityScopes` beside the existing cohorts. With `includeTrucks=true` it also returns `truckBreakdown` (otherwise `null`, so other screens do not pay for it). The breakdown counts attempts from the attempt ledger that started in the period, per ESP account (with `lanes`, one row per automatic, pool or dedicated IP lane) and per newsletter and account:
+
+| Count | Meaning |
+| --- | --- |
+| `accepted` | Attempts the provider accepted (at most one per send). |
+| `refused` | Attempts refused for the whole account or the From domain (401, 403, a daily limit). |
+| `deferred` | Attempts that met a rate limit. |
+| `failedOver` | Refused or deferred attempts followed by an attempt on another account. |
+| `failed` | Message rejections. |
+| `unknown` | Attempts with an unknown outcome; they stay on the account that may hold the mail. |
+| `attempts`, `sends` | Attempts, and distinct sends with an attempt. A send that fails over counts once in `totals.sends` and in each account's `sends`. |
+| `delivered`, `bounced`, `dropped` | The latest terminal provider event per send, attributed to the account that accepted it. |
+| `complained`, `unsubscribed`, `clicked` | Sends with an observed complaint, a provider-reported unsubscribe (not our own unsubscribe link) or a click. Observed events, not verified people. |
+
+Event counts are `null` when the event store cannot be read, which is different from zero. Opens are not attributed to an account because the owned pixel does not carry one. `capacityScopes` lists the account and domain capacity policies with their current usage beside the IP list, and the **Reports** page shows them with each account's state, health and tightest headroom.
 
 ## Telnyx accounts
 

@@ -677,6 +677,7 @@ describe("preview", () => {
       circuit_open: "Circuit open",
       verification_failed: "Verification failed",
       capacity: "At capacity",
+      domain_restricted: "Shared domain",
     };
     for (const [reason, label] of Object.entries(labels))
       expect(previewStatusLabel(false, reason)).toBe(label);

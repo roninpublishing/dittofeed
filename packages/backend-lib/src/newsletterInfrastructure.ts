@@ -22,7 +22,6 @@ import {
   NEWSLETTER_WEBHOOK_EVENTS,
   NewsletterInfrastructureError,
   NewsletterSendgridClient,
-  SENDGRID_SELECTION_CAPABILITIES,
   SendgridApiKey,
   sendgridCallbackUrl,
   SendgridDomain,
@@ -37,6 +36,11 @@ import { recordReadiness } from "./routing/health";
 import { orderEntries, selectionOf } from "./routing/policy";
 // eslint-disable-next-line import/no-cycle
 import { loadEffectivePolicy } from "./routing/store";
+// eslint-disable-next-line import/no-cycle
+import {
+  isSandboxAccount,
+  providerCapabilities,
+} from "./sendingAdapters/registry";
 import {
   inspectTelnyxLive,
   inspectTelnyxTruck,
@@ -46,13 +50,6 @@ import {
 export { NewsletterInfrastructureError } from "./newsletterSendgrid";
 
 const PROTECTED_SUBUSER = "aistocknews-ditto";
-const TELNYX_SELECTION_CAPABILITIES = {
-  automatic: true,
-  pool: false,
-  ip: false,
-  multiIp: false,
-  rawIp: false,
-} as const;
 type Connection = typeof sendingConnection.$inferSelect;
 type Account = typeof publisherSendgridAccount.$inferSelect;
 export interface ResolvedNewsletterSelection {
@@ -238,9 +235,7 @@ function publicAccount(account: Account, connection?: Connection) {
     publisherId: account.publisherId,
     name: account.name,
     provider: account.provider,
-    sandboxMode:
-      account.provider === "Telnyx" &&
-      account.providerConfig.sandboxMode !== false,
+    sandboxMode: isSandboxAccount(account),
     hasWebhookKey: (connection?.webhookKeys.length ?? 0) > 0,
     callbackUrl: connection ? callbackUrl(account, connection.id) : null,
     hasManagementKey: !!account.encryptedManagementKey,
@@ -268,10 +263,7 @@ function publicAccount(account: Account, connection?: Connection) {
       key: undefined,
       webhook: undefined,
     },
-    capabilities:
-      account.provider === "Telnyx"
-        ? TELNYX_SELECTION_CAPABILITIES
-        : SENDGRID_SELECTION_CAPABILITIES,
+    capabilities: providerCapabilities(account.provider),
     createdAt: account.createdAt,
     updatedAt: account.updatedAt,
   };
@@ -373,6 +365,12 @@ export function publicSendingConnection(connection: Connection) {
                 domain: value.domain,
                 subdomain: value.subdomain,
                 valid: "valid" in value && value.valid === true,
+                ...("status" in value && typeof value.status === "string"
+                  ? { status: value.status }
+                  : {}),
+                ...("limit" in value && value.limit === "shared"
+                  ? { limit: "shared" as const }
+                  : {}),
                 dns,
                 ...(dmarc ? { dmarc } : {}),
               },
@@ -969,6 +967,8 @@ interface TelnyxInspectionReport {
     subdomain: string;
     valid: boolean;
     dns: never[];
+    status?: string;
+    limit?: "shared";
     dmarc?: {
       policy: string | null;
       pct: number | null;
@@ -1025,6 +1025,8 @@ async function inspectTelnyxAccount(account: Account) {
       domain: item.domain,
       subdomain: "",
       valid: item.valid,
+      status: item.status,
+      ...(item.limit ? { limit: item.limit } : {}),
       dns: [],
       ...(item.dmarc ? { dmarc: item.dmarc } : {}),
     }));
@@ -1777,7 +1779,8 @@ export async function selectionResources(
       ),
     );
   if (!connection) fail("account_connection_required");
-  if (account.provider === "Telnyx") {
+  const lanes = providerCapabilities(account.provider);
+  if (!lanes.pool && !lanes.ip) {
     if (selection.mode !== "automatic") fail("unsupported_esp_selection", 400);
     return {
       selection,
@@ -2005,8 +2008,9 @@ export async function verifyPinnedNewsletterSelection(input: {
       resolved.account.revision !== input.accountRevision)
   )
     fail("pinned_credential_revision_changed");
+  const lanes = providerCapabilities(resolved.account.provider);
   const sameIps =
-    resolved.account.provider === "Telnyx"
+    !lanes.pool && !lanes.ip
       ? resolved.ips.length === 0 && input.candidateIpIds.length === 0
       : sameAddresses(
           resolved.ips.map((ip) => ip.id),

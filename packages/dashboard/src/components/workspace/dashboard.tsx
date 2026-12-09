@@ -124,6 +124,12 @@ export default function WorkspaceDashboard({
         queryKey: ["workspace-routing", apiBase, workspaceId],
       }),
       queryClient.invalidateQueries({
+        queryKey: ["workspace-domain-matrix", apiBase, workspaceId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["workspace-routing-eligibility", apiBase, workspaceId],
+      }),
+      queryClient.invalidateQueries({
         queryKey: ["newsletter-sending-options"],
       }),
     ]);

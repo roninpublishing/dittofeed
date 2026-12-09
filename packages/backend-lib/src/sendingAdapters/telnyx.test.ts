@@ -751,6 +751,70 @@ describe("telnyx readiness inspection", () => {
     expect((await inspectTelnyxTruck(truck())).ready).toBe(false);
   });
 
+  it("marks a configured Telnyx shared domain restricted and never sendable", async () => {
+    request.mockImplementation((config) => {
+      const type = (config.params as Record<string, string> | undefined)?.[
+        "filter[type]"
+      ];
+      return Promise.resolve(
+        axiosReply(200, {
+          data: type === "shared" ? [domain("verified")] : [],
+          meta: { total_pages: 1 },
+        }),
+      );
+    });
+    const result = await inspectTelnyxTruck(truck());
+    expect(result).toMatchObject({
+      ready: false,
+      domains: [
+        {
+          domain: "news.example.com",
+          valid: false,
+          status: "shared",
+          limit: "shared",
+        },
+      ],
+    });
+    expect(result.findings).toEqual([
+      "shared_domain_unsupported",
+      "sender_identity_not_verified",
+    ]);
+    expect(
+      request.mock.calls.map(
+        ([config]) =>
+          (config.params as Record<string, string>)["filter[type]"],
+      ),
+    ).toEqual(["custom", "shared"]);
+  });
+
+  it("reads shared domains only for a domain that is not a custom one and survives a failed lookup", async () => {
+    remote([domain("verified")]);
+    await inspectTelnyxTruck(truck());
+    expect(
+      request.mock.calls.every(
+        ([config]) =>
+          (config.params as Record<string, string> | undefined)?.[
+            "filter[type]"
+          ] !== "shared",
+      ),
+    ).toBe(true);
+    request.mockReset();
+    request.mockImplementation((config) => {
+      const type = (config.params as Record<string, string> | undefined)?.[
+        "filter[type]"
+      ];
+      return Promise.resolve(
+        type === "shared"
+          ? axiosReply(500, {})
+          : axiosReply(200, { data: [], meta: { total_pages: 1 } }),
+      );
+    });
+    const result = await inspectTelnyxTruck(truck());
+    expect(result.findings).toEqual(["sender_identity_not_verified"]);
+    expect(result.domains[0]).toMatchObject({ status: "missing" });
+    expect(result.domains[0]).not.toHaveProperty("limit");
+  });
+
   it("reports a missing event subscription, a foreign URL and an unreadable webhook list", async () => {
     remote([domain("verified")], {
       "dom-1": {

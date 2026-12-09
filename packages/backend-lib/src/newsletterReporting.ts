@@ -18,6 +18,9 @@ import {
 } from "./newsletterDelivery";
 import { requireAccount } from "./newsletterInfrastructure";
 import { listNewsletters, NewsletterError } from "./newsletters";
+import { NewsletterInfrastructureError } from "./newsletterSendgrid";
+import { getTruckBreakdown } from "./newsletterTruckReporting";
+import { listScopePolicies } from "./routing/scopes";
 import { InternalEventType } from "./types";
 
 type Outcome = {
@@ -78,15 +81,28 @@ interface Observation {
   observedEventCount: number;
 }
 
+export interface DeliveryReportOptions {
+  periodStart?: Date;
+  periodEnd?: Date;
+  trucks?: boolean;
+}
+
+const MAX_REPORT_DAYS = 366;
+
 /** Native observations retain publication and historical IP attribution; never infer an old IP from today's route. */
 export async function getPublisherDeliveryHealth(
   publisherId: string,
   accountId?: string,
+  options: DeliveryReportOptions = {},
 ) {
   if (accountId) await requireAccount(publisherId, accountId);
   const publications = await listNewsletters(publisherId);
-  const periodEnd = new Date();
-  const periodStart = new Date(periodEnd.getTime() - 30 * 86400_000);
+  const periodEnd = options.periodEnd ?? new Date();
+  const periodStart =
+    options.periodStart ?? new Date(periodEnd.getTime() - 30 * 86400_000);
+  const spanMs = periodEnd.getTime() - periodStart.getTime();
+  if (spanMs <= 0 || spanMs > MAX_REPORT_DAYS * 86400_000)
+    throw new NewsletterInfrastructureError(400, "invalid_report_period");
   const [queue, ips, accounts, sendCounts] = await Promise.all([
     getNewsletterDeliveryHealth(publisherId, accountId),
     db()
@@ -132,6 +148,18 @@ export async function getPublisherDeliveryHealth(
         newsletterSend.accountId, newsletterSend.senderDomain,
         newsletterSend.ipId, newsletterSend.poolId, newsletterSend.actualIp,
       ),
+  ]);
+  const [capacity, truckReport] = await Promise.all([
+    listScopePolicies(publisherId, { accountId }),
+    options.trucks
+      ? getTruckBreakdown({
+          publisherId,
+          accountId,
+          periodStart,
+          periodEnd,
+          newsletterIds: publications.map((item) => item.workspaceId),
+        })
+      : null,
   ]);
   const canonicalIds = [...new Set(ips.map((ip) => ip.canonicalIpId))];
   const [budgets, peers] = canonicalIds.length
@@ -403,6 +431,8 @@ export async function getPublisherDeliveryHealth(
         windows: budgets.filter((budget) => budget.ipId === ip.canonicalIpId),
       };
     }),
+    capacityScopes: capacity.scopes,
+    truckBreakdown: truckReport,
     allTrafficControlled:
       accounts.length > 0 &&
       accounts.every((account) => account.allTrafficControlled),

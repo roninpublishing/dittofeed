@@ -18,6 +18,7 @@ import { NewsletterInfrastructureError } from "../newsletterSendgrid";
 import { reserveCapacity } from "../sendingAdapters/capacity";
 // eslint-disable-next-line import/no-cycle
 import {
+  isSandboxAccount,
   isSendingProvider,
   sendingAdapterFor,
 } from "../sendingAdapters/registry";
@@ -72,7 +73,8 @@ export type SkipReason =
   | "verification_failed"
   | "sandbox"
   | "message_unsupported"
-  | "capacity";
+  | "capacity"
+  | "domain_restricted";
 
 type Attempt = typeof newsletterSendAttempt.$inferSelect;
 type Connection = typeof sendingConnection.$inferSelect;
@@ -95,6 +97,7 @@ export const DEFERRAL_MESSAGES: Record<SkipReason, string> = {
   capacity: "Capacity deferred",
   sandbox: "No available route",
   message_unsupported: "No available route",
+  domain_restricted: "No available route",
 };
 
 export function authorizesSender(
@@ -108,6 +111,56 @@ export function authorizesSender(
       (d) => d.toLowerCase() === address.split("@")[1],
     )
   );
+}
+
+function domainOf(from: string): string | null {
+  return from.trim().toLowerCase().split("@")[1]?.replace(/\.$/, "") || null;
+}
+
+interface StoredDomain {
+  limit?: string;
+}
+
+// stored inspection entry of a domain
+export function storedDomain(
+  connection: Pick<Connection, "provisioning">,
+  domain: string,
+): StoredDomain | null {
+  const { domains } = connection.provisioning;
+  if (!Array.isArray(domains)) return null;
+  const list: unknown[] = domains;
+  for (const item of list) {
+    if (
+      item &&
+      typeof item === "object" &&
+      "domain" in item &&
+      typeof item.domain === "string" &&
+      item.domain.toLowerCase() === domain
+    )
+      return {
+        ...("limit" in item && typeof item.limit === "string"
+          ? { limit: item.limit }
+          : {}),
+      };
+  }
+  return null;
+}
+
+// permanent blockers
+export function permanentBlock(
+  account: Pick<Account, "operatorState">,
+  connection: Pick<
+    Connection,
+    "senderEmails" | "senderDomains" | "provisioning"
+  >,
+  from: string,
+): SkipReason | null {
+  if (account.operatorState === "retired") return "truck_retired";
+  if (!authorizesSender(connection, from)) return "sender_not_authorized";
+  const domain = domainOf(from);
+  if (domain && storedDomain(connection, domain)?.limit)
+    return "domain_restricted";
+  return null;
 }
 
 function gateOpen(
@@ -137,7 +190,7 @@ async function resolveLane(
   }
 }
 
-interface HealthContext {
+export interface HealthContext {
   health: Map<string, HealthRow>;
   now: Date;
   settings: BreakerSettings;
@@ -145,7 +198,7 @@ interface HealthContext {
   envelope?: NeutralEnvelope;
 }
 
-type StaticCheck =
+export type StaticCheck =
   | { ok: true; resolved: ResolvedNewsletterSelection; probes: ScopeRef[] }
   | {
       ok: false;
@@ -160,38 +213,34 @@ const STATE_REASONS = {
   retired: "truck_retired",
 } as const;
 
-function domainOf(from: string): string | null {
-  return from.trim().toLowerCase().split("@")[1]?.replace(/\.$/, "") || null;
-}
+export type TruckVerdict =
+  | { ok: true; probes: ScopeRef[] }
+  | { ok: false; reason: SkipReason; until?: Date | null };
 
-// static route checks
-async function staticCheck(
-  publisherId: string,
-  entry: EffectiveEntry,
-  context: HealthContext,
-  from?: string,
-): Promise<StaticCheck> {
-  const resolved = await resolveLane(publisherId, entry);
-  if (!resolved) return { ok: false, reason: "lane_unavailable" };
-  const { account, connection } = resolved;
+// shared truck eligibility
+export function evaluateTruck(input: {
+  publisherId: string;
+  account: Account;
+  connection: Connection;
+  context: HealthContext;
+  from?: string;
+}): TruckVerdict {
+  const { publisherId, account, connection, context, from } = input;
   if (account.operatorState !== "active")
-    return {
-      ok: false,
-      reason: STATE_REASONS[account.operatorState],
-      resolved,
-    };
-  if (account.provider === "Telnyx" && account.providerConfig.sandboxMode !== false)
-    return { ok: false, reason: "sandbox", resolved };
+    return { ok: false, reason: STATE_REASONS[account.operatorState] };
+  if (isSandboxAccount(account)) return { ok: false, reason: "sandbox" };
   if (!gateOpen(publisherId, account, connection))
-    return { ok: false, reason: "gate_closed", resolved };
+    return { ok: false, reason: "gate_closed" };
   const readiness = evaluateReadiness(
     context.health.get(healthKey(account.id, ACCOUNT_SCOPE)),
     context.now,
     context.settings.readinessTtlSeconds,
   );
-  if (!readiness.ok) return { ok: false, reason: readiness.reason, resolved };
-  if (from && !authorizesSender(connection, from))
-    return { ok: false, reason: "sender_not_authorized", resolved };
+  if (!readiness.ok) return { ok: false, reason: readiness.reason };
+  if (from) {
+    const blocked = permanentBlock(account, connection, from);
+    if (blocked) return { ok: false, reason: blocked };
+  }
   if (
     context.envelope &&
     !sendingAdapterFor(account.provider).canSend(context.envelope, {
@@ -199,7 +248,7 @@ async function staticCheck(
       connection,
     }).ok
   )
-    return { ok: false, reason: "message_unsupported", resolved };
+    return { ok: false, reason: "message_unsupported" };
   const domain = from ? domainOf(from) : null;
   const scopes = domain
     ? [ACCOUNT_SCOPE, domainScope(domain)]
@@ -212,15 +261,31 @@ async function staticCheck(
       context.now,
     );
     if (!verdict.ok)
-      return {
-        ok: false,
-        reason: verdict.reason,
-        resolved,
-        until: verdict.until,
-      };
+      return { ok: false, reason: verdict.reason, until: verdict.until };
     if (verdict.probe) probes.push(scope);
   }
-  return { ok: true, resolved, probes };
+  return { ok: true, probes };
+}
+
+// static route checks
+export async function staticCheck(
+  publisherId: string,
+  entry: EffectiveEntry,
+  context: HealthContext,
+  from?: string,
+): Promise<StaticCheck> {
+  const resolved = await resolveLane(publisherId, entry);
+  if (!resolved) return { ok: false, reason: "lane_unavailable" };
+  const verdict = evaluateTruck({
+    publisherId,
+    account: resolved.account,
+    connection: resolved.connection,
+    context,
+    from,
+  });
+  return verdict.ok
+    ? { ok: true, resolved, probes: verdict.probes }
+    : { ...verdict, resolved };
 }
 
 class SavepointRollback extends Error {
@@ -492,7 +557,8 @@ export async function requireRoutable(input: {
         selectionOf(entry),
       );
       resolvedAny = true;
-      if (authorizesSender(resolved.connection, input.from)) return;
+      if (!permanentBlock(resolved.account, resolved.connection, input.from))
+        return;
     } catch (error) {
       if (error instanceof Error) failure ??= error;
     }

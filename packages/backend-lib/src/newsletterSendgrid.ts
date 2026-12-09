@@ -53,10 +53,6 @@ export interface SendgridIp {
   pools: string[];
   whitelabeled: boolean;
 }
-/** SendGrid selects named pools, not raw IP addresses. IP mode uses a verified singleton pool. */
-export const SENDGRID_SELECTION_CAPABILITIES = {
-  automatic: true, pool: true, ip: true, multiIp: true, rawIp: false,
-} as const;
 export const NEWSLETTER_WEBHOOK_EVENTS = [
   "delivered",
   "bounce",

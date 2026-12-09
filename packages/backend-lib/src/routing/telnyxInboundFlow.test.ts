@@ -375,7 +375,11 @@ describe("telnyx inbound callbacks", () => {
       expect(change!.item).toMatchObject({
         userId: `contact-${mailbox}`,
         timestamp: occurredAt,
-        properties: { subscriptionId: group, action: "Unsubscribe" },
+        properties: {
+          subscriptionId: group,
+          action: "Unsubscribe",
+          sendingAccountId: world.telnyx.accountId,
+        },
       });
       const rows = await consent();
       expect(rows.map((row) => [row.kind, row.active]).sort()).toEqual([

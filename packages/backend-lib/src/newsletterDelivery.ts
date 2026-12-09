@@ -78,7 +78,11 @@ import {
   MessageTags,
   SubscriptionChange,
 } from "./types";
-import { replayableProviders, sendingAdapterFor } from "./sendingAdapters/registry";
+import {
+  isSandboxAccount,
+  replayableProviders,
+  sendingAdapterFor,
+} from "./sendingAdapters/registry";
 import { releaseCharges, reserveCapacity, windowStart } from "./sendingAdapters/capacity";
 import {
   acceptedTemplate,
@@ -980,8 +984,7 @@ async function attemptNewsletterSend(id: string): Promise<void> {
     if (
       !account?.allowRealSends ||
       !account.allTrafficControlled ||
-      (account.provider === "Telnyx" &&
-        account.providerConfig.sandboxMode !== false) ||
+      isSandboxAccount(account) ||
       connection?.status !== "ready" ||
       connection.accountId !== row.accountId ||
       connection.publisherId !== row.publisherId
@@ -1089,9 +1092,7 @@ async function attemptNewsletterSend(id: string): Promise<void> {
             : {},
           region: account.region,
           attemptId: attempt.id,
-          sandbox:
-            account.provider === "Telnyx" &&
-            account.providerConfig.sandboxMode !== false,
+          sandbox: isSandboxAccount(account),
         }),
       });
     } catch {
@@ -1314,8 +1315,7 @@ async function recoverUnknownSend(id: string): Promise<void> {
       account.operatorState === "retired" ||
       !account.allowRealSends ||
       !account.allTrafficControlled ||
-      (account.provider === "Telnyx" &&
-        account.providerConfig.sandboxMode !== false) ||
+      isSandboxAccount(account) ||
       connection?.status !== "ready" ||
       connection.accountId !== row.accountId
     )
@@ -2233,21 +2233,31 @@ async function processNewsletterWebhookReceipts(): Promise<void> {
       if (isPrimary) {
         const timestamp = classified.occurredAt.toISOString();
         if (classified.consent && envelope.subscriptionGroupId) {
+          const change = buildSubscriptionChangeEventInner({
+            messageId,
+            userId: row.userId,
+            timestamp,
+            subscriptionGroupId: envelope.subscriptionGroupId,
+            action:
+              classified.consent === "group_resubscribe"
+                ? SubscriptionChange.Subscribe
+                : SubscriptionChange.Unsubscribe,
+          });
           await submitBatch(
             {
               workspaceId: row.workspaceId,
               data: {
                 batch: [
-                  buildSubscriptionChangeEventInner({
-                    messageId,
-                    userId: row.userId,
-                    timestamp,
-                    subscriptionGroupId: envelope.subscriptionGroupId,
-                    action:
-                      classified.consent === "group_resubscribe"
-                        ? SubscriptionChange.Subscribe
-                        : SubscriptionChange.Unsubscribe,
-                  }),
+                  {
+                    ...change,
+                    properties: {
+                      ...change.properties,
+                      newsletterSendId: row.id,
+                      sendingAccountId: row.accountId,
+                      sendingIpId: row.ipId,
+                      sendingPoolId: row.poolId,
+                    },
+                  },
                 ],
               },
             },

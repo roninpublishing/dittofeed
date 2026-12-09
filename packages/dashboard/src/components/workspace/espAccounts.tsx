@@ -31,6 +31,15 @@ import {
   text,
 } from "../publications/settingsShared";
 import type { AccountOperation } from "./accountOperations";
+import {
+  canInspectConnection,
+  managesWebhookByApi,
+  needsManualWebhook,
+  offersIps,
+  offersPools,
+  offersProviderSettings,
+  providerWritesAllowed,
+} from "./capabilityState";
 import { AccountCapacity } from "./capacityScopes";
 import { deliveryMetricValue, useDeliveryHealth } from "./deliveryMetrics";
 import {
@@ -127,26 +136,24 @@ function AccountDetails({
       ? checked.report
       : provisioning;
   const readiness = invalidated ? {} : provisioning;
-  const capabilities = record(account.capabilities);
-  const supported = account.provider === "SendGrid";
+  const editable =
+    account.provider === "SendGrid" || account.provider === "Telnyx";
   const telnyx = account.provider === "Telnyx";
-  const hasIps =
-    capabilities.ip === true || (capabilities.ip === undefined && supported);
-  const hasPools =
-    capabilities.pool === true ||
-    (capabilities.pool === undefined && supported);
+  const hasIps = offersIps(account);
+  const hasPools = offersPools(account);
+  const apiWebhook = managesWebhookByApi(account);
+  const manualWebhook = needsManualWebhook(account);
   const findings = invalidated
     ? ["Connection check required"]
     : strings(report.findings ?? provisioning.findings);
-  const providerAllowed =
-    account.allowProviderWrites === true &&
-    account.hasManagementKey === true &&
-    typeof account.connectionId === "string";
+  const providerAllowed = providerWritesAllowed(account);
   const tabs: { id: Section; label: string }[] = [
     { id: "overview", label: "Overview" },
     { id: "configuration", label: "Configuration" },
     { id: "capacity", label: "Capacity" },
-    { id: "provider", label: "Provider settings" },
+    ...(offersProviderSettings(account)
+      ? [{ id: "provider" as const, label: "Provider settings" }]
+      : []),
     ...(hasIps ? [{ id: "ips" as const, label: "Dedicated IPs" }] : []),
     ...(hasPools ? [{ id: "pools" as const, label: "Shared IPs" }] : []),
     { id: "activity", label: "Activity" },
@@ -218,11 +225,7 @@ function AccountDetails({
             }}
           />
           <Button
-            disabled={
-              checking ||
-              !(supported || telnyx) ||
-              (supported && account.hasManagementKey !== true)
-            }
+            disabled={checking || !canInspectConnection(account)}
             onClick={inspect}
           >
             {checking ? "Checking…" : "Check connection"}
@@ -369,10 +372,7 @@ function AccountDetails({
           <Stack spacing={2}>
             <Stack direction="row" spacing={1} alignItems="center">
               <Typography variant="h6">Configuration</Typography>
-              <Button
-                disabled={!(supported || telnyx)}
-                onClick={() => setEditing(true)}
-              >
+              <Button disabled={!editable} onClick={() => setEditing(true)}>
                 Edit account
               </Button>
             </Stack>
@@ -404,7 +404,7 @@ function AccountDetails({
               Sender emails:{" "}
               {strings(account.senderEmails).join(", ") || "None"}
             </Typography>
-            {telnyx && (
+            {manualWebhook && (
               <Stack direction="row" spacing={1} alignItems="center">
                 <Typography variant="body2">
                   Webhook URL: {value(account.callbackUrl)}
@@ -419,7 +419,7 @@ function AccountDetails({
                 />
               </Stack>
             )}
-            {supported && (
+            {apiWebhook && (
               <>
                 <Typography variant="subtitle2">
                   Signed event webhook

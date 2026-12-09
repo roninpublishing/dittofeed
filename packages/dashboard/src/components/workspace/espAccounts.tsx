@@ -204,6 +204,9 @@ function AccountDetails({
           {account.sandboxMode === true && (
             <Chip size="small" label="Sandbox" />
           )}
+          {account.trialAccount === true && (
+            <Chip size="small" label="Trial" />
+          )}
           {telnyx && hasDuplicateReceiver(strings(provisioning.warnings)) && (
             <Chip
               size="small"
@@ -804,6 +807,7 @@ function FleetTable({
                     <Stack direction="row" spacing={1} alignItems="center">
                       <span>{row.provider}</span>
                       {row.sandbox && <Chip size="small" label="Sandbox" />}
+                      {row.trial && <Chip size="small" label="Trial" />}
                     </Stack>
                   </TableCell>
                   <TableCell>

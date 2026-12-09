@@ -39,6 +39,7 @@ import { loadEffectivePolicy } from "./routing/store";
 // eslint-disable-next-line import/no-cycle
 import {
   isSandboxAccount,
+  isTrialAccount,
   providerCapabilities,
 } from "./sendingAdapters/registry";
 import {
@@ -91,6 +92,7 @@ export interface ConfigureTelnyxAccountInput {
   managementApiKey?: string;
   webhookPublicKey?: string;
   sandboxMode?: boolean;
+  trialAccount?: boolean;
   callbackBaseUrl?: string;
   senderDomains?: string[];
   senderEmails?: string[];
@@ -236,6 +238,7 @@ function publicAccount(account: Account, connection?: Connection) {
     name: account.name,
     provider: account.provider,
     sandboxMode: isSandboxAccount(account),
+    trialAccount: isTrialAccount(account),
     hasWebhookKey: (connection?.webhookKeys.length ?? 0) > 0,
     callbackUrl: connection ? callbackUrl(account, connection.id) : null,
     hasManagementKey: !!account.encryptedManagementKey,
@@ -675,6 +678,7 @@ function telnyxAuditSnapshot(account: Account, connection?: Connection) {
     name: account.name,
     revision: account.revision,
     sandboxMode: account.providerConfig.sandboxMode !== false,
+    trialAccount: isTrialAccount(account),
     callbackBaseUrl: account.callbackBaseUrl,
     senderDomains: connection?.senderDomains ?? [],
     senderEmails: connection?.senderEmails ?? [],
@@ -735,6 +739,8 @@ export async function configureTelnyxAccount(
     const sandboxMode =
       input.sandboxMode ??
       (existing ? existing.providerConfig.sandboxMode !== false : true);
+    const trialAccount =
+      input.trialAccount ?? (existing ? isTrialAccount(existing) : false);
     const configurationChanged =
       !existing ||
       (input.managementApiKey !== undefined &&
@@ -759,7 +765,7 @@ export async function configureTelnyxAccount(
     const accountValues = {
       name: input.name.trim(),
       provider: "Telnyx" as const,
-      providerConfig: { sandboxMode },
+      providerConfig: { sandboxMode, trialAccount },
       ...(input.managementApiKey !== undefined
         ? {
             encryptedManagementKey: encryptNewsletterSecret(

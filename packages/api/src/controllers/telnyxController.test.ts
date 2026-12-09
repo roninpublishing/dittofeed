@@ -217,6 +217,87 @@ describe("Telnyx account administration over HTTP", () => {
     });
   });
 
+  it("sets, keeps and clears the trial flag through the API, shows it on the account list and fleet, and audits each edit", async () => {
+    const apiKey = await key([...API_OPERATION_SCOPES]);
+    const created = await put(apiKey, telnyx());
+    const { id } = created.json<{ data: { id: string } }>().data;
+    expect(created.json<{ data: unknown }>().data).toMatchObject({
+      trialAccount: false,
+    });
+    const flagged = await put(apiKey, {
+      id,
+      name: "Telnyx main",
+      provider: "Telnyx",
+      trialAccount: true,
+    });
+    expect(flagged.statusCode).toBe(200);
+    expect(flagged.json<{ data: unknown }>().data).toMatchObject({
+      trialAccount: true,
+      revision: 1,
+    });
+    const kept = await put(apiKey, {
+      id,
+      name: "Telnyx main",
+      provider: "Telnyx",
+    });
+    expect(kept.json<{ data: unknown }>().data).toMatchObject({
+      trialAccount: true,
+    });
+    const listed = await app.inject({
+      method: "GET",
+      url: `${base}?workspaceId=${publisherId}`,
+      headers: headers(apiKey),
+    });
+    expect(
+      listed
+        .json<{ data: { accounts: { id: string; trialAccount: boolean }[] } }>()
+        .data.accounts.find((account) => account.id === id),
+    ).toMatchObject({ trialAccount: true });
+    const fleet = await app.inject({
+      method: "GET",
+      url: `${base}/fleet?workspaceId=${publisherId}`,
+      headers: headers(apiKey),
+    });
+    expect(
+      fleet
+        .json<{ data: { trucks: { accountId: string; trial: boolean }[] } }>()
+        .data.trucks.find((truck) => truck.accountId === id),
+    ).toMatchObject({ trial: true });
+    const cleared = await put(apiKey, {
+      id,
+      name: "Telnyx main",
+      provider: "Telnyx",
+      trialAccount: false,
+    });
+    expect(cleared.json<{ data: unknown }>().data).toMatchObject({
+      trialAccount: false,
+    });
+    const history = await app.inject({
+      method: "GET",
+      url: `/api/admin/publications/history?workspaceId=${publisherId}&action=provider.account_upsert`,
+      headers: headers(apiKey),
+    });
+    const { items } = history.json<{
+      data: {
+        items: {
+          previous: { trialAccount: boolean } | null;
+          next: { trialAccount: boolean };
+        }[];
+      };
+    }>().data;
+    expect(
+      items.map((item) => [
+        item.previous?.trialAccount ?? null,
+        item.next.trialAccount,
+      ]),
+    ).toEqual([
+      [true, false],
+      [true, true],
+      [false, true],
+      [null, false],
+    ]);
+  });
+
   it.each<[string, Record<string, unknown>]>([
     ["a Telnyx account with a subuser", telnyx({ username: "subuser" })],
     ["a Telnyx account with a region", telnyx({ region: "eu" })],
@@ -224,6 +305,11 @@ describe("Telnyx account administration over HTTP", () => {
       "a SendGrid account with a sandbox flag",
       { name: "SG", provider: "SendGrid", sandboxMode: true },
     ],
+    [
+      "a SendGrid account with a trial flag",
+      { name: "SG", provider: "SendGrid", trialAccount: true },
+    ],
+    ["a non-boolean trial flag", telnyx({ trialAccount: "yes" })],
     [
       "a SendGrid account with a webhook public key",
       {

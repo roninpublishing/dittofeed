@@ -168,6 +168,7 @@ export const ConfigureSendgridAccountRequest = Type.Object({
   senderEmails: Type.Optional(Type.Array(Mailbox, { maxItems: 100 })),
   webhookPublicKey: Type.Optional(Type.Never()),
   sandboxMode: Type.Optional(Type.Never()),
+  trialAccount: Type.Optional(Type.Never()),
 }, { additionalProperties: false });
 export const ConfigureTelnyxAccountRequest = Type.Object({
   workspaceId: Id, id: Type.Optional(Id), name: Type.String({ minLength: 1, maxLength: 256 }), provider: Type.Literal("Telnyx"),
@@ -175,6 +176,7 @@ export const ConfigureTelnyxAccountRequest = Type.Object({
   apiKey: Type.Optional(Type.String({ minLength: 1, maxLength: 512, writeOnly: true })),
   webhookPublicKey: Type.Optional(Type.String({ minLength: 44, maxLength: 44, pattern: "^[A-Za-z0-9+/]{43}=$", writeOnly: true })),
   sandboxMode: Type.Optional(Type.Boolean()),
+  trialAccount: Type.Optional(Type.Boolean()),
   callbackBaseUrl: Type.Optional(Type.String({ format: "uri", maxLength: 2048 })),
   senderDomains: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 253 }), { maxItems: 100 })),
   senderEmails: Type.Optional(Type.Array(Mailbox, { maxItems: 100 })),

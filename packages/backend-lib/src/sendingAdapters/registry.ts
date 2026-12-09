@@ -68,3 +68,14 @@ export function isSandboxAccount(account: {
     account.providerConfig.sandboxMode !== false
   );
 }
+
+// trial check
+export function isTrialAccount(account: {
+  provider: string;
+  providerConfig: AccountProviderConfig;
+}): boolean {
+  return (
+    account.provider === "Telnyx" &&
+    account.providerConfig.trialAccount === true
+  );
+}

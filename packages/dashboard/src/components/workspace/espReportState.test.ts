@@ -34,6 +34,7 @@ const counts = (extra: Record<string, number> = {}) => ({
   complained: 0,
   unsubscribed: 0,
   clicked: 0,
+  opened: 0,
   ...extra,
 });
 
@@ -47,6 +48,7 @@ const truck = (
   provider: "SendGrid",
   operatorState: "active",
   sandbox: false,
+  trial: false,
   health: {
     state: "ok",
     deferUntil: null,
@@ -102,6 +104,7 @@ describe("parseTruckBreakdown", () => {
       "bounced",
       "complained",
       "unsubscribed",
+      "opened",
       "clicked",
     ] as const) {
       expect(row?.display[key]).toBe("Unknown");
@@ -115,6 +118,22 @@ describe("parseTruckBreakdown", () => {
     expect(row?.display.refused).toBe("Unknown");
     expect(row?.display.accepted).toBe("0");
   });
+
+  it("shows observed opens per ESP account and keeps them unknown without a count", () => {
+    const parsed = parseTruckBreakdown(
+      health([
+        truck("a", {}, { opened: 4 }),
+        { ...truck("b"), opened: undefined },
+      ]),
+    );
+    const built = buildEspRows(parsed);
+    expect(built[0]?.display.opened).toBe("4");
+    expect(built[0]?.sort.opened).toBe(4);
+    expect(built[1]?.display.opened).toBe("Unknown");
+    expect(ESP_COLUMNS.find((column) => column.key === "opened")?.label).toBe(
+      "Observed opens",
+    );
+  });
 });
 
 describe("labels", () => {
@@ -125,6 +144,12 @@ describe("labels", () => {
     expect(stateLabel({ operatorState: "active", sandbox: false })).toBe(
       "Active",
     );
+    expect(
+      stateLabel({ operatorState: "active", sandbox: false, trial: true }),
+    ).toBe("Active · Trial");
+    expect(
+      stateLabel({ operatorState: "paused", sandbox: true, trial: true }),
+    ).toBe("Paused · Sandbox · Trial");
     expect(healthLabel(null)).toBe("Unknown");
     expect(
       healthLabel({

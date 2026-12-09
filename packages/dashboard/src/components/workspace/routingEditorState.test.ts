@@ -678,6 +678,7 @@ describe("preview", () => {
       verification_failed: "Verification failed",
       capacity: "At capacity",
       domain_restricted: "Shared domain",
+      trial_account: "Trial account",
     };
     for (const [reason, label] of Object.entries(labels))
       expect(previewStatusLabel(false, reason)).toBe(label);

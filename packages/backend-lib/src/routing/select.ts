@@ -20,6 +20,7 @@ import { reserveCapacity } from "../sendingAdapters/capacity";
 import {
   isSandboxAccount,
   isSendingProvider,
+  isTrialAccount,
   sendingAdapterFor,
 } from "../sendingAdapters/registry";
 import {
@@ -74,7 +75,8 @@ export type SkipReason =
   | "sandbox"
   | "message_unsupported"
   | "capacity"
-  | "domain_restricted";
+  | "domain_restricted"
+  | "trial_account";
 
 type Attempt = typeof newsletterSendAttempt.$inferSelect;
 type Connection = typeof sendingConnection.$inferSelect;
@@ -98,6 +100,7 @@ export const DEFERRAL_MESSAGES: Record<SkipReason, string> = {
   sandbox: "No available route",
   message_unsupported: "No available route",
   domain_restricted: "No available route",
+  trial_account: "No available route",
 };
 
 export function authorizesSender(
@@ -148,7 +151,7 @@ export function storedDomain(
 
 // permanent blockers
 export function permanentBlock(
-  account: Pick<Account, "operatorState">,
+  account: Pick<Account, "operatorState" | "provider" | "providerConfig">,
   connection: Pick<
     Connection,
     "senderEmails" | "senderDomains" | "provisioning"
@@ -156,6 +159,7 @@ export function permanentBlock(
   from: string,
 ): SkipReason | null {
   if (account.operatorState === "retired") return "truck_retired";
+  if (isTrialAccount(account)) return "trial_account";
   if (!authorizesSender(connection, from)) return "sender_not_authorized";
   const domain = domainOf(from);
   if (domain && storedDomain(connection, domain)?.limit)
@@ -229,6 +233,7 @@ export function evaluateTruck(input: {
   if (account.operatorState !== "active")
     return { ok: false, reason: STATE_REASONS[account.operatorState] };
   if (isSandboxAccount(account)) return { ok: false, reason: "sandbox" };
+  if (isTrialAccount(account)) return { ok: false, reason: "trial_account" };
   if (!gateOpen(publisherId, account, connection))
     return { ok: false, reason: "gate_closed" };
   const readiness = evaluateReadiness(

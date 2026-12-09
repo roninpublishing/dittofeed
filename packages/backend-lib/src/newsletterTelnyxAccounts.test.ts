@@ -251,6 +251,70 @@ describe("telnyx ESP accounts", () => {
     expect(JSON.stringify(items)).not.toContain(rotated);
   });
 
+  it("stores the trial flag, defaults it to false, keeps readiness and revision, and audits previous and next", async () => {
+    const created = await create();
+    expect(created).toMatchObject({ trialAccount: false, revision: 1 });
+    await db()
+      .update(tables.sendingConnection)
+      .set({ status: "ready" })
+      .where(eq(tables.sendingConnection.accountId, created.id));
+    const flagged = await create({
+      id: created.id,
+      apiKey: undefined,
+      managementApiKey: undefined,
+      webhookPublicKey: undefined,
+      trialAccount: true,
+    });
+    expect(flagged).toMatchObject({
+      trialAccount: true,
+      sandboxMode: true,
+      revision: 1,
+      status: "ready",
+    });
+    const [account] = await db()
+      .select()
+      .from(tables.publisherSendgridAccount)
+      .where(eq(tables.publisherSendgridAccount.id, created.id));
+    expect(account!.providerConfig).toEqual({
+      sandboxMode: true,
+      trialAccount: true,
+    });
+    const kept = await create({
+      id: created.id,
+      apiKey: undefined,
+      managementApiKey: undefined,
+      webhookPublicKey: undefined,
+    });
+    expect(kept).toMatchObject({ trialAccount: true });
+    const cleared = await create({
+      id: created.id,
+      apiKey: undefined,
+      managementApiKey: undefined,
+      webhookPublicKey: undefined,
+      trialAccount: false,
+    });
+    expect(cleared).toMatchObject({ trialAccount: false });
+    const { items } = await history();
+    expect(items).toHaveLength(4);
+    // newest first
+    expect(items[0]).toMatchObject({
+      previous: { trialAccount: true },
+      next: { trialAccount: false },
+    });
+    expect(items[1]).toMatchObject({
+      previous: { trialAccount: true },
+      next: { trialAccount: true },
+    });
+    expect(items[2]).toMatchObject({
+      previous: { trialAccount: false },
+      next: { trialAccount: true },
+    });
+    expect(items[3]).toMatchObject({
+      previous: null,
+      next: { trialAccount: false },
+    });
+  });
+
   it.each<[string, Partial<ConfigureTelnyxAccountInput>, string]>([
     [
       "a short public key",

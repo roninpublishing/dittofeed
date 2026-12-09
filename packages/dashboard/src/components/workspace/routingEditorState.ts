@@ -709,6 +709,7 @@ const previewReasons: Record<string, string> = {
   sandbox: "Sandbox",
   message_unsupported: "Message unsupported",
   domain_restricted: "Shared domain",
+  trial_account: "Trial account",
 };
 
 export function previewStatusLabel(

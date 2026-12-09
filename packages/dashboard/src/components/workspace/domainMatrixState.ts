@@ -17,6 +17,7 @@ export interface MatrixTruck {
   name: string;
   provider: string;
   sandbox: boolean;
+  trial: boolean;
   operatorState: string;
 }
 
@@ -87,6 +88,7 @@ export const SKIP_REASON_LABELS: Record<string, string> = {
   message_unsupported: "Unsupported",
   capacity: "At capacity",
   domain_restricted: "Shared domain",
+  trial_account: "Trial account",
 };
 
 export function skipReasonLabel(reason: unknown): string {
@@ -145,6 +147,7 @@ function parseTruck(input: Record<string, unknown>): MatrixTruck | null {
     name: str(input.name) ?? accountId,
     provider: str(input.provider) ?? "",
     sandbox: input.sandbox === true,
+    trial: input.trial === true,
     operatorState: str(input.operatorState) ?? "",
   };
 }

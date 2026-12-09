@@ -12,7 +12,7 @@ export type TruckScopeKind = "account" | "domain" | "pool" | "ip";
 export type TruckCircuitState = "ok" | "degraded" | "open" | "half_open" | "suspended";
 export type TruckReadiness = { ready: boolean; findings: string[]; warnings?: string[]; source?: string };
 export type EspProvider = "SendGrid" | "Telnyx";
-export type AccountProviderConfig = { sandboxMode?: boolean };
+export type AccountProviderConfig = { sandboxMode?: boolean; trialAccount?: boolean };
 export type WebhookMode = "manual" | "automatic";
 export type ProviderWritesSource = "operator" | "webhook_mode" | "legacy";
 export type WebhookSyncState = { state: "ok" | "failed"; at: string; code?: string; actions?: number };
@@ -207,12 +207,6 @@ export const sendingPoolBinding = pgTable("SendingPoolBinding", {
   poolId: uuid().notNull().references(() => sendingPool.id, { onDelete: "cascade" }),
   providerPoolName: text().notNull(),
 }, (t) => [unique().on(t.connectionId, t.poolId)]);
-
-export const newsletterDefault = pgTable("NewsletterDefault", {
-  newsletterId: uuid().primaryKey().references(() => newsletter.workspaceId, { onDelete: "cascade" }),
-  selection: jsonb().$type<EspSelection | null>(),
-  updatedAt: updatedAt(),
-});
 
 export type RoutingStickiness = "contact" | "none";
 export const routingPolicy = pgTable("RoutingPolicy", {

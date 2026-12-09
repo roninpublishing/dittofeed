@@ -597,6 +597,27 @@ test("ESP account upsert needs every independent grant, accepts a Telnyx body an
   assert.equal(calls.length, 2);
 });
 
+test("ESP account upsert round trips the Telnyx trial flag and rejects it for SendGrid or as a non-boolean", async () => {
+  const full = [...API_OPERATION_SCOPES] as BridgeConfig["scopes"];
+  const upsert = [...createOperations(accountsDocument, full).values()][0]!;
+  const calls: { body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: full }, async (_input, init) => {
+    calls.push({ body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{"trialAccount":true}}', { headers: { "content-type": "application/json" } });
+  });
+  const publicKey = "A".repeat(43) + "=";
+  const telnyx = { name: "Telnyx", provider: "Telnyx", apiKey: "runtime-secret", webhookPublicKey: publicKey, sandboxMode: false };
+  for (const trialAccount of [true, false]) {
+    const response = await bridge.invoke(upsert, { body: { ...telnyx, trialAccount } });
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls.at(-1)!.body, { ...telnyx, trialAccount, workspaceId });
+  }
+  const sendgrid = { name: "SendGrid", provider: "SendGrid", managementApiKey: "SG.a.b" };
+  await assert.rejects(bridge.invoke(upsert, { body: { ...sendgrid, trialAccount: true } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(upsert, { body: { ...telnyx, trialAccount: "yes" } }), /Invalid tool arguments/);
+  assert.equal(calls.length, 2);
+});
+
 const queryParameters = (...names: string[]) => names.map((name) => ({ name, in: "query", required: name !== "scopeKey", schema: { type: "string" } }));
 const settingsBody = (schema: unknown) => ({ requestBody: { required: true, content: { "application/json": { schema: JSON.parse(JSON.stringify(schema)) } } } });
 const providerDocument: ApiDocument = { paths: {

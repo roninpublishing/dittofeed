@@ -133,6 +133,7 @@ export default function DomainMatrix({
                     <Stack direction="row" spacing={0.5} alignItems="center">
                       <span>{truck.name}</span>
                       {truck.sandbox && <Chip size="small" label="Sandbox" />}
+                      {truck.trial && <Chip size="small" label="Trial" />}
                     </Stack>
                   </TableCell>
                 ))}

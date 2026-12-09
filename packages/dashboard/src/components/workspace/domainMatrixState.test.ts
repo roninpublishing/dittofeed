@@ -131,6 +131,19 @@ describe("parseDomainMatrix", () => {
   });
 });
 
+describe("trial trucks", () => {
+  it("reads the trial flag and defaults it to false", () => {
+    const parsed = parseDomainMatrix({
+      trucks: [
+        { accountId: "t", name: "Trial", provider: "Telnyx", trial: true },
+        { accountId: "u", name: "Plain", provider: "Telnyx" },
+      ],
+      domains: [],
+    });
+    expect(parsed.trucks.map((item) => item.trial)).toEqual([true, false]);
+  });
+});
+
 describe("labels", () => {
   it("maps every skip reason to a short label", () => {
     expect(skipReasonLabel("sandbox")).toBe("Sandbox");
@@ -143,6 +156,7 @@ describe("labels", () => {
     expect(skipReasonLabel("sender_not_authorized")).toBe("Not authorized");
     expect(skipReasonLabel("circuit_open")).toBe("Circuit open");
     expect(skipReasonLabel("domain_restricted")).toBe("Shared domain");
+    expect(skipReasonLabel("trial_account")).toBe("Trial account");
     expect(skipReasonLabel("future_reason")).toBe("future reason");
     expect(skipReasonLabel(null)).toBe("");
     for (const reason of [

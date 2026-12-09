@@ -337,6 +337,66 @@ describe("delivery report by ESP account", () => {
     }
   });
 
+  it("counts observed opens once per send on the accepting truck, not on a refused one, and ignores opens without an account", async () => {
+    const w = await world();
+    const minute = 60_000;
+    const at = (offset: number) =>
+      new Date(w.now - 3_600_000 + offset * minute);
+    try {
+      // refused on A, accepted on B
+      const failedOver = await w.send("accepted", [
+        {
+          accountId: w.a,
+          state: "refused",
+          failoverClass: "refused_truck",
+          at: at(0),
+        },
+        {
+          accountId: w.b,
+          state: "accepted",
+          failoverClass: "accepted",
+          at: at(1),
+        },
+      ]);
+      const onlyA = await w.send("accepted", [
+        {
+          accountId: w.a,
+          state: "accepted",
+          failoverClass: "accepted",
+          at: at(2),
+        },
+      ]);
+      await w.emit([
+        w.event(failedOver, InternalEventType.EmailOpened, w.b, at(10)),
+        w.event(failedOver, InternalEventType.EmailOpened, w.b, at(11)),
+        w.event(failedOver, InternalEventType.EmailOpened, w.b, at(12)),
+        w.event(onlyA, InternalEventType.EmailOpened, w.a, at(13)),
+        // unstamped open
+        w.event(failedOver, InternalEventType.EmailOpened, w.b, at(14), {
+          newsletterSendId: "",
+          sendingAccountId: "",
+          messageId: randomUUID(),
+        }),
+      ]);
+      const { truckBreakdown } = await trucksReport(w.parent.id);
+      const truck = (accountId: string) =>
+        truckBreakdown.trucks.find((item) => item.accountId === accountId)!;
+      expect(truck(w.b)).toMatchObject({ opened: 1, clicked: 0 });
+      expect(truck(w.a)).toMatchObject({ opened: 1, clicked: 0 });
+      expect(
+        truckBreakdown.newsletters.find((row) => row.accountId === w.b),
+      ).toMatchObject({ opened: 1 });
+      expect(
+        truckBreakdown.newsletters.find((row) => row.accountId === w.a),
+      ).toMatchObject({ opened: 1 });
+      const scoped = await trucksReport(w.parent.id, w.b);
+      expect(scoped.truckBreakdown.trucks).toHaveLength(1);
+      expect(scoped.truckBreakdown.trucks[0]).toMatchObject({ opened: 1 });
+    } finally {
+      await cleanup(w.child.workspaceId, w.parent.id);
+    }
+  });
+
   it("honors the report range at both boundaries for attempts and events", async () => {
     const w = await world();
     const periodStart = new Date(w.now - 3 * 3_600_000);
@@ -439,6 +499,7 @@ describe("delivery report by ESP account", () => {
         delivered: null,
         bounced: null,
         clicked: null,
+        opened: null,
       });
       const idle = report.truckBreakdown.trucks.find(
         (item) => item.accountId === w.a,

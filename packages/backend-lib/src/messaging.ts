@@ -584,7 +584,7 @@ function renderValues<T extends TemplateDictionary<T>>({
 
 /**
  * Validate routability at confirmation, not once per recipient. Only an explicit
- * selection is stored; the newsletter default is resolved at claim time.
+ * selection is stored; the routing policy is resolved at claim time.
  * null records the deliberate absence of an ESP selection for native providers.
  */
 export async function confirmEmailSelection({

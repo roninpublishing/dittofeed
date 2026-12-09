@@ -22,6 +22,7 @@ import { workspace } from "../db/schema";
 import { NewsletterInfrastructureError } from "../newsletterSendgrid";
 import {
   isSandboxAccount,
+  isTrialAccount,
   ProviderCapabilities,
   providerCapabilities,
 } from "../sendingAdapters/registry";
@@ -62,6 +63,7 @@ export interface MatrixTruck {
   name: string;
   provider: string;
   sandbox: boolean;
+  trial: boolean;
   operatorState: TruckOperatorState;
   capabilities: ProviderCapabilities;
 }
@@ -372,6 +374,7 @@ export async function getDomainMatrix(
         name: account.name,
         provider: account.provider,
         sandbox: isSandboxAccount(account),
+        trial: isTrialAccount(account),
         operatorState: account.operatorState,
         capabilities: providerCapabilities(account.provider),
       }),

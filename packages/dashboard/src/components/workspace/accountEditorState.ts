@@ -28,6 +28,7 @@ export interface AccountForm {
   apiKey: string;
   webhookKey: string;
   sandboxMode: boolean;
+  trialAccount: boolean;
   domains: string;
   emails: string;
 }
@@ -54,6 +55,7 @@ export interface TelnyxAccountBody {
   managementApiKey?: string;
   webhookPublicKey?: string;
   sandboxMode: boolean;
+  trialAccount: boolean;
   callbackBaseUrl?: string;
   senderDomains: string[];
   senderEmails: string[];
@@ -89,6 +91,7 @@ export function buildAccountBody(form: AccountForm): AccountBodyResult {
         ...(managementKey ? { managementApiKey: managementKey } : {}),
         ...(webhookKey ? { webhookPublicKey: webhookKey } : {}),
         sandboxMode: form.sandboxMode,
+        trialAccount: form.trialAccount,
         ...(callbackBaseUrl ? { callbackBaseUrl } : {}),
         senderDomains: list(form.domains),
         senderEmails: list(form.emails),

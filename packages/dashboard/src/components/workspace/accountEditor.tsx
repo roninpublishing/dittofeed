@@ -46,6 +46,9 @@ export default function AccountEditor({
   const [sandboxMode, setSandboxMode] = useState(
     account ? account.sandboxMode === true : true,
   );
+  const [trialAccount, setTrialAccount] = useState(
+    account?.trialAccount === true,
+  );
   const [domains, setDomains] = useState(
     strings(account?.senderDomains).join("\n"),
   );
@@ -83,6 +86,7 @@ export default function AccountEditor({
             apiKey: sendingKey,
             webhookKey,
             sandboxMode,
+            trialAccount,
             domains,
             emails,
           });
@@ -226,6 +230,17 @@ export default function AccountEditor({
             />
           }
           label="Sandbox"
+        />
+      )}
+      {telnyx && (
+        <FormControlLabel
+          control={
+            <Switch
+              checked={trialAccount}
+              onChange={(event) => setTrialAccount(event.target.checked)}
+            />
+          }
+          label="Trial account"
         />
       )}
     </EditorDialog>

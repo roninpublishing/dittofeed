@@ -29,6 +29,7 @@ export interface EventCounts {
   complained: number | null;
   unsubscribed: number | null;
   clicked: number | null;
+  opened: number | null;
 }
 
 export type TruckCounts = LedgerCounts & EventCounts;
@@ -40,6 +41,7 @@ const noEvents = (): EventCounts => ({
   complained: null,
   unsubscribed: null,
   clicked: null,
+  opened: null,
 });
 
 const emptyLedger = (): LedgerCounts => ({
@@ -60,6 +62,7 @@ const zeroEvents = (): EventCounts => ({
   complained: 0,
   unsubscribed: 0,
   clicked: 0,
+  opened: 0,
 });
 
 // additive counts
@@ -114,6 +117,7 @@ interface EventRow {
   complained: number;
   unsubscribed: number;
   clicked: number;
+  opened: number;
 }
 
 // provider outcomes per accepted truck
@@ -148,7 +152,7 @@ async function loadEventRows(input: {
       WHERE workspace_id IN ${qb.addQueryValue(input.newsletterIds, "Array(String)")}
         AND event_time >= parseDateTime64BestEffort(${qb.addQueryValue(input.periodStart.toISOString(), "String")}, 3, 'UTC')
         AND event_time <= parseDateTime64BestEffort(${qb.addQueryValue(input.periodEnd.toISOString(), "String")}, 3, 'UTC')
-        AND (event IN ${qb.addQueryValue([...terminal, InternalEventType.EmailMarkedSpam, InternalEventType.EmailClicked], "Array(String)")}
+        AND (event IN ${qb.addQueryValue([...terminal, InternalEventType.EmailMarkedSpam, InternalEventType.EmailClicked, InternalEventType.EmailOpened], "Array(String)")}
           OR (event = '${InternalEventType.SubscriptionChange}' AND action = 'Unsubscribe'))
     ), per_send AS (
       SELECT workspace_id, sendIdentity,
@@ -156,6 +160,7 @@ async function loadEventRows(input: {
         argMaxIf(event, tuple(event_time, terminalPriority, message_id), event IN ${qb.addQueryValue(terminal, "Array(String)")}) AS outcome,
         maxIf(1, event = '${InternalEventType.EmailMarkedSpam}') AS complained,
         maxIf(1, event = '${InternalEventType.EmailClicked}') AS clicked,
+        maxIf(1, event = '${InternalEventType.EmailOpened}') AS opened,
         maxIf(1, event = '${InternalEventType.SubscriptionChange}') AS unsubscribed
       FROM window_events
       WHERE hasSendIdentity
@@ -165,7 +170,7 @@ async function loadEventRows(input: {
       countIf(outcome = '${InternalEventType.EmailDelivered}') AS delivered,
       countIf(outcome = '${InternalEventType.EmailBounced}') AS bounced,
       countIf(outcome = '${InternalEventType.EmailDropped}') AS dropped,
-      sum(complained) AS complained, sum(unsubscribed) AS unsubscribed, sum(clicked) AS clicked
+      sum(complained) AS complained, sum(unsubscribed) AS unsubscribed, sum(clicked) AS clicked, sum(opened) AS opened
     FROM per_send
     ${input.accountId ? `WHERE accountId = ${qb.addQueryValue(input.accountId, "String")}` : ""}
     GROUP BY newsletterId, accountId, laneKey`,
@@ -183,6 +188,7 @@ async function loadEventRows(input: {
     complained: Number(row.complained),
     unsubscribed: Number(row.unsubscribed),
     clicked: Number(row.clicked),
+    opened: Number(row.opened),
   }));
 }
 
@@ -196,6 +202,7 @@ function sumEvents(rows: EventRow[], available: boolean): EventCounts {
       complained: (total.complained ?? 0) + row.complained,
       unsubscribed: (total.unsubscribed ?? 0) + row.unsubscribed,
       clicked: (total.clicked ?? 0) + row.clicked,
+      opened: (total.opened ?? 0) + row.opened,
     }),
     zeroEvents(),
   );
@@ -314,6 +321,7 @@ export async function getTruckBreakdown(input: {
       provider: account.provider,
       operatorState: truck?.operatorState ?? null,
       sandbox: truck?.sandbox ?? false,
+      trial: truck?.trial ?? false,
       health: truck
         ? {
             state: truck.health.health,

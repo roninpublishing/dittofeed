@@ -450,6 +450,94 @@ describe("domain and sender matrix", () => {
     );
   });
 
+  it("skips a trial Telnyx account with trial_account in the claim, matrix, eligibility and enqueue", async () => {
+    await db()
+      .update(tables.sendingConnection)
+      .set({
+        provisioning: provisioned([
+          {
+            domain: "example.com",
+            subdomain: "",
+            valid: true,
+            status: "verified",
+            dns: [],
+          },
+        ]),
+      })
+      .where(eq(tables.sendingConnection.accountId, idOf("tx-live")));
+    await seedReadiness([idOf("tx-live")]);
+    expect(await cell("example.com", "tx-live")).toMatchObject({
+      eligible: true,
+      blocker: null,
+    });
+    await db()
+      .update(tables.publisherSendgridAccount)
+      .set({ providerConfig: { sandboxMode: false, trialAccount: true } })
+      .where(eq(tables.publisherSendgridAccount.id, idOf("tx-live")));
+    expect(await cell("example.com", "tx-live")).toMatchObject({
+      eligible: false,
+      blocker: "trial_account",
+    });
+    expect(
+      (await getDomainMatrix(publisherId)).trucks.find(
+        (truck) => truck.accountId === idOf("tx-live"),
+      ),
+    ).toMatchObject({ sandbox: false, trial: true });
+    await putRoutingPolicy({
+      publisherId,
+      entries: [
+        automatic("tx-live", { tier: 0 }),
+        automatic("sg-main", { tier: 1 }),
+      ],
+      actor: "test",
+    });
+    const eligibility = await getNewsletterEligibility({
+      publisherId,
+      newsletterId,
+      senderDomain: "example.com",
+    });
+    expect(eligibility.domains[0]!.eligibleCount).toBe(1);
+    const listed = new Map(
+      eligibility.domains[0]!.routes.map((route) => [
+        route.accountId,
+        route.reason,
+      ]),
+    );
+    expect(listed.get(idOf("tx-live"))).toBe("trial_account");
+    expect((await enqueue()).isOk()).toBe(true);
+    await drainNewsletterSends();
+    const [attempt] = await db()
+      .select()
+      .from(tables.newsletterSendAttempt)
+      .innerJoin(
+        tables.newsletterSend,
+        eq(tables.newsletterSend.id, tables.newsletterSendAttempt.sendId),
+      )
+      .where(eq(tables.newsletterSend.publisherId, publisherId))
+      .orderBy(asc(tables.newsletterSendAttempt.attemptNo));
+    expect(attempt!.NewsletterSendAttempt.accountId).toBe(idOf("sg-main"));
+    const claimed = new Map(
+      (
+        attempt!.NewsletterSendAttempt.routeDecision!.candidates as {
+          accountId: string;
+          result: string;
+        }[]
+      ).map((candidate) => [
+        candidate.accountId,
+        candidate.result === "chosen" ? null : candidate.result,
+      ]),
+    );
+    expect(claimed).toEqual(listed);
+    await putRoutingPolicy({
+      publisherId,
+      entries: [automatic("tx-live")],
+      actor: "test",
+    });
+    expect((await enqueue())._unsafeUnwrapErr().variant).toMatchObject({
+      message: "no_route_for_sender",
+    });
+  });
+
   it("lists the newsletters that use a domain from sends only, per newsletter", async () => {
     await putRoutingPolicy({
       publisherId,

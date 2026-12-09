@@ -13,7 +13,8 @@ import * as batch from "../apps/batch";
 import { clickhouseClient } from "../clickhouse";
 import config, { Config } from "../config";
 import { db, pool } from "../db";
-import { newsletterErasure, newsletterSend, newsletterTrackingDomain, newsletterWebhookReceipt, publisherSendgridAccount } from "../db/schema";
+import { newsletterErasure, newsletterSend, newsletterSendAttempt, newsletterTrackingDomain, newsletterWebhookReceipt, publisherSendgridAccount, sendingConnection } from "../db/schema";
+import { getPublisherDeliveryHealth } from "../newsletterReporting";
 import { newsletterContactHash } from "../newsletterSubscriptions";
 import { decrypt, encrypt } from "../secrets";
 import { EventType, InternalEventType } from "../types";
@@ -375,6 +376,55 @@ describe("canonical send Queue-to-ClickHouse opens", () => {
     for (const secret of [send.token, BROWSER, "198.51.100.11", "203.0.113.77"]) {
       expect(JSON.stringify(native)).not.toContain(secret);
     }
+  });
+
+  it("stamps the accepting account from the stored send on the native open and counts it on that ESP account after a failover", async () => {
+    const second = randomUUID();
+    const secondConnection = randomUUID();
+    await db().insert(publisherSendgridAccount).values({ id: second, publisherId: newsletter.publisherId, name: "Tracking fixture second ESP" });
+    await db().insert(sendingConnection).values({
+      id: secondConnection, publisherId: newsletter.publisherId, accountId: second,
+      username: `fixture-${randomUUID()}`, administrativeEmail: "fixture@example.invalid",
+    });
+    const routed = await createTrackedSendFixture({ ...newsletter, accountId: second, connectionId: secondConnection });
+    const startedAt = new Date(Date.now() - 600_000);
+    await db().insert(newsletterSendAttempt).values([
+      { account: newsletter.accountId, connection: newsletter.connectionId, state: "refused" as const, failoverClass: "refused_truck" },
+      { account: second, connection: secondConnection, state: "accepted" as const, failoverClass: "accepted" },
+    ].map((attempt, index) => ({
+      sendId: routed.sendId, attemptNo: index + 1, accountId: attempt.account, connectionId: attempt.connection,
+      accountRevision: 1, connectionRevision: 1, provider: "SendGrid",
+      lane: { accountId: attempt.account, mode: "automatic" as const }, candidateIpIds: [],
+      state: attempt.state, failoverClass: attempt.failoverClass, startedAt: new Date(startedAt.getTime() + index * 1000),
+    })));
+    await captureEmailOpenRequests([hit({ token: routed.token }), hit({ token: routed.token, request: { ...request, receivedAt: new Date(Date.parse(request.receivedAt) + 1000).toISOString() } })]);
+    const native = await findUserEvents({ workspaceId: newsletter.workspaceId, event: [InternalEventType.EmailOpened] });
+    expect(native).toHaveLength(2);
+    for (const event of native) {
+      expect(JSON.parse(event.properties)).toMatchObject({
+        messageId: routed.messageId, evidenceSource: "owned_pixel", engagementClassification: "observed_unqualified",
+        newsletterSendId: routed.sendId, sendingAccountId: second,
+      });
+    }
+    const { truckBreakdown } = await getPublisherDeliveryHealth(newsletter.publisherId, undefined, { trucks: true });
+    const trucks = new Map((truckBreakdown?.trucks ?? []).map((truck) => [truck.accountId, truck]));
+    expect(trucks.get(second)).toMatchObject({ opened: 1, accepted: 1 });
+    expect(trucks.get(newsletter.accountId)).toMatchObject({ opened: 0, refused: 1, accepted: 0 });
+  });
+
+  it("writes no account on an open for a send without a stored account, and counts nothing per ESP account", async () => {
+    await db().update(newsletterSend).set({
+      accountId: null, accountRevision: null, connectionId: null, connectionRevision: null,
+      selection: null, candidateIpIds: null,
+    }).where(eq(newsletterSend.id, send.sendId));
+    await captureEmailOpenRequests([hit()]);
+    const native = await findUserEvents({ workspaceId: newsletter.workspaceId, event: [InternalEventType.EmailOpened] });
+    expect(native).toHaveLength(1);
+    const properties = JSON.parse(native[0]!.properties);
+    expect(properties.newsletterSendId).toBe(send.sendId);
+    expect(properties.sendingAccountId ?? null).toBeNull();
+    const { truckBreakdown } = await getPublisherDeliveryHealth(newsletter.publisherId, undefined, { trucks: true });
+    expect(truckBreakdown?.trucks.map((truck) => truck.opened)).toEqual([0]);
   });
 
   it("retains aged Queue classification/native history after raw expiry, with independent 30-day actor columns", async () => {

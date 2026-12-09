@@ -20,6 +20,7 @@ export interface Counts {
   complained: number | null;
   unsubscribed: number | null;
   clicked: number | null;
+  opened: number | null;
 }
 
 export type CountKey = keyof Counts;
@@ -51,6 +52,7 @@ export interface TruckReport {
   provider: string;
   operatorState: string;
   sandbox: boolean;
+  trial: boolean;
   health: TruckHealth | null;
   capacity: TruckCapacity | null;
   counts: Counts;
@@ -87,6 +89,7 @@ export type EspColumnKey =
   | "bounced"
   | "complained"
   | "unsubscribed"
+  | "opened"
   | "clicked";
 
 type SortValue = string | number | null;
@@ -114,6 +117,7 @@ export const ESP_COLUMNS: { key: EspColumnKey; label: string }[] = [
   { key: "bounced", label: "Bounced" },
   { key: "complained", label: "Complained" },
   { key: "unsubscribed", label: "Unsubscribed" },
+  { key: "opened", label: "Observed opens" },
   { key: "clicked", label: "Observed clicks" },
 ];
 
@@ -130,6 +134,7 @@ const EVENT_KEYS: CountKey[] = [
   "complained",
   "unsubscribed",
   "clicked",
+  "opened",
 ];
 
 const OPERATOR_ORDER = ["active", "draining", "paused", "retired"];
@@ -181,6 +186,7 @@ export function parseCounts(
     complained: read("complained"),
     unsubscribed: read("unsubscribed"),
     clicked: read("clicked"),
+    opened: read("opened"),
   };
 }
 
@@ -236,6 +242,7 @@ export function parseTruckBreakdown(health: unknown): TruckBreakdown | null {
           provider: str(item.provider) ?? "",
           operatorState: str(item.operatorState) ?? "",
           sandbox: item.sandbox === true,
+          trial: item.trial === true,
           health: parseHealth(item.health),
           capacity: parseCapacity(item.capacity),
           counts: parseCounts(item, observationsAvailable),
@@ -291,10 +298,12 @@ export function countText(value: number | null): string {
 export function stateLabel(truck: {
   operatorState: string;
   sandbox: boolean;
+  trial?: boolean;
 }): string {
   const base =
     OPERATOR_LABELS[truck.operatorState] ?? (truck.operatorState || UNKNOWN);
-  return truck.sandbox ? `${base} · Sandbox` : base;
+  const flags = [truck.sandbox ? "Sandbox" : "", truck.trial ? "Trial" : ""];
+  return [base, ...flags.filter(Boolean)].join(" · ");
 }
 
 export function healthLabel(health: TruckHealth | null): string {
@@ -339,6 +348,7 @@ function countCells(counts: Counts) {
     bounced: counts.bounced,
     complained: counts.complained,
     unsubscribed: counts.unsubscribed,
+    opened: counts.opened,
     clicked: counts.clicked,
   };
 }
@@ -355,6 +365,7 @@ function countTexts(counts: Counts) {
     bounced: countText(cells.bounced),
     complained: countText(cells.complained),
     unsubscribed: countText(cells.unsubscribed),
+    opened: countText(cells.opened),
     clicked: countText(cells.clicked),
   };
 }

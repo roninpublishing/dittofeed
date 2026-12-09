@@ -233,6 +233,17 @@ export interface CaptureEmailOpenRequestInput {
   eventId: string;
 }
 
+// sending account stamp
+function stampOf(send: typeof newsletterSend.$inferSelect | undefined) {
+  if (!send) return {};
+  return {
+    newsletterSendId: send.id,
+    sendingAccountId: send.accountId,
+    sendingIpId: send.ipId,
+    sendingPoolId: send.poolId,
+  };
+}
+
 /** Queue retries are the only recovery mechanism. Never acknowledge partial
  * classification/native projection success, and never create a PG hit row. */
 export async function captureEmailOpenRequests(inputs: readonly CaptureEmailOpenRequestInput[]): Promise<void> {
@@ -306,6 +317,7 @@ export async function captureEmailOpenRequests(inputs: readonly CaptureEmailOpen
         const opens = allEvents.filter((event) => event.method === "GET");
         const projected = await findProjectedEmailOpenEventIds(workspaceId, opens.map((event) => event.eventId));
         const pending = opens.filter((event) => !projected.has(event.eventId));
+        const sends = new Map(mappings.map((mapping) => [mapping.logicalMessageId, mapping]));
         if (pending.length) await submitBatch({ workspaceId, data: {
           context: { source: SourceType.Webhook },
           batch: pending.map((event) => ({
@@ -317,6 +329,7 @@ export async function captureEmailOpenRequests(inputs: readonly CaptureEmailOpen
               evidenceId: event.eventId, evidenceSource: "owned_pixel",
               engagementClassification: "observed_unqualified",
               openedAt: new Date(event.occurredAt).toISOString(),
+              ...stampOf(sends.get(event.messageId)),
             },
           })),
         } }, { writeModeOverride: "ch-sync", workspaceLockHeld: true });

@@ -24,6 +24,7 @@ import {
 } from "../sendingAdapters/capacity";
 import {
   isSandboxAccount,
+  isTrialAccount,
   ProviderCapabilities,
   providerCapabilities,
 } from "../sendingAdapters/registry";
@@ -194,6 +195,7 @@ export interface FleetTruck {
   name: string;
   provider: string;
   sandbox: boolean;
+  trial: boolean;
   capabilities: ProviderCapabilities;
   region: string;
   connectionStatus: string | null;
@@ -393,6 +395,7 @@ export async function getFleet(publisherId: string, now: Date = new Date()) {
       name: account.name,
       provider: account.provider,
       sandbox: isSandboxAccount(account),
+      trial: isTrialAccount(account),
       capabilities: providerCapabilities(account.provider),
       region: account.region,
       connectionStatus,

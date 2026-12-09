@@ -99,6 +99,23 @@ describe("parseFleet", () => {
     expect(merged.map((row) => row.sandbox)).toEqual([true, false, true]);
   });
 
+  it("carries the trial flag from the fleet or the account and defaults it to false", () => {
+    const parsed = parseFleet({
+      trucks: [truck("a", { trial: true }), truck("b")],
+    });
+    expect(parsed.trucks.map((item) => item.trial)).toEqual([true, false]);
+    const merged = buildFleetRows(
+      [
+        { id: "a", name: "A", provider: "Telnyx" },
+        { id: "b", name: "B", provider: "SendGrid" },
+        { id: "c", name: "C", provider: "Telnyx", trialAccount: true },
+      ],
+      parsed,
+      null,
+    );
+    expect(merged.map((row) => row.trial)).toEqual([true, false, true]);
+  });
+
   it("keeps unknown capacity distinct from zero remaining", () => {
     expect(fleet.trucks[0]?.capacity).toBeNull();
     expect(fleet.trucks[1]?.capacity?.remaining).toBe(0);

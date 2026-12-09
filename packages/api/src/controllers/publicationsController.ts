@@ -508,7 +508,7 @@ export default async function publicationsController(fastify: FastifyInstance) {
       schema: {
         ...base,
         description:
-          "Read independent ESP accounts, their resources and optional newsletter defaults. Never returns stored keys.",
+          "Read independent ESP accounts and their resources. Never returns stored keys.",
         querystring: contracts.PublisherQuery,
       },
     },

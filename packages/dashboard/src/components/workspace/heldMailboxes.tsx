@@ -29,6 +29,7 @@ import {
   heldReasonLabel,
   heldSettingSummary,
   heldStatusLabel,
+  heldWaitsForManualAction,
   isHeldMode,
   parseHeldHours,
 } from "./heldMailboxState";
@@ -43,6 +44,20 @@ function useCanManage(workspaceId: string): boolean {
     "memberRoles",
   ]);
   return canManageHeldMailboxes(authMode ?? "", memberRoles, workspaceId);
+}
+
+function useHeldSettings(apiBase: string, workspaceId: string) {
+  return useQuery({
+    queryKey: ["held-mailbox-settings", apiBase, workspaceId],
+    staleTime: 15_000,
+    queryFn: async ({ signal }) => {
+      const response = await axios.get<{ data: unknown }>(
+        `${apiBase}/api/publications/held-mailboxes/settings`,
+        { params: { workspaceId }, signal },
+      );
+      return record(response.data.data);
+    },
+  });
 }
 
 export function HeldMailboxes({
@@ -71,6 +86,7 @@ export function HeldMailboxes({
     },
   });
   const items = held.data ?? [];
+  const defaults = useHeldSettings(apiBase, workspaceId).data ?? {};
   const refresh = async () => {
     await Promise.all([
       queryClient.invalidateQueries({
@@ -98,6 +114,20 @@ export function HeldMailboxes({
     {
       label: "Held since",
       render: (item: RecordValue) => date(item.heldSince),
+    },
+    {
+      label: "Automatic handling",
+      render: (item: RecordValue) => {
+        const override = rows(defaults.newsletters).find(
+          (entry) => entry.newsletterId === item.newsletterId,
+        );
+        return heldWaitsForManualAction(
+          heldSettingSummary(defaults, override).mode,
+          item.reason,
+        )
+          ? "Manual action"
+          : "";
+      },
     },
     {
       label: "Receipt status",
@@ -209,17 +239,7 @@ export function HeldMailboxSettings({
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const settings = useQuery({
-    queryKey: ["held-mailbox-settings", apiBase, workspaceId],
-    staleTime: 15_000,
-    queryFn: async ({ signal }) => {
-      const response = await axios.get<{ data: unknown }>(
-        `${apiBase}/api/publications/held-mailboxes/settings`,
-        { params: { workspaceId }, signal },
-      );
-      return record(response.data.data);
-    },
-  });
+  const settings = useHeldSettings(apiBase, workspaceId);
   const defaults = settings.data ?? {};
   const override = newsletterId
     ? rows(defaults.newsletters).find(

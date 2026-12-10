@@ -1968,12 +1968,19 @@ describe("durable newsletter sends and signed inbox", () => {
         eq(tables.newsletterWebhookReceipt.eventId, eventId),
       ));
     }
-    async function failedHold(eventId = "held-unsubscribe") {
+    const invalidAddress = { bounce_classification: "Invalid Address" };
+    async function failedHold(
+      eventId = "held-unsubscribe",
+      name = "unsubscribe",
+      extra: Record<string, unknown> = {},
+    ) {
       const row = await acceptedFirst();
       const next = await enqueue();
-      jest.spyOn(subscriptions, "upsertNewsletterConsent")
-        .mockRejectedValue(new Error("consent store down"));
-      await callback(0, [negativeEvent(row, eventId)]);
+      if (name.endsWith("unsubscribe"))
+        jest.spyOn(subscriptions, "upsertNewsletterConsent")
+          .mockRejectedValue(new Error("consent store down"));
+      else projection.mockRejectedValue(new Error("projection down"));
+      await callback(0, [{ ...negativeEvent(row, eventId, name), ...extra }]);
       await drainNewsletterWebhookReceipts();
       expect(await receiptRow(eventId)).toMatchObject({
         attempts: 1,
@@ -1984,6 +1991,7 @@ describe("durable newsletter sends and signed inbox", () => {
       await drainNewsletterWebhookReceipts();
       const failed = await receiptRow(eventId);
       expect(failed.failedAt).not.toBeNull();
+      projection.mockResolvedValue(undefined);
       return { row, next, receiptId: failed.id, eventId };
     }
     async function dueSend(sendId: string) {
@@ -2209,9 +2217,13 @@ describe("durable newsletter sends and signed inbox", () => {
         expect(provider).not.toHaveBeenCalled();
       });
 
-      it("auto-releases after the configured hours so queued mail goes out", async () => {
+      it("auto-releases an invalid address hold after the configured hours so queued mail goes out", async () => {
         await configure("release", 24);
-        const { next, eventId } = await failedHold();
+        const { next, eventId } = await failedHold(
+          "held-invalid",
+          "bounce",
+          invalidAddress,
+        );
         expect(await receiptRow(eventId)).toMatchObject({
           resolution: "auto_released",
           resolvedBy: "automatic",
@@ -2219,6 +2231,86 @@ describe("durable newsletter sends and signed inbox", () => {
         expect(await activeBlocks()).toEqual([]);
         expect(await dueSend(next.sendId)).toMatchObject({ state: "accepted" });
         expect(provider).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ["unsubscribe", "unsubscribe", {}],
+        ["group_unsubscribe", "group_unsubscribe", {}],
+        ["spamreport", "spamreport", {}],
+      ])("never auto-releases a %s hold and writes no automatic audit row", async (_label, name, extra) => {
+        await configure("release", 24);
+        const { next, eventId, receiptId } = await failedHold(
+          `held-${name}`,
+          name,
+          extra,
+        );
+        await ageReceipt(eventId, 1000);
+        await drainNewsletterWebhookReceipts();
+        expect(await receiptRow(eventId)).toMatchObject({
+          resolvedAt: null,
+          resolution: null,
+        });
+        expect(await listHeldMailboxes(publisherId)).toEqual([
+          expect.objectContaining({ receiptId }),
+        ]);
+        const audit = await listPublisherAudit(publisherId, { limit: 100 });
+        expect(
+          audit.items.filter((item) => item.action.startsWith("held_mailbox.auto_")),
+        ).toEqual([]);
+        expect(await dueSend(next.sendId)).toMatchObject({ state: "queued" });
+        expect(provider).not.toHaveBeenCalled();
+      });
+
+      it("does not auto-release a hold whose reason cannot be determined", async () => {
+        await configure("release", 24);
+        const { eventId, receiptId } = await failedHold();
+        await db().update(tables.newsletterWebhookReceipt)
+          .set({ encryptedPayload: null })
+          .where(eq(tables.newsletterWebhookReceipt.id, receiptId));
+        await ageReceipt(eventId, 1000);
+        await drainNewsletterWebhookReceipts();
+        expect(await receiptRow(eventId)).toMatchObject({ resolvedAt: null });
+        expect(await listHeldMailboxes(publisherId)).toEqual([
+          expect.objectContaining({ receiptId, reason: "unknown" }),
+        ]);
+      });
+
+      it.each([
+        ["unsubscribe", "unsubscribe", {}],
+        ["group_unsubscribe", "group_unsubscribe", {}],
+        ["spamreport", "spamreport", {}],
+        ["invalid address", "bounce", invalidAddress],
+      ])("auto-suppresses a %s hold in suppress mode", async (_label, name, extra) => {
+        await configure("suppress", 24);
+        const { eventId } = await failedHold(`suppress-${name}`, name, extra);
+        expect(await receiptRow(eventId)).toMatchObject({
+          resolution: "auto_suppressed",
+          resolvedBy: "automatic",
+        });
+      });
+
+      it("still lets an operator release a complaint hold that automatic release skips", async () => {
+        await configure("release", 24);
+        const { eventId, receiptId } = await failedHold("held-complaint", "spamreport");
+        expect((await receiptRow(eventId)).resolvedAt).toBeNull();
+        await expect(
+          releaseHeldMailbox({ publisherId, receiptId, actor }),
+        ).resolves.toMatchObject({ resolution: "released" });
+        expect(await receiptRow(eventId)).toMatchObject({
+          resolution: "released",
+          resolvedBy: actor,
+        });
+        const audit = await listPublisherAudit(publisherId, { limit: 100 });
+        expect(
+          audit.items.filter((item) => item.action.startsWith("held_mailbox.")),
+        ).toEqual([
+          expect.objectContaining({
+            actor,
+            action: "held_mailbox.release",
+            targetId: receiptId,
+          }),
+          expect.objectContaining({ action: "held_mailbox.settings" }),
+        ]);
       });
 
       it("lets a newsletter override Off, then inherit the workspace default", async () => {
@@ -2237,7 +2329,7 @@ describe("durable newsletter sends and signed inbox", () => {
       it("lets a newsletter override the hours and the mode over the workspace default", async () => {
         await configure("suppress", 24);
         await configure(null, 72, newsletterIds[0]);
-        const { eventId } = await failedHold();
+        const { eventId } = await failedHold("override-invalid", "bounce", invalidAddress);
         await drainNewsletterWebhookReceipts();
         expect((await receiptRow(eventId)).resolvedAt).toBeNull();
         await configure("release", 24, newsletterIds[0]);
@@ -2322,7 +2414,7 @@ describe("durable newsletter sends and signed inbox", () => {
 
       it("records automatic release and suppression with the automatic actor", async () => {
         await configure("release", 24);
-        const released = await failedHold("auto-release-event");
+        const released = await failedHold("auto-release-event", "bounce", invalidAddress);
         await configure("suppress", 24);
         const suppressed = await failedHold("auto-suppress-event");
         const { items } = await history();

@@ -410,41 +410,53 @@ describe("publication management API", () => {
     const unconfigured = await choices();
     expect(unconfigured.statusCode).toBe(200);
     const { data: unconfiguredData } = unconfigured.json<{
-      data: { selection: unknown; accounts: unknown[] };
+      data: { routed: boolean; accounts: unknown[] };
     }>();
-    expect(unconfiguredData.selection).toBeNull();
+    expect(unconfiguredData.routed).toBe(false);
     expect(unconfiguredData.accounts).toEqual(expect.any(Array));
     expect(unconfigured.body).not.toMatch(
       /fixture_secret|allowRealSends|hasManagementKey|encrypted|callbackBaseUrl/,
     );
-    const save = await app.inject({
-      method: "PUT",
-      url: "/api/admin/publications/infrastructure/defaults",
-      headers: headers(apiKey),
-      payload: {
-        workspaceId: publisherId,
-        newsletterId: child.workspaceId,
-        selection: { accountId: second.id, mode: "automatic" },
-      },
-    });
+    const route = (entries: unknown[]) =>
+      app.inject({
+        method: "PUT",
+        url: "/api/admin/publications/infrastructure/routing",
+        headers: headers(apiKey),
+        payload: {
+          workspaceId: publisherId,
+          newsletterId: child.workspaceId,
+          replaceInherited: true,
+          entries,
+        },
+      });
+    const save = await route([
+      { accountId: second.id, lane: { mode: "automatic" } },
+    ]);
     expect(save.statusCode).toBe(200);
     expect(
-      (await choices()).json<{ data: { selection: unknown } }>().data.selection,
-    ).toEqual({ accountId: second.id, mode: "automatic" });
+      (await choices()).json<{ data: { routed: boolean } }>().data.routed,
+    ).toBe(true);
     const clear = await app.inject({
       method: "PUT",
-      url: "/api/admin/publications/infrastructure/defaults",
+      url: "/api/admin/publications/infrastructure/routing",
       headers: headers(apiKey),
       payload: {
         workspaceId: publisherId,
         newsletterId: child.workspaceId,
-        selection: null,
+        entries: [],
       },
     });
     expect(clear.statusCode).toBe(200);
     expect(
-      (await choices()).json<{ data: { selection: unknown } }>().data.selection,
-    ).toBeNull();
+      (await choices()).json<{ data: { routed: boolean } }>().data.routed,
+    ).toBe(false);
+    const removed = await app.inject({
+      method: "PUT",
+      url: "/api/admin/publications/infrastructure/defaults",
+      headers: headers(apiKey),
+      payload: { workspaceId: publisherId },
+    });
+    expect(removed.statusCode).toBe(404);
     const inventory = await app.inject({
       method: "GET",
       url: `/api/admin/publications/infrastructure?workspaceId=${publisherId}`,

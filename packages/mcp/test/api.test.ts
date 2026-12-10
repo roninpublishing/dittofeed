@@ -8,6 +8,16 @@ import { once } from "node:events";
 import type { InitializeResult, ListToolsResult, ReadResourceResult } from "@modelcontextprotocol/server";
 
 type ToolReply = { isError: boolean; content: { type: "text"; text: string }[] };
+import { API_OPERATION_SCOPES, requiredApiScopes } from "isomorphic-lib/src/apiOperations";
+import {
+  ConfigureEspAccountRequest,
+  ProviderSettingsApplyRequest,
+  ProviderSettingsPlanRequest,
+  ProviderWritesRequest,
+  PublisherSettingsRequest,
+  WebhookModePlanRequest,
+  WebhookModeRequest,
+} from "isomorphic-lib/src/publications";
 import { ApiBridge, ApiDocument, BridgeConfig, createOperations, loadBridgeConfig } from "../src/api";
 
 const workspaceId = "6d38dd4e-781f-4ca0-8ee4-cf671721656b";
@@ -329,4 +339,348 @@ test("history tool needs the read grant and sends filters under the configured w
   await assert.rejects(bridge.invoke(operation, { query: { limit: 101 } }), /Invalid tool arguments/);
   await assert.rejects(bridge.invoke(operation, { query: { workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
   assert.equal(urls.length, 1);
+});
+
+const routingPath = "/api/admin/publications/infrastructure/routing";
+const laneSchema = { type: "object", required: ["mode"], properties: { mode: { type: "string", enum: ["automatic", "pool", "ip"] }, poolId: { type: "string" }, ipId: { type: "string" } } };
+const routingDocument: ApiDocument = { paths: {
+  [routingPath]: {
+    get: { parameters: ["workspaceId", "newsletterId"].map((name) => ({ name, in: "query", required: name === "workspaceId", schema: { type: "string" } })) },
+    put: { requestBody: { required: true, content: { "application/json": { schema: {
+      type: "object", additionalProperties: false, required: ["workspaceId", "entries"],
+      properties: {
+        workspaceId: { type: "string" },
+        newsletterId: { type: "string" },
+        replaceInherited: { type: "boolean" },
+        entries: { type: "array", maxItems: 50, items: {
+          type: "object", additionalProperties: false, required: ["accountId", "lane"],
+          properties: {
+            accountId: { type: "string" }, lane: laneSchema,
+            weight: { type: "integer", minimum: 1, maximum: 1000 },
+            state: { type: "string", enum: ["include", "exclude"] },
+          },
+        } },
+      },
+    } } } } },
+  },
+  [`${routingPath}/preview`]: { post: { requestBody: { required: true, content: { "application/json": { schema: {
+    type: "object", additionalProperties: false, required: ["workspaceId", "newsletterId"],
+    properties: { workspaceId: { type: "string" }, newsletterId: { type: "string" }, mailbox: { type: "string" }, mailboxHash: { type: "string", pattern: "^[0-9a-fA-F]{64}$" } },
+  } } } } } },
+  [`${routingPath}/fairness`]: { put: { requestBody: { required: true, content: { "application/json": { schema: {
+    type: "object", additionalProperties: false, required: ["workspaceId"],
+    properties: {
+      workspaceId: { type: "string" },
+      enabled: { type: "boolean" },
+      share: { type: "integer", minimum: 1, maximum: 100 },
+      priority: { type: "integer", minimum: 0, maximum: 100 },
+    },
+  } } } } } },
+} };
+
+test("routing tools follow the independent read and write grants and send workspace-scoped bodies", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(routingDocument, scopes).values()].map((item) => `${item.method} ${item.path.slice(routingPath.length)}`).sort();
+  assert.deepEqual(listed(["read"]), ["GET ", "POST /preview"]);
+  assert.deepEqual(listed(["write"]), ["PUT ", "PUT /fairness"]);
+  assert.deepEqual(listed(["sensitive", "destructive"]), []);
+  const calls: { method: string; path: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: ["read", "write"] }, async (input, init) => {
+    calls.push({ method: init!.method!, path: new URL(String(input)).pathname, body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{"revision":1,"changed":true}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (method: string, suffix: string) => {
+    const value = [...createOperations(routingDocument, ["read", "write"]).values()].find((item) => item.method === method && item.path === `${routingPath}${suffix}`);
+    assert.ok(value);
+    return value;
+  };
+  const accountId = "0f6a4a5e-0b7e-4b8e-9a43-1b1f2c5a7d10";
+  const newsletterId = "7bb3105f-5dcf-4d49-a2e2-3585b5795261";
+  const entries = [{ accountId, lane: { mode: "automatic" }, weight: 3 }];
+  assert.equal((await bridge.invoke(find("PUT", ""), { body: { entries } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", ""), { body: { newsletterId, replaceInherited: true, entries: [{ accountId, lane: { mode: "automatic" }, state: "exclude" }] } })).status, 200);
+  assert.equal((await bridge.invoke(find("POST", "/preview"), { body: { newsletterId, mailbox: "reader@example.com" } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/fairness"), { body: { enabled: true, share: 50, priority: 10 } })).status, 200);
+  assert.deepEqual(calls.map((call) => [call.method, call.path.slice(routingPath.length)]), [["PUT", ""], ["PUT", ""], ["POST", "/preview"], ["PUT", "/fairness"]]);
+  assert.deepEqual(calls[0]!.body, { entries, workspaceId });
+  assert.deepEqual(calls[3]!.body, { enabled: true, share: 50, priority: 10, workspaceId });
+  await assert.rejects(bridge.invoke(find("PUT", ""), { body: { entries: [{ accountId, lane: { mode: "automatic" }, weight: 0 }] } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/fairness"), { body: { enabled: true, share: 101, priority: 10 } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("POST", "/preview"), { body: { newsletterId, mailboxHash: "short" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", ""), { body: { workspaceId: "other", entries } }), /Invalid tool arguments|configured workspace/);
+  const readOnly = new ApiBridge(config, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(readOnly.invoke(find("PUT", ""), { body: { entries } }), /not granted/);
+  assert.equal(calls.length, 4);
+});
+
+const fleetBase = "/api/admin/publications/infrastructure";
+const fleetDocument: ApiDocument = { paths: {
+  [`${fleetBase}/fleet`]: { get: { parameters: [{ name: "workspaceId", in: "query", required: true, schema: { type: "string" } }] } },
+  [`${fleetBase}/accounts/state`]: { put: { requestBody: { required: true, content: { "application/json": { schema: {
+    type: "object", additionalProperties: false, required: ["workspaceId", "accountId", "state"],
+    properties: {
+      workspaceId: { type: "string" }, accountId: { type: "string" },
+      state: { type: "string", enum: ["active", "paused", "draining", "retired"] },
+      reason: { type: "string", maxLength: 200 },
+    },
+  } } } } } },
+  [`${fleetBase}/fleet/state`]: { put: { requestBody: { required: true, content: { "application/json": { schema: {
+    type: "object", additionalProperties: false, required: ["workspaceId", "action"],
+    properties: { workspaceId: { type: "string" }, action: { type: "string", enum: ["pause_all", "resume_all"] }, reason: { type: "string", maxLength: 200 } },
+  } } } } } },
+} };
+
+test("fleet tools list with the read grant and change truck state only with the write grant", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(fleetDocument, scopes).values()].map((item) => `${item.method} ${item.path.slice(fleetBase.length)}`).sort();
+  assert.deepEqual(listed(["read"]), ["GET /fleet"]);
+  assert.deepEqual(listed(["write"]), ["PUT /accounts/state", "PUT /fleet/state"]);
+  assert.deepEqual(listed(["sensitive", "destructive"]), []);
+  const calls: { method: string; path: string; search: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: ["read", "write"] }, async (input, init) => {
+    const url = new URL(String(input));
+    calls.push({ method: init!.method!, path: url.pathname, search: url.search, body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (method: string, suffix: string) => {
+    const value = [...createOperations(fleetDocument, ["read", "write"]).values()].find((item) => item.method === method && item.path === `${fleetBase}${suffix}`);
+    assert.ok(value);
+    return value;
+  };
+  const accountId = "0f6a4a5e-0b7e-4b8e-9a43-1b1f2c5a7d10";
+  assert.equal((await bridge.invoke(find("GET", "/fleet"), {})).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/accounts/state"), { body: { accountId, state: "draining", reason: "rotation" } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/fleet/state"), { body: { action: "pause_all" } })).status, 200);
+  assert.equal(new URLSearchParams(calls[0]!.search).get("workspaceId"), workspaceId);
+  assert.deepEqual(calls[1]!.body, { accountId, state: "draining", reason: "rotation", workspaceId });
+  assert.deepEqual(calls[2]!.body, { action: "pause_all", workspaceId });
+  await assert.rejects(bridge.invoke(find("PUT", "/accounts/state"), { body: { accountId, state: "exploded" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/fleet/state"), { body: { action: "pause_all", workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  const readOnly = new ApiBridge(config, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(readOnly.invoke(find("PUT", "/fleet/state"), { body: { action: "pause_all" } }), /not granted/);
+  assert.equal(calls.length, 3);
+});
+
+const capacityDocument: ApiDocument = { paths: {
+  [`${fleetBase}/capacity/scopes`]: {
+    get: { parameters: [
+      { name: "workspaceId", in: "query", required: true, schema: { type: "string" } },
+      { name: "accountId", in: "query", required: false, schema: { type: "string" } },
+    ] },
+    put: { requestBody: { required: true, content: { "application/json": { schema: {
+      type: "object", additionalProperties: false, required: ["workspaceId", "accountId", "scopeKind", "hourlyLimit", "dailyLimit"],
+      properties: {
+        workspaceId: { type: "string" }, accountId: { type: "string" },
+        scopeKind: { type: "string", enum: ["account", "domain"] },
+        scopeKey: { type: "string", minLength: 1, maxLength: 253 },
+        status: { type: "string", enum: ["active", "paused"] },
+        hourlyLimit: { type: "integer", minimum: 1 }, dailyLimit: { type: "integer", minimum: 1 },
+      },
+    } } } } },
+  },
+} };
+
+test("capacity scope tools list with the read grant and change policies only with the write grant", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(capacityDocument, scopes).values()].map((item) => `${item.method} ${item.path.slice(fleetBase.length)}`).sort();
+  assert.deepEqual(listed(["read"]), ["GET /capacity/scopes"]);
+  assert.deepEqual(listed(["write"]), ["PUT /capacity/scopes"]);
+  assert.deepEqual(listed(["sensitive", "destructive"]), []);
+  const calls: { method: string; search: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: ["read", "write"] }, async (input, init) => {
+    const url = new URL(String(input));
+    calls.push({ method: init!.method!, search: url.search, body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (method: string) => {
+    const value = [...createOperations(capacityDocument, ["read", "write"]).values()].find((item) => item.method === method);
+    assert.ok(value);
+    return value;
+  };
+  const accountId = "0f6a4a5e-0b7e-4b8e-9a43-1b1f2c5a7d10";
+  assert.equal((await bridge.invoke(find("GET"), { query: { accountId } })).status, 200);
+  const policy = { accountId, scopeKind: "domain", scopeKey: "example.com", status: "active", hourlyLimit: 50, dailyLimit: 500 };
+  assert.equal((await bridge.invoke(find("PUT"), { body: policy })).status, 200);
+  assert.equal(new URLSearchParams(calls[0]!.search).get("workspaceId"), workspaceId);
+  assert.equal(new URLSearchParams(calls[0]!.search).get("accountId"), accountId);
+  assert.deepEqual(calls[1]!.body, { ...policy, workspaceId });
+  await assert.rejects(bridge.invoke(find("PUT"), { body: { ...policy, scopeKind: "pool" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT"), { body: { ...policy, workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  const readOnly = new ApiBridge(config, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(readOnly.invoke(find("PUT"), { body: policy }), /not granted/);
+  assert.equal(calls.length, 2);
+});
+
+const matrixDocument: ApiDocument = { paths: {
+  [`${fleetBase}/domains/matrix`]: { get: { parameters: [{ name: "workspaceId", in: "query", required: true, schema: { type: "string" } }] } },
+  [`${fleetBase}/routing/eligibility`]: { get: { parameters: [
+    { name: "workspaceId", in: "query", required: true, schema: { type: "string" } },
+    { name: "newsletterId", in: "query", required: true, schema: { type: "string" } },
+    { name: "senderDomain", in: "query", required: false, schema: { type: "string" } },
+  ] } },
+  "/api/admin/publications/delivery-health": { get: { parameters: [
+    { name: "workspaceId", in: "query", required: true, schema: { type: "string" } },
+    { name: "accountId", in: "query", required: false, schema: { type: "string" } },
+    { name: "periodStart", in: "query", required: false, schema: { type: "string", format: "date-time" } },
+    { name: "periodEnd", in: "query", required: false, schema: { type: "string", format: "date-time" } },
+    { name: "includeTrucks", in: "query", required: false, schema: { type: "boolean" } },
+  ] } },
+} };
+
+test("domain matrix, eligibility and per-account report tools are read-only and keep the configured workspace", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(matrixDocument, scopes).values()].map((item) => item.path).sort();
+  assert.deepEqual(listed(["read"]), [
+    "/api/admin/publications/delivery-health",
+    `${fleetBase}/domains/matrix`,
+    `${fleetBase}/routing/eligibility`,
+  ]);
+  assert.deepEqual(listed(["write", "sensitive", "destructive"]), []);
+  const calls: { path: string; search: string }[] = [];
+  const bridge = new ApiBridge(config, async (input) => {
+    const url = new URL(String(input));
+    calls.push({ path: url.pathname, search: url.search });
+    return new Response('{"data":{}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (suffix: string) => {
+    const value = [...createOperations(matrixDocument, ["read"]).values()].find((item) => item.path.endsWith(suffix));
+    assert.ok(value);
+    return value;
+  };
+  const newsletterId = "7bb3105f-5dcf-4d49-a2e2-3585b5795261";
+  assert.equal((await bridge.invoke(find("/domains/matrix"), {})).status, 200);
+  assert.equal((await bridge.invoke(find("/routing/eligibility"), { query: { newsletterId, senderDomain: "example.com" } })).status, 200);
+  assert.equal((await bridge.invoke(find("/delivery-health"), { query: { periodStart: "2026-12-01T00:00:00.000Z", periodEnd: "2026-12-08T00:00:00.000Z", includeTrucks: true } })).status, 200);
+  assert.equal(new URLSearchParams(calls[0]!.search).get("workspaceId"), workspaceId);
+  assert.equal(new URLSearchParams(calls[1]!.search).get("newsletterId"), newsletterId);
+  assert.equal(new URLSearchParams(calls[1]!.search).get("senderDomain"), "example.com");
+  assert.equal(new URLSearchParams(calls[2]!.search).get("periodStart"), "2026-12-01T00:00:00.000Z");
+  assert.equal(new URLSearchParams(calls[2]!.search).get("includeTrucks"), "true");
+  assert.equal(new URLSearchParams(calls[2]!.search).get("workspaceId"), workspaceId);
+  await assert.rejects(bridge.invoke(find("/routing/eligibility"), { query: { senderDomain: "example.com" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("/domains/matrix"), { query: { workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  assert.equal(calls.length, 3);
+});
+
+const accountsPath = `${fleetBase}/accounts`;
+const accountsDocument: ApiDocument = { paths: {
+  [accountsPath]: { put: { requestBody: { required: true, content: { "application/json": { schema: JSON.parse(JSON.stringify(ConfigureEspAccountRequest)) } } } } },
+} };
+
+test("ESP account upsert needs every independent grant, accepts a Telnyx body and rejects the other provider's fields", async () => {
+  assert.deepEqual([...requiredApiScopes("PUT", accountsPath)].sort(), [...API_OPERATION_SCOPES].sort());
+  for (const scopes of [["write"], ["read", "write", "sensitive"]] as BridgeConfig["scopes"][]) {
+    assert.equal(createOperations(accountsDocument, scopes).size, 0, `${scopes.join(",")} must not discover the upsert`);
+  }
+  const full = [...API_OPERATION_SCOPES] as BridgeConfig["scopes"];
+  const operations = [...createOperations(accountsDocument, full).values()];
+  assert.equal(operations.length, 1);
+  const upsert = operations[0]!;
+  const calls: { method: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: full }, async (_input, init) => {
+    calls.push({ method: init!.method!, body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{}}', { headers: { "content-type": "application/json" } });
+  });
+  const publicKey = "A".repeat(43) + "=";
+  const telnyx = { name: "Telnyx", provider: "Telnyx", apiKey: "runtime-secret", webhookPublicKey: publicKey, sandboxMode: true, callbackBaseUrl: "https://df.example.com", senderDomains: ["news.example.com"] };
+  assert.equal((await bridge.invoke(upsert, { body: telnyx })).status, 200);
+  assert.deepEqual(calls[0]!.body, { ...telnyx, workspaceId });
+  const sendgrid = { name: "SendGrid", provider: "SendGrid", managementApiKey: "SG.a.b" };
+  assert.equal((await bridge.invoke(upsert, { body: sendgrid })).status, 200);
+  await assert.rejects(bridge.invoke(upsert, { body: { ...telnyx, region: "eu" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(upsert, { body: { ...telnyx, username: "subuser" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(upsert, { body: { ...sendgrid, sandboxMode: true } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(upsert, { body: { ...telnyx, webhookPublicKey: "short" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(upsert, { body: { ...telnyx, workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  const partial = new ApiBridge({ ...config, scopes: ["read", "write", "sensitive"] }, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(partial.invoke(upsert, { body: telnyx }), /not granted/);
+  assert.equal(calls.length, 2);
+});
+
+test("ESP account upsert round trips the Telnyx trial flag and rejects it for SendGrid or as a non-boolean", async () => {
+  const full = [...API_OPERATION_SCOPES] as BridgeConfig["scopes"];
+  const upsert = [...createOperations(accountsDocument, full).values()][0]!;
+  const calls: { body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: full }, async (_input, init) => {
+    calls.push({ body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{"trialAccount":true}}', { headers: { "content-type": "application/json" } });
+  });
+  const publicKey = "A".repeat(43) + "=";
+  const telnyx = { name: "Telnyx", provider: "Telnyx", apiKey: "runtime-secret", webhookPublicKey: publicKey, sandboxMode: false };
+  for (const trialAccount of [true, false]) {
+    const response = await bridge.invoke(upsert, { body: { ...telnyx, trialAccount } });
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls.at(-1)!.body, { ...telnyx, trialAccount, workspaceId });
+  }
+  const sendgrid = { name: "SendGrid", provider: "SendGrid", managementApiKey: "SG.a.b" };
+  await assert.rejects(bridge.invoke(upsert, { body: { ...sendgrid, trialAccount: true } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(upsert, { body: { ...telnyx, trialAccount: "yes" } }), /Invalid tool arguments/);
+  assert.equal(calls.length, 2);
+});
+
+const queryParameters = (...names: string[]) => names.map((name) => ({ name, in: "query", required: name !== "scopeKey", schema: { type: "string" } }));
+const settingsBody = (schema: unknown) => ({ requestBody: { required: true, content: { "application/json": { schema: JSON.parse(JSON.stringify(schema)) } } } });
+const providerDocument: ApiDocument = { paths: {
+  [`${fleetBase}/accounts/settings`]: {
+    get: { parameters: queryParameters("workspaceId", "accountId") },
+    put: settingsBody(ProviderSettingsApplyRequest),
+  },
+  [`${fleetBase}/accounts/settings/plan`]: { post: settingsBody(ProviderSettingsPlanRequest) },
+  [`${fleetBase}/accounts/provider-writes`]: { put: settingsBody(ProviderWritesRequest) },
+  [`${fleetBase}/accounts/webhook-mode/plan`]: { post: settingsBody(WebhookModePlanRequest) },
+  [`${fleetBase}/accounts/webhook-mode`]: { put: settingsBody(WebhookModeRequest) },
+  [`${fleetBase}/publisher-settings`]: {
+    get: { parameters: queryParameters("workspaceId") },
+    put: settingsBody(PublisherSettingsRequest),
+  },
+  [`${fleetBase}/capacity/scopes`]: { delete: { parameters: queryParameters("workspaceId", "accountId", "scopeKind", "scopeKey") } },
+} };
+
+test("provider settings tools plan with the read grant, change with every grant and delete policies with the destructive grant", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(providerDocument, scopes).values()].map((item) => `${item.method} ${item.path.slice(fleetBase.length)}`).sort();
+  assert.deepEqual(listed(["read"]), [
+    "GET /accounts/settings", "GET /publisher-settings", "POST /accounts/settings/plan", "POST /accounts/webhook-mode/plan",
+  ]);
+  assert.deepEqual(listed(["destructive"]), ["DELETE /capacity/scopes"]);
+  for (const scopes of [["write"], ["read", "write", "sensitive"], ["write", "destructive", "sensitive"]] as BridgeConfig["scopes"][])
+    assert.equal(listed(scopes).some((name) => name.startsWith("PUT ")), false, `${scopes.join(",")} must not discover the changing routes`);
+  const full = [...API_OPERATION_SCOPES] as BridgeConfig["scopes"];
+  assert.deepEqual(listed(full).filter((name) => name.startsWith("PUT ")), [
+    "PUT /accounts/provider-writes", "PUT /accounts/settings", "PUT /accounts/webhook-mode", "PUT /publisher-settings",
+  ]);
+  const calls: { method: string; search: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: full }, async (input, init) => {
+    calls.push({ method: init!.method!, search: new URL(String(input)).search, body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (method: string, suffix: string) => {
+    const value = [...createOperations(providerDocument, full).values()].find((item) => item.method === method && item.path === `${fleetBase}${suffix}`);
+    assert.ok(value);
+    return value;
+  };
+  const accountId = "0f6a4a5e-0b7e-4b8e-9a43-1b1f2c5a7d10";
+  const planHash = "a".repeat(64);
+  const changes = [{ group: "tracking", item: "open", field: "enabled", value: true }];
+  assert.equal((await bridge.invoke(find("GET", "/accounts/settings"), { query: { accountId } })).status, 200);
+  assert.equal((await bridge.invoke(find("POST", "/accounts/settings/plan"), { body: { accountId, changes } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/accounts/provider-writes"), { body: { accountId, enabled: true, confirm: true } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/accounts/settings"), { body: { accountId, changes, confirm: true, planHash } })).status, 200);
+  assert.equal((await bridge.invoke(find("POST", "/accounts/webhook-mode/plan"), { body: { accountId, mode: "automatic" } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/accounts/webhook-mode"), { body: { accountId, mode: "automatic", confirm: true, planHash } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/publisher-settings"), { body: { managerProviderWrites: false, confirm: true } })).status, 200);
+  assert.equal((await bridge.invoke(find("DELETE", "/capacity/scopes"), { query: { accountId, scopeKind: "account" } })).status, 200);
+  assert.equal(new URLSearchParams(calls[0]!.search).get("workspaceId"), workspaceId);
+  assert.deepEqual(calls[3]!.body, { accountId, changes, confirm: true, planHash, workspaceId });
+  assert.deepEqual(calls[6]!.body, { managerProviderWrites: false, confirm: true, workspaceId });
+  assert.equal(calls[7]!.method, "DELETE");
+  assert.equal(new URLSearchParams(calls[7]!.search).get("scopeKind"), "account");
+  await assert.rejects(bridge.invoke(find("PUT", "/accounts/provider-writes"), { body: { accountId, enabled: true } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/accounts/provider-writes"), { body: { accountId, enabled: true, confirm: false } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/accounts/settings"), { body: { accountId, changes, confirm: true, planHash: "short" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/accounts/webhook-mode"), { body: { accountId, mode: "both", confirm: true, planHash } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", "/publisher-settings"), { body: { managerProviderWrites: false, confirm: true, workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  const partial = new ApiBridge({ ...config, scopes: ["read", "write", "sensitive"] }, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(partial.invoke(find("PUT", "/accounts/provider-writes"), { body: { accountId, enabled: true, confirm: true } }), /not granted/);
+  assert.equal(calls.length, 8);
 });

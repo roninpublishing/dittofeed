@@ -135,14 +135,6 @@ export default function SendSelection({
   );
 }
 
-export function isEspSelection(value: unknown): value is EspSelection {
-  const candidate = record(value);
-  if (typeof candidate.accountId !== "string") return false;
-  if (candidate.mode === "automatic") return true;
-  if (candidate.mode === "pool") return typeof candidate.poolId === "string";
-  if (candidate.mode === "ip") return typeof candidate.ipId === "string";
-  return false;
-}
 export function NativeSendSelection({
   selection,
   onChange,
@@ -171,22 +163,15 @@ export function NativeSendSelection({
     return <CircularProgress size={20} aria-label="Loading sending accounts" />;
   if (options.error)
     return <Alert severity="error">{errorText(options.error)}</Alert>;
-  const defaultSelection = options.data.selection;
-  let effectiveSelection = selection;
-  if (selection === undefined) {
-    effectiveSelection = isEspSelection(defaultSelection)
-      ? defaultSelection
-      : undefined;
-  }
   return (
     <SendSelection
       options={options.data}
-      selection={effectiveSelection}
+      selection={selection}
       onChange={onChange}
       disabled={disabled}
       emptyLabel={
-        isEspSelection(defaultSelection)
-          ? "Newsletter default"
+        options.data.routed === true
+          ? "Newsletter routing"
           : "No account selected"
       }
     />

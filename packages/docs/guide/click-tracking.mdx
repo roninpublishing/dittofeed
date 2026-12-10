@@ -29,7 +29,7 @@ Migration `0012_last_clicked` provisions existing workspaces; workspace creation
 - **Contact API:** select the built-in property and use the existing user-property filters.
 - **Liquid templates:** `{{ user.last_clicked }}`. Handle an absent value explicitly for contacts that have never clicked.
 
-Provider click tracking must be enabled/configured with the provider. This feature does not silently change Telnyx's sending profile, rewrite message links, or introduce an owned redirect endpoint.
+Provider click tracking is chosen per email by the workspace click tracking setting (Off or Provider click tracking), with optional per-newsletter overrides; see [Newsletters](/guide/newsletters). With Provider click tracking, the sending provider rewrites links and reports clicks. This feature does not change Telnyx's sending profile or introduce an owned redirect endpoint.
 
 ## Per-send API
 
@@ -120,7 +120,7 @@ Test sends, render previews, stored delivery HTML, and view-in-browser content
 use the same renderer. Historical emails/events are not retroactively rewritten.
 Contact/send identifiers and native/provider click-event identity are unchanged.
 
-Provider click tracking is configured separately. Tokens create no click redirect
+Provider click tracking is controlled by the click tracking setting. Tokens create no click redirect
 or qualified human engagement. A receiving site, including RC, can read the
 chosen query parameters; no RC-specific SDK or receiving endpoint is invented.
 

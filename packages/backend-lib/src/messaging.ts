@@ -583,7 +583,8 @@ function renderValues<T extends TemplateDictionary<T>>({
 }
 
 /**
- * Resolve optional newsletter defaults at confirmation, not once per recipient.
+ * Validate routability at confirmation, not once per recipient. Only an explicit
+ * selection is stored; the routing policy is resolved at claim time.
  * null records the deliberate absence of an ESP selection for native providers.
  */
 export async function confirmEmailSelection({
@@ -594,7 +595,7 @@ export async function confirmEmailSelection({
   workspaceId: string;
   providerOverride?: EmailProviderTypeSchema;
   espSelection?: EspSelection | null;
-}): Promise<EspSelection | null> {
+}): Promise<EspSelection | null | undefined> {
   const context = await getNewsletterEmailContext(workspaceId);
   if (providerOverride !== undefined && providerOverride !== EmailProviderType.SendGrid) {
     if (espSelection) {
@@ -611,11 +612,12 @@ export async function confirmEmailSelection({
     }
     return null;
   }
-  return (await resolveNewsletterSelection({
+  const resolved = await resolveNewsletterSelection({
     publisherId: context.publisherId,
     newsletterId: workspaceId,
     selection: espSelection,
-  })).selection;
+  });
+  return espSelection ? resolved.selection : undefined;
 }
 
 export async function sendEmail({

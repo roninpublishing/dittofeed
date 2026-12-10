@@ -53,10 +53,6 @@ export interface SendgridIp {
   pools: string[];
   whitelabeled: boolean;
 }
-/** SendGrid selects named pools, not raw IP addresses. IP mode uses a verified singleton pool. */
-export const SENDGRID_SELECTION_CAPABILITIES = {
-  automatic: true, pool: true, ip: true, multiIp: true, rawIp: false,
-} as const;
 export const NEWSLETTER_WEBHOOK_EVENTS = [
   "delivered",
   "bounce",
@@ -70,6 +66,15 @@ export const NEWSLETTER_WEBHOOK_EVENTS = [
   "group_unsubscribe",
   "group_resubscribe",
 ] as const;
+
+export function sendgridCallbackUrl(
+  callbackBaseUrl: string | null,
+  connectionId: string,
+): string | null {
+  return callbackBaseUrl
+    ? `${callbackBaseUrl}/api/public/webhooks/sendgrid/connections/${connectionId}`
+    : null;
+}
 
 // Endpoint contracts: Twilio SendGrid API reference, subusers-api, api-keys,
 // domain-authentication, webhooks, ip-address and ip-pools (2026-11).

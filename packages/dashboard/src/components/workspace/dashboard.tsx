@@ -25,7 +25,7 @@ import WorkspaceAutomations from "./automations";
 import Domains from "./domains";
 import EspAccounts from "./espAccounts";
 import IpResources from "./ipResources";
-import NewsletterDefaults from "./newsletterDefaults";
+import NewsletterRouting from "./newsletterRouting";
 import Overview from "./overview";
 
 export default function WorkspaceDashboard({
@@ -112,6 +112,9 @@ export default function WorkspaceDashboard({
         queryKey: ["workspace-infrastructure", apiBase, workspaceId],
       }),
       queryClient.invalidateQueries({
+        queryKey: ["workspace-fleet", apiBase, workspaceId],
+      }),
+      queryClient.invalidateQueries({
         queryKey: ["publication-management", apiBase, workspaceId],
       }),
       queryClient.invalidateQueries({
@@ -119,6 +122,15 @@ export default function WorkspaceDashboard({
       }),
       queryClient.invalidateQueries({
         queryKey: ["workspace-domain-catalog", apiBase, workspaceId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["workspace-routing", apiBase, workspaceId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["workspace-domain-matrix", apiBase, workspaceId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["workspace-routing-eligibility", apiBase, workspaceId],
       }),
       queryClient.invalidateQueries({
         queryKey: ["newsletter-sending-options"],
@@ -230,7 +242,7 @@ export default function WorkspaceDashboard({
     );
   if (route.section === "newsletters" && route.resourceId)
     return (
-      <NewsletterDefaults
+      <NewsletterRouting
         key={`${workspaceId}:${route.resourceId}`}
         {...common}
         newsletterId={route.resourceId}

@@ -18,6 +18,9 @@ import {
 } from "./newsletterDelivery";
 import { requireAccount } from "./newsletterInfrastructure";
 import { listNewsletters, NewsletterError } from "./newsletters";
+import { NewsletterInfrastructureError } from "./newsletterSendgrid";
+import { getTruckBreakdown } from "./newsletterTruckReporting";
+import { listScopePolicies } from "./routing/scopes";
 import { InternalEventType } from "./types";
 
 type Outcome = {
@@ -78,15 +81,28 @@ interface Observation {
   observedEventCount: number;
 }
 
+export interface DeliveryReportOptions {
+  periodStart?: Date;
+  periodEnd?: Date;
+  trucks?: boolean;
+}
+
+const MAX_REPORT_DAYS = 366;
+
 /** Native observations retain publication and historical IP attribution; never infer an old IP from today's route. */
 export async function getPublisherDeliveryHealth(
   publisherId: string,
   accountId?: string,
+  options: DeliveryReportOptions = {},
 ) {
   if (accountId) await requireAccount(publisherId, accountId);
   const publications = await listNewsletters(publisherId);
-  const periodEnd = new Date();
-  const periodStart = new Date(periodEnd.getTime() - 30 * 86400_000);
+  const periodEnd = options.periodEnd ?? new Date();
+  const periodStart =
+    options.periodStart ?? new Date(periodEnd.getTime() - 30 * 86400_000);
+  const spanMs = periodEnd.getTime() - periodStart.getTime();
+  if (spanMs <= 0 || spanMs > MAX_REPORT_DAYS * 86400_000)
+    throw new NewsletterInfrastructureError(400, "invalid_report_period");
   const [queue, ips, accounts, sendCounts] = await Promise.all([
     getNewsletterDeliveryHealth(publisherId, accountId),
     db()
@@ -132,6 +148,18 @@ export async function getPublisherDeliveryHealth(
         newsletterSend.accountId, newsletterSend.senderDomain,
         newsletterSend.ipId, newsletterSend.poolId, newsletterSend.actualIp,
       ),
+  ]);
+  const [capacity, truckReport] = await Promise.all([
+    listScopePolicies(publisherId, { accountId }),
+    options.trucks
+      ? getTruckBreakdown({
+          publisherId,
+          accountId,
+          periodStart,
+          periodEnd,
+          newsletterIds: publications.map((item) => item.workspaceId),
+        })
+      : null,
   ]);
   const canonicalIds = [...new Set(ips.map((ip) => ip.canonicalIpId))];
   const [budgets, peers] = canonicalIds.length
@@ -324,8 +352,14 @@ export async function getPublisherDeliveryHealth(
   const ipAttempts = new Map<string, number>();
   const poolAttempts = new Map<string, number>();
   let totalAttempts = 0;
+  let unroutedSends = 0;
   for (const row of sendCounts) {
     totalAttempts += row.sends;
+    // unrouted bucket
+    if (!row.accountId) {
+      unroutedSends += row.sends;
+      continue;
+    }
     accountAttempts.set(row.accountId, (accountAttempts.get(row.accountId) ?? 0) + row.sends);
     const domainKey = cohortKey(row.accountId, row.senderDomain);
     domainAttempts.set(domainKey, (domainAttempts.get(domainKey) ?? 0) + row.sends);
@@ -353,6 +387,7 @@ export async function getPublisherDeliveryHealth(
     observations,
     observationsAvailable,
     summary: summarize(totalAttempts, totalOutcome),
+    unrouted: accountId ? null : unroutedSends,
     domains: [...outcomes.entries()].map(([key, cohort]) => ({
       accountId: cohort.accountId,
       senderDomain: cohort.senderDomain,
@@ -396,11 +431,13 @@ export async function getPublisherDeliveryHealth(
         windows: budgets.filter((budget) => budget.ipId === ip.canonicalIpId),
       };
     }),
+    capacityScopes: capacity.scopes,
+    truckBreakdown: truckReport,
     allTrafficControlled:
       accounts.length > 0 &&
       accounts.every((account) => account.allTrafficControlled),
     interpretation:
-      "Attempts count durable send records created in the 30-day window, including queued and uncertain records. Delivery outcomes use the latest terminal event per stable send identity in that window; ties prefer dropped, bounced, delivered, then event ID and attribution. Deliverability is delivered / (delivered + bounced + dropped), never acceptance or inbox placement. Complaints resolve independently per send. Workspace totals include unattributed outcomes; domains use immutable sender attribution, never current account inventory or newsletter defaults. IP cohorts retain pinned dedicated-route IDs separately from provider-reported actual IPs; missing actual IP never resolves from multi-IP candidates or current membership. Pool cohorts use immutable send-time pool IDs only; old missing attribution stays unknown. Null outcomes mean observations unavailable; null rate means no resolved outcomes or unavailable observations. Historical IP observations remain independent.",
+      "Attempts count durable send records created in the 30-day window, including queued and uncertain records. Delivery outcomes use the latest terminal event per stable send identity in that window; ties prefer dropped, bounced, delivered, then event ID and attribution. Deliverability is delivered / (delivered + bounced + dropped), never acceptance or inbox placement. Complaints resolve independently per send. Workspace totals include unattributed outcomes; domains use immutable sender attribution, never current account inventory or routing policy. IP cohorts retain pinned dedicated-route IDs separately from provider-reported actual IPs; missing actual IP never resolves from multi-IP candidates or current membership. Pool cohorts use immutable send-time pool IDs only; old missing attribution stays unknown. Null outcomes mean observations unavailable; null rate means no resolved outcomes or unavailable observations. Historical IP observations remain independent.",
   };
 }
 

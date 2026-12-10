@@ -2371,6 +2371,9 @@ function heldView(
   }
 }
 
+// automatic release allowlist
+const AUTO_RELEASE_REASONS: string[] = ["invalid_mailbox"];
+
 function heldStatus(receipt: {
   failedAt: Date | null;
   sendId: string | null;
@@ -2782,61 +2785,87 @@ export async function updateClickTrackingSettings(input: {
 
 export async function applyHeldMailboxAutomation(): Promise<number> {
   const effectiveMode = sql<HeldMailboxMode>`coalesce(${newsletter.heldMailboxMode}, ${publisher.heldMailboxMode})`;
-  const due = await db()
-    .select({
-      receiptId: newsletterWebhookReceipt.id,
-      publisherId: sendingConnection.publisherId,
-      mode: effectiveMode,
-    })
-    .from(newsletterWebhookReceipt)
-    .innerJoin(
-      sendingConnection,
-      eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
-    )
-    .innerJoin(
-      publisher,
-      eq(publisher.workspaceId, sendingConnection.publisherId),
-    )
-    .leftJoin(
-      newsletterSend,
-      eq(newsletterSend.id, newsletterWebhookReceipt.sendId),
-    )
-    .leftJoin(
-      newsletter,
-      and(
-        eq(newsletter.workspaceId, newsletterSend.workspaceId),
-        eq(newsletter.publisherId, sendingConnection.publisherId),
-      ),
-    )
-    .where(
-      and(
-        holdingReceipt(),
-        sql`${effectiveMode} <> 'off'`,
-        sql`${newsletterWebhookReceipt.receivedAt} <= now() - coalesce(${newsletter.heldMailboxAfterHours}, ${publisher.heldMailboxAfterHours}) * interval '1 hour'`,
-      ),
-    )
-    .orderBy(newsletterWebhookReceipt.receivedAt)
-    .limit(100);
+  const pageSize = 100;
   let resolved = 0;
-  for (const item of due) {
-    try {
-      // eslint-disable-next-line no-await-in-loop
-      await resolveHeldMailbox({
-        publisherId: item.publisherId,
-        receiptId: item.receiptId,
-        action: item.mode === "suppress" ? "suppress" : "release",
-        actor: HELD_MAILBOX_AUTOMATIC_ACTOR,
-      });
-      resolved += 1;
-    } catch (error) {
-      logger().error(
-        {
+  // kept holds
+  let kept = 0;
+  while (resolved < pageSize) {
+    // eslint-disable-next-line no-await-in-loop
+    const due = await db()
+      .select({
+        receiptId: newsletterWebhookReceipt.id,
+        publisherId: sendingConnection.publisherId,
+        mode: effectiveMode,
+        encryptedPayload: newsletterWebhookReceipt.encryptedPayload,
+        provider: publisherSendgridAccount.provider,
+      })
+      .from(newsletterWebhookReceipt)
+      .innerJoin(
+        sendingConnection,
+        eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+      )
+      .innerJoin(
+        publisherSendgridAccount,
+        eq(publisherSendgridAccount.id, sendingConnection.accountId),
+      )
+      .innerJoin(
+        publisher,
+        eq(publisher.workspaceId, sendingConnection.publisherId),
+      )
+      .leftJoin(
+        newsletterSend,
+        eq(newsletterSend.id, newsletterWebhookReceipt.sendId),
+      )
+      .leftJoin(
+        newsletter,
+        and(
+          eq(newsletter.workspaceId, newsletterSend.workspaceId),
+          eq(newsletter.publisherId, sendingConnection.publisherId),
+        ),
+      )
+      .where(
+        and(
+          holdingReceipt(),
+          sql`${effectiveMode} <> 'off'`,
+          sql`${newsletterWebhookReceipt.receivedAt} <= now() - coalesce(${newsletter.heldMailboxAfterHours}, ${publisher.heldMailboxAfterHours}) * interval '1 hour'`,
+        ),
+      )
+      .orderBy(newsletterWebhookReceipt.receivedAt, newsletterWebhookReceipt.id)
+      .limit(pageSize)
+      .offset(kept);
+    for (const item of due) {
+      if (
+        item.mode === "release" &&
+        !AUTO_RELEASE_REASONS.includes(
+          (item.encryptedPayload
+            ? heldView(item.provider, item.encryptedPayload)?.negative
+            : undefined) ?? "unknown",
+        )
+      ) {
+        kept += 1;
+        continue;
+      }
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await resolveHeldMailbox({
+          publisherId: item.publisherId,
           receiptId: item.receiptId,
-          errorName: error instanceof Error ? error.name : typeof error,
-        },
-        "Held mailbox automatic resolution failed",
-      );
+          action: item.mode === "suppress" ? "suppress" : "release",
+          actor: HELD_MAILBOX_AUTOMATIC_ACTOR,
+        });
+        resolved += 1;
+      } catch (error) {
+        kept += 1;
+        logger().error(
+          {
+            receiptId: item.receiptId,
+            errorName: error instanceof Error ? error.name : typeof error,
+          },
+          "Held mailbox automatic resolution failed",
+        );
+      }
     }
+    if (due.length < pageSize) break;
   }
   return resolved;
 }

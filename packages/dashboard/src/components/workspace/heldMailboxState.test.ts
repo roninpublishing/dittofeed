@@ -3,6 +3,7 @@ import {
   heldReasonLabel,
   heldSettingSummary,
   heldStatusLabel,
+  heldWaitsForManualAction,
   parseHeldHours,
 } from "./heldMailboxState";
 
@@ -72,4 +73,20 @@ describe("held mailbox settings", () => {
     expect(heldReasonLabel("complaint")).toBe("Spam complaint");
     expect(heldReasonLabel("future_reason")).toBe("future_reason");
   });
+
+  it.each([
+    ["release", "unsubscribe", true],
+    ["release", "group_unsubscribe", true],
+    ["release", "complaint", true],
+    ["release", "unknown", true],
+    ["release", undefined, true],
+    ["release", "invalid_mailbox", false],
+    ["suppress", "complaint", false],
+    ["off", "unsubscribe", false],
+  ])(
+    "in %s mode a %s hold waits for manual action: %s",
+    (mode, reason, waits) => {
+      expect(heldWaitsForManualAction(mode, reason)).toBe(waits);
+    },
+  );
 });

@@ -11,7 +11,7 @@ import { RecordValue } from "../publications/settingsShared";
 export const heldModeLabels: Record<HeldMailboxMode, string> = {
   off: "Off",
   suppress: "Auto-suppress",
-  release: "Auto-release",
+  release: "Auto-release (not unsubscribes or complaints)",
 };
 
 const statusLabels: Record<string, string> = {
@@ -38,6 +38,16 @@ export function heldReasonLabel(reason: unknown): string {
   return typeof reason === "string"
     ? reasonLabels[reason] ?? reason
     : "Unknown";
+}
+
+// automatic release allowlist
+const autoReleaseReasons: unknown[] = ["invalid_mailbox"];
+
+export function heldWaitsForManualAction(
+  mode: unknown,
+  reason: unknown,
+): boolean {
+  return mode === "release" && !autoReleaseReasons.includes(reason);
 }
 
 export function canManageHeldMailboxes(

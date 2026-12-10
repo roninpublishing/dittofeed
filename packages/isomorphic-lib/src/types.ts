@@ -1108,6 +1108,12 @@ export const MessageNode = Type.Object(
     type: Type.Literal(JourneyNodeType.MessageNode),
     name: Type.Optional(Type.String()),
     subscriptionGroupId: Type.Optional(Type.String()),
+    alwaysSend: Type.Optional(
+      Type.Boolean({
+        description:
+          "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+      }),
+    ),
     variant: MessageVariant,
     child: Type.String(),
     syncProperties: Type.Optional(Type.Boolean()),
@@ -2111,6 +2117,7 @@ export const BaseMessageUiNodeProps = Type.Object({
   name: Type.String(),
   templateId: Type.Optional(Type.String()),
   subscriptionGroupId: Type.Optional(Type.String()),
+  alwaysSend: Type.Optional(Type.Boolean()),
   syncProperties: Type.Optional(Type.Boolean()),
   skipOnFailure: Type.Optional(Type.Boolean()),
 });
@@ -2913,6 +2920,11 @@ export const SubscriptionParams = Type.Object(
     previewSubmitted: Type.Optional(
       Type.String({
         description: "Form submitted in preview mode flag.",
+      }),
+    ),
+    cancelled: Type.Optional(
+      Type.String({
+        description: "Cancel confirmation state flag, no changes made.",
       }),
     ),
   },
@@ -4742,6 +4754,7 @@ export enum JourneyConstraintViolationType {
   WaitForNodeAndEventEntryNode = "WaitForNodeAndEventEntryNode",
   KeyedPerformedSegmentEntryNode = "KeyedPerformedSegmentEntryNode",
   CantStart = "CantStart",
+  AlwaysSendConflict = "AlwaysSendConflict",
 }
 
 export const JourneyConstraintViolation = Type.Object({
@@ -5710,6 +5723,12 @@ export type BroadcastErrorHandling = Static<typeof BroadcastErrorHandling>;
 export const BroadcastEmailMessageVariant = Type.Object({
   type: Type.Literal(ChannelType.Email),
   providerOverride: Type.Optional(Type.Enum(EmailProviderType)),
+  alwaysSend: Type.Optional(
+    Type.Boolean({
+      description:
+        "Skips subscription group checks so the broadcast is sent even to contacts who unsubscribed. Requires a broadcast without a subscription group.",
+    }),
+  ),
   espSelection: NullableAndOptional(EspSelection),
 });
 

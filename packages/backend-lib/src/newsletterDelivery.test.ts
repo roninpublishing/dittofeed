@@ -21,7 +21,10 @@ import * as tables from "./db/publisherSchema";
 import * as sendgrid from "./destinations/sendgrid";
 import * as infrastructure from "./newsletterInfrastructure";
 import { sendEmail, testTemplate } from "./messaging";
-import { synchronizeNewsletterSubscriptionEvents } from "./newsletterSubscriptions";
+import {
+  newsletterContactHash,
+  synchronizeNewsletterSubscriptionEvents,
+} from "./newsletterSubscriptions";
 import { buildSubscriptionChangeEventInner } from "./subscriptionGroups";
 import {
   deleteNewsletterDeliveryData,
@@ -355,6 +358,7 @@ describe("durable newsletter sends and signed inbox", () => {
     index = 0,
     logicalMessageId: string = randomUUID(),
     espSelection?: EspSelection | null,
+    alwaysSend?: boolean,
   ) {
     const workspaceId = newsletterIds[index]!;
     const userId = `contact-${index}`;
@@ -368,7 +372,12 @@ describe("durable newsletter sends and signed inbox", () => {
       logicalMessageId,
       recipients,
       from: "editor@example.com",
-      tags: { messageId: logicalMessageId, userId },
+      tags: {
+        messageId: logicalMessageId,
+        userId,
+        ...(alwaysSend ? { alwaysSend: "true" } : {}),
+      },
+      alwaysSend,
       espSelection,
       mailData: {
         from: "editor@example.com",
@@ -1583,6 +1592,174 @@ describe("durable newsletter sends and signed inbox", () => {
       }),
     ).toMatchObject({ state: "suppressed" });
     expect(provider).toHaveBeenCalledTimes(2);
+  });
+  describe("always send", () => {
+    async function unsubscribeContact(workspaceId: string) {
+      const groupId = randomUUID();
+      await db().insert(subscriptionGroup).values({
+        id: groupId,
+        workspaceId,
+        name: "Newsletter",
+        type: "OptOut",
+        channel: "Email",
+      });
+      await db()
+        .update(tables.newsletter)
+        .set({ subscriptionGroupId: groupId })
+        .where(eq(tables.newsletter.workspaceId, workspaceId));
+      const eventId = randomUUID();
+      await synchronizeNewsletterSubscriptionEvents({
+        workspaceId,
+        userEvents: [
+          {
+            messageId: eventId,
+            messageRaw: {
+              ...buildSubscriptionChangeEventInner({
+                messageId: eventId,
+                userId: "contact-0",
+                subscriptionGroupId: groupId,
+                action: SubscriptionChange.Unsubscribe,
+                timestamp: "2026-11-20T10:00:00Z",
+              }),
+            },
+          },
+        ],
+      });
+      return groupId;
+    }
+
+    async function storedEnvelope(sendId: string) {
+      const [stored] = await db()
+        .select()
+        .from(tables.newsletterSend)
+        .where(eq(tables.newsletterSend.id, sendId));
+      const text = stored?.encryptedPayload
+        ? decrypt(stored.encryptedPayload)
+        : null;
+      if (!text) throw new Error("Missing stored envelope");
+      return JSON.parse(text) as {
+        alwaysSend?: boolean;
+        subscriptionGroupId?: string;
+        tags: Record<string, string>;
+      };
+    }
+
+    async function state(workspaceId: string, messageId: string) {
+      return (
+        await getNewsletterSendStatusByMessageId({ workspaceId, messageId })
+      )?.state;
+    }
+
+    it("passes the newsletter level unsubscribe without touching consent rows, unlike a normal send", async () => {
+      const workspaceId = newsletterIds[0]!;
+      const groupId = await unsubscribeContact(workspaceId);
+      const consent = () =>
+        db()
+          .select()
+          .from(tables.newsletterSuppression)
+          .where(eq(tables.newsletterSuppression.newsletterId, workspaceId));
+      const before = await consent();
+      expect(before.some((row) => row.active)).toBe(true);
+      const normal = await enqueue(0);
+      const always = await enqueue(0, randomUUID(), undefined, true);
+      expect((await storedEnvelope(normal.sendId)).subscriptionGroupId).toBe(
+        groupId,
+      );
+      const envelope = await storedEnvelope(always.sendId);
+      expect(envelope.alwaysSend).toBe(true);
+      expect(envelope.subscriptionGroupId).toBeUndefined();
+      expect(envelope.tags.alwaysSend).toBe("true");
+      await drainNewsletterSends();
+      expect(await state(workspaceId, normal.logicalMessageId)).toBe(
+        "suppressed",
+      );
+      expect(await state(workspaceId, always.logicalMessageId)).toBe(
+        "accepted",
+      );
+      expect(provider).toHaveBeenCalledTimes(1);
+      expect(await consent()).toEqual(before);
+    });
+
+    it("keeps the flag through a retried provider response", async () => {
+      const workspaceId = newsletterIds[0]!;
+      await unsubscribeContact(workspaceId);
+      const always = await enqueue(0, randomUUID(), undefined, true);
+      provider.mockImplementationOnce(async () => err({ code: 429 } as never));
+      await drainNewsletterSends();
+      expect(await state(workspaceId, always.logicalMessageId)).toBe("queued");
+      await db()
+        .update(tables.newsletterSend)
+        .set({ nextAttemptAt: new Date(Date.now() - 1000) })
+        .where(eq(tables.newsletterSend.id, always.sendId));
+      await drainNewsletterSends();
+      expect(await state(workspaceId, always.logicalMessageId)).toBe(
+        "accepted",
+      );
+      expect(provider).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(["complaint", "invalid_mailbox", "manual"] as const)(
+      "is still blocked by a publisher %s suppression",
+      async (reason) => {
+        const workspaceId = newsletterIds[0]!;
+        await unsubscribeContact(workspaceId);
+        const always = await enqueue(0, randomUUID(), undefined, true);
+        await upsertPublisherSuppression({
+          publisherId,
+          email: "subscriber@example.com",
+          reason,
+        });
+        await drainNewsletterSends();
+        expect(await state(workspaceId, always.logicalMessageId)).toBe(
+          "suppressed",
+        );
+        expect(provider).not.toHaveBeenCalled();
+      },
+    );
+
+    it("is still blocked by contact erasure at the queue and at enqueue", async () => {
+      const workspaceId = newsletterIds[0]!;
+      const always = await enqueue(0, randomUUID(), undefined, true);
+      await db()
+        .insert(tables.newsletterErasure)
+        .values({
+          workspaceId,
+          userHash: newsletterContactHash(workspaceId, always.userId),
+        });
+      await drainNewsletterSends();
+      expect(await state(workspaceId, always.logicalMessageId)).toBe(
+        "suppressed",
+      );
+      expect(provider).not.toHaveBeenCalled();
+      const html = "<p>Receipt</p>";
+      const retry = await sendNewsletterEmail({
+        workspaceId,
+        publisherId,
+        userId: always.userId,
+        logicalMessageId: randomUUID(),
+        recipients: ["subscriber@example.com"],
+        from: "editor@example.com",
+        alwaysSend: true,
+        mailData: {
+          from: "editor@example.com",
+          to: "subscriber@example.com",
+          html,
+          subject: "Receipt",
+        },
+        success: {
+          type: InternalEventType.MessageSent,
+          variant: {
+            type: ChannelType.Email,
+            from: "editor@example.com",
+            to: "subscriber@example.com",
+            body: html,
+            subject: "Receipt",
+            provider: { type: EmailProviderType.SendGrid },
+          },
+        },
+      });
+      expect(retry.isErr()).toBe(true);
+    });
   });
   it("retains an early SMTP-only bounce until a processed callback supplies stored correlation", async () => {
     const queued = await enqueue();

@@ -923,6 +923,46 @@ describe("ESP selection round trips", () => {
   );
 });
 
+describe("always send round trips", () => {
+  function emailMessage(definition: JourneyDefinition) {
+    const message = definition.nodes.find(
+      (node) => node.type === JourneyNodeType.MessageNode,
+    );
+    if (
+      !message ||
+      message.type !== JourneyNodeType.MessageNode ||
+      message.variant.type !== ChannelType.Email
+    )
+      throw new Error("Missing email fixture");
+    return message;
+  }
+
+  it("preserves the flag without a subscription group through editor save/reload", () => {
+    const definition = unwrap(
+      journeyDefinitionFromState({ state: EXAMPLE_JOURNEY_STATE }),
+    );
+    const message = emailMessage(definition);
+    message.alwaysSend = true;
+    message.subscriptionGroupId = undefined;
+    const reloaded = journeyToState({
+      name: "Always send journey",
+      definition: JSON.parse(JSON.stringify(definition)),
+    });
+    const saved = emailMessage(
+      unwrap(journeyDefinitionFromState({ state: reloaded })),
+    );
+    expect(saved.alwaysSend).toBe(true);
+    expect(saved.subscriptionGroupId).toBeUndefined();
+  });
+
+  it("omits the flag for an ordinary message node", () => {
+    const saved = emailMessage(
+      unwrap(journeyDefinitionFromState({ state: EXAMPLE_JOURNEY_STATE })),
+    );
+    expect(saved).not.toHaveProperty("alwaysSend");
+  });
+});
+
 describe("when journey has RandomCohortNode", () => {
   it("should create a RandomCohortNode with correct children", () => {
     const journeyId = uuid();

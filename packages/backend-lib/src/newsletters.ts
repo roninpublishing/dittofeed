@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { v5 as uuidv5 } from "uuid";
+import { v5 as uuidv5, validate as validateUuid } from "uuid";
 
 import { AccountPrincipal, withAccountAuthorization } from "./accounts";
 import { bootstrapComputeProperties } from "./bootstrap";
@@ -52,12 +52,24 @@ export class NewsletterError extends Error {
 const countingNotice =
   "Contacts and subscriptions are newsletter-local records. Matched mailboxes compare normalized email addresses, not unique people. No profiles are merged or cross-updated.";
 
+const SINGLE_TENANT_MEMBER_ID = "anonymous";
+
+function isSingleTenantAdmin(memberId?: string) {
+  return (
+    memberId === SINGLE_TENANT_MEMBER_ID &&
+    config().authMode === "single-tenant"
+  );
+}
+
 async function requireManager(
   tx: Transaction,
   workspaceId: string,
   memberId?: string,
 ) {
   if (!memberId) return; // Internal/bearer callers are authorized by the API's workspace scopes.
+  if (isSingleTenantAdmin(memberId)) return;
+  if (!validateUuid(memberId))
+    throw new NewsletterError("Publisher management membership required", 403);
   const [membership] = await tx
     .select()
     .from(workspaceMemberRole)
@@ -247,7 +259,8 @@ export async function createPublisher({
         .values({ name: normalizedName, type: "Parent" })
         .returning();
       if (!target) throw new Error("Publisher workspace was not created");
-      if (memberId)
+      // member role row
+      if (memberId && !isSingleTenantAdmin(memberId))
         await tx.insert(workspaceMemberRole).values({
           workspaceId: target.id,
           workspaceMemberId: memberId,

@@ -23,6 +23,7 @@ import {
   parseWebhookPlan,
   parseWebhookSync,
   permissionAction,
+  planDialogActions,
   planRows,
   providerWritesAction,
   providerWritesStateLabel,
@@ -410,6 +411,56 @@ describe("webhook plan", () => {
         actions: null,
       }),
     ).toBe("Sync failed · Callback origin required");
+  });
+});
+
+describe("plan dialog actions", () => {
+  const ready = {
+    hasPlan: true,
+    confirmable: true,
+    loading: false,
+    busy: false,
+    stale: false,
+    failed: false,
+  };
+
+  it("allows confirm on a fresh confirmable plan", () => {
+    expect(planDialogActions(ready)).toEqual({
+      confirmDisabled: false,
+      replan: null,
+      replanDisabled: false,
+    });
+  });
+
+  it("offers only Re-plan after a stale plan", () => {
+    expect(planDialogActions({ ...ready, stale: true, failed: true })).toEqual({
+      confirmDisabled: true,
+      replan: "Re-plan",
+      replanDisabled: false,
+    });
+  });
+
+  it("re-enables confirm once a fresh plan is loaded", () => {
+    const loadingFresh = planDialogActions({
+      ...ready,
+      hasPlan: false,
+      loading: true,
+    });
+    expect(loadingFresh.confirmDisabled).toBe(true);
+    expect(loadingFresh.replanDisabled).toBe(true);
+    expect(planDialogActions(ready).confirmDisabled).toBe(false);
+  });
+
+  it("offers Retry when the plan failed to load", () => {
+    expect(
+      planDialogActions({ ...ready, hasPlan: false, failed: true }),
+    ).toMatchObject({ confirmDisabled: true, replan: "Retry" });
+  });
+
+  it("keeps confirm off for an unconfirmable plan", () => {
+    expect(
+      planDialogActions({ ...ready, confirmable: false }).confirmDisabled,
+    ).toBe(true);
   });
 });
 

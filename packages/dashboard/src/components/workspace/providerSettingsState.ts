@@ -704,6 +704,37 @@ export function canConfirmSettingsPlan(plan: SettingsPlan): boolean {
   return plan.mutations.length > 0 && plan.planHash !== "";
 }
 
+// plan dialog actions
+export interface PlanDialogActions {
+  confirmDisabled: boolean;
+  replan: "Re-plan" | "Retry" | null;
+  replanDisabled: boolean;
+}
+
+export function planDialogActions(input: {
+  hasPlan: boolean;
+  confirmable: boolean;
+  loading: boolean;
+  busy: boolean;
+  stale: boolean;
+  failed: boolean;
+}): PlanDialogActions {
+  const replan = (() => {
+    if (input.stale) return "Re-plan";
+    return input.failed && !input.hasPlan ? "Retry" : null;
+  })();
+  return {
+    confirmDisabled:
+      input.busy ||
+      input.loading ||
+      input.stale ||
+      !input.hasPlan ||
+      !input.confirmable,
+    replan,
+    replanDisabled: input.busy || input.loading,
+  };
+}
+
 export function syncLabel(sync: WebhookSync | null): string {
   if (sync === null) return "No sync";
   if (sync.state === "ok") return "Synced";

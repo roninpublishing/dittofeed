@@ -541,3 +541,22 @@ export function buildCapacityBody({
     },
   };
 }
+
+// limit warning
+export function capacityLimitWarning(draft: CapacityDraft): string | null {
+  const pairs = [
+    { label: "", hourly: draft.hourlyLimit, daily: draft.dailyLimit },
+    ...draft.steps.map((step) => ({
+      label: ` on warm-up day ${step.afterDays}`,
+      hourly: step.hourlyLimit,
+      daily: step.dailyLimit,
+    })),
+  ];
+  for (const pair of pairs) {
+    const hourly = parseLimit(pair.hourly);
+    const daily = parseLimit(pair.daily);
+    if (hourly !== null && daily !== null && daily < hourly)
+      return `Daily limit is below the hourly limit${pair.label}, so the hourly limit never applies`;
+  }
+  return null;
+}

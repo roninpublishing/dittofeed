@@ -71,6 +71,7 @@ import {
   REASON_MAX,
   SortDirection,
   sortFleetRows,
+  stateChip,
   stateLabels,
 } from "./fleetState";
 import { canManageHeldMailboxes } from "./heldMailboxState";
@@ -107,6 +108,21 @@ type Section =
   | "pools"
   | "activity";
 
+function useFleet(apiBase: string, workspaceId: string) {
+  return useQuery({
+    queryKey: ["workspace-fleet", apiBase, workspaceId],
+    enabled: Boolean(workspaceId),
+    staleTime: 15_000,
+    queryFn: async ({ signal }) => {
+      const response = await axios.get<{ data: unknown }>(
+        `${apiBase}/api/publications/infrastructure/fleet`,
+        { params: { workspaceId }, signal },
+      );
+      return parseFleet(response.data.data);
+    },
+  });
+}
+
 function AccountDetails({
   account,
   summary,
@@ -139,6 +155,10 @@ function AccountDetails({
   const editable =
     account.provider === "SendGrid" || account.provider === "Telnyx";
   const telnyx = account.provider === "Telnyx";
+  const fleetTruck = useFleet(apiBase, workspaceId).data?.trucks.find(
+    (item) => item.accountId === account.id,
+  );
+  const headerState = fleetTruck ? stateChip(fleetTruck) : null;
   const hasIps = offersIps(account);
   const hasPools = offersPools(account);
   const apiWebhook = managesWebhookByApi(account);
@@ -195,9 +215,17 @@ function AccountDetails({
       >
         <Stack spacing={1}>
           <Link href="/workspace/esp-accounts">ESP accounts</Link>
-          <Typography component="h1" variant="h2">
-            {text(account.name)}
-          </Typography>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <Typography component="h1" variant="h2">
+              {text(account.name)}
+            </Typography>
+            {headerState && <Chip size="small" label={headerState.label} />}
+            {headerState?.fleetPause && (
+              <Typography variant="caption" color="text.secondary">
+                {headerState.fleetPause}
+              </Typography>
+            )}
+          </Stack>
         </Stack>
         <Stack direction="row" spacing={1} alignItems="center">
           <Chip size="small" label={text(account.provider)} />
@@ -558,6 +586,15 @@ const fleetColumns: { key: FleetSortKey; label: string }[] = [
   { key: "accepted", label: "Last accepted" },
 ];
 
+const stickyActions = {
+  position: "sticky",
+  right: 0,
+  zIndex: 1,
+  bgcolor: "background.paper",
+  borderLeft: 1,
+  borderColor: "divider",
+} as const;
+
 const healthColors: Record<
   HealthState,
   "default" | "success" | "warning" | "error"
@@ -596,18 +633,7 @@ function FleetTable({
     memberRoles,
     workspaceId,
   );
-  const fleet = useQuery({
-    queryKey: ["workspace-fleet", apiBase, workspaceId],
-    enabled: Boolean(workspaceId),
-    staleTime: 15_000,
-    queryFn: async ({ signal }) => {
-      const response = await axios.get<{ data: unknown }>(
-        `${apiBase}/api/publications/infrastructure/fleet`,
-        { params: { workspaceId }, signal },
-      );
-      return parseFleet(response.data.data);
-    },
-  });
+  const fleet = useFleet(apiBase, workspaceId);
   const [filters, setFilters] = useState<FleetFilters>(noFilters);
   const [sort, setSort] = useState<{
     key: FleetSortKey;
@@ -791,7 +817,7 @@ function FleetTable({
               <TableCell>Deliverability (30d)</TableCell>
               <TableCell>Bounced (30d)</TableCell>
               <TableCell>Complaints (30d)</TableCell>
-              <TableCell>Actions</TableCell>
+              <TableCell sx={stickyActions}>Actions</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -818,16 +844,22 @@ function FleetTable({
                     </Stack>
                   </TableCell>
                   <TableCell>
-                    {cell(row, (truck) => (
-                      <Stack spacing={0.5} alignItems="flex-start">
-                        <Chip size="small" label={stateLabels[truck.state]} />
-                        {truck.pausedByFleet && (
-                          <Typography variant="caption" color="text.secondary">
-                            Fleet pause
-                          </Typography>
-                        )}
-                      </Stack>
-                    ))}
+                    {cell(row, (truck) => {
+                      const chip = stateChip(truck);
+                      return (
+                        <Stack spacing={0.5} alignItems="flex-start">
+                          <Chip size="small" label={chip.label} />
+                          {chip.fleetPause && (
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                            >
+                              {chip.fleetPause}
+                            </Typography>
+                          )}
+                        </Stack>
+                      );
+                    })}
                   </TableCell>
                   <TableCell>
                     {cell(row, (truck) => (
@@ -921,7 +953,7 @@ function FleetTable({
                   <TableCell>
                     {deliveryMetricValue(summary, "complaints", healthState)}
                   </TableCell>
-                  <TableCell>
+                  <TableCell sx={stickyActions}>
                     {cell(row, (truck) => (
                       <Stack direction="row" spacing={0.5}>
                         {availableActions(truck.state).map((action) => (

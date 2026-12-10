@@ -44,6 +44,7 @@ import {
   parseSettingsPlan,
   parseWebhookPlan,
   permissionAction,
+  planDialogActions,
   planRows,
   ProviderSettingChangeBody,
   ProviderSettingsPlanBody,
@@ -115,6 +116,14 @@ function ConfirmDialog<T>({
       setBusy(false);
     }
   };
+  const actions = planDialogActions({
+    hasPlan: plan !== null,
+    confirmable: plan !== null && canConfirm(plan.value),
+    loading,
+    busy,
+    stale,
+    failed: error !== null,
+  });
   return (
     <Dialog
       open
@@ -135,14 +144,17 @@ function ConfirmDialog<T>({
         <Button color="inherit" disabled={busy} onClick={onClose}>
           Cancel
         </Button>
-        {(stale || (error && !plan)) && (
-          <Button disabled={busy || loading} onClick={() => void replan()}>
-            {stale ? "Re-plan" : "Retry"}
+        {actions.replan && (
+          <Button
+            disabled={actions.replanDisabled}
+            onClick={() => void replan()}
+          >
+            {actions.replan}
           </Button>
         )}
         <Button
           variant="contained"
-          disabled={busy || loading || !plan || !canConfirm(plan.value)}
+          disabled={actions.confirmDisabled}
           onClick={() => void confirm()}
         >
           {busy ? "Saving…" : action}

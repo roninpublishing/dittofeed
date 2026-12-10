@@ -449,6 +449,10 @@ export async function candidateHeadroom(
           sql`${sendingIp.providerVerifiedAt} is not null`,
         ),
       );
+    const addresses = await reader
+      .select({ id: sendingIp.id, address: sendingIp.address })
+      .from(sendingIp)
+      .where(inArray(sendingIp.id, roots));
     const budgets = await reader
       .select()
       .from(sendingIpBudget)
@@ -463,7 +467,10 @@ export async function candidateHeadroom(
       );
     for (const root of roots) {
       const physical = peers.filter((ip) => ip.canonicalIpId === root);
-      const label = physical[0]?.address ?? null;
+      const label =
+        addresses.find((ip) => ip.id === root)?.address ??
+        physical[0]?.address ??
+        null;
       if (!physical.length || physical.some((ip) => ip.status !== "active")) {
         rows.push({
           kind: "ip",

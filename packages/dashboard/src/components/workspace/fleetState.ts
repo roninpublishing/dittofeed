@@ -203,6 +203,18 @@ export const stateLabels: Record<OperatorState, string> = {
   retired: "Retired",
 };
 
+export const FLEET_PAUSE_LABEL = "Fleet pause";
+
+export function stateChip(truck: FleetTruck): {
+  label: string;
+  fleetPause: string | null;
+} {
+  return {
+    label: stateLabels[truck.state],
+    fleetPause: truck.pausedByFleet ? FLEET_PAUSE_LABEL : null,
+  };
+}
+
 export const healthLabels: Record<HealthState, string> = {
   ok: "Ok",
   degraded: "Degraded",

@@ -4,6 +4,7 @@ import {
   buildCapacityRows,
   buildWarmupSchedule,
   CapacityDraft,
+  capacityLimitWarning,
   domainCapacityLabel,
   domainCapacitySortValue,
   draftFromScope,
@@ -435,5 +436,39 @@ describe("warm-up steps", () => {
     expect(first.warmupDirty).toBe(true);
     const second = addWarmupStep(first, "y");
     expect(second.steps[1]?.afterDays).toBe("1");
+  });
+});
+
+describe("limit warning", () => {
+  const base = {
+    ...newCapacityDraft("acc-1", "account"),
+    hourlyLimit: "50",
+    dailyLimit: "500",
+  };
+
+  it("warns when the daily limit is below the hourly limit and still builds the body", () => {
+    const draft = { ...base, hourlyLimit: "150", dailyLimit: "50" };
+    expect(capacityLimitWarning(draft)).toBe(
+      "Daily limit is below the hourly limit, so the hourly limit never applies",
+    );
+    expect(buildCapacityBody({ workspaceId: "w", draft }).ok).toBe(true);
+  });
+
+  it("names the warm-up step whose daily limit is below its hourly limit", () => {
+    const draft = {
+      ...base,
+      steps: [
+        { id: "a", afterDays: "0", hourlyLimit: "10", dailyLimit: "100" },
+        { id: "b", afterDays: "3", hourlyLimit: "40", dailyLimit: "30" },
+      ],
+    };
+    expect(capacityLimitWarning(draft)).toBe(
+      "Daily limit is below the hourly limit on warm-up day 3, so the hourly limit never applies",
+    );
+  });
+
+  it("stays quiet for equal limits and incomplete input", () => {
+    expect(capacityLimitWarning({ ...base, dailyLimit: "50" })).toBeNull();
+    expect(capacityLimitWarning({ ...base, dailyLimit: "" })).toBeNull();
   });
 });

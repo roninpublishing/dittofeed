@@ -31,7 +31,12 @@ import { sendgridAdapter } from "../sendingAdapters/sendgrid";
 import { ChannelType, EmailProviderType, InternalEventType } from "../types";
 import { createWorkspace } from "../workspaces";
 import { getFleet } from "./fleet";
-import { deleteScopePolicy, listScopePolicies, putScopePolicy } from "./scopes";
+import {
+  candidateHeadroom,
+  deleteScopePolicy,
+  listScopePolicies,
+  putScopePolicy,
+} from "./scopes";
 import { previewRoute } from "./select";
 import { putRoutingPolicy } from "./store";
 
@@ -711,6 +716,25 @@ describe("capacity scopes", () => {
         ["hourly", 1, 1, "full"],
         ["daily", 10, 1, null],
       ]);
+    });
+
+    it("labels an unverified IP with its stored address", async () => {
+      await db()
+        .update(tables.sendingIp)
+        .set({ providerVerifiedAt: null })
+        .where(eq(tables.sendingIp.id, ipIds[0]!));
+      const rows = await candidateHeadroom(db(), {
+        accountId: accountIds[0]!,
+        candidateIps: [{ id: ipIds[0]!, canonicalIpId: ipIds[0]! }],
+        fromDomain: "example.com",
+        cost: 1,
+        now: new Date(),
+      });
+      expect(
+        rows
+          .filter((row) => row.kind === "ip")
+          .map((row) => [row.key, row.label, row.reason]),
+      ).toEqual([[ipIds[0], "192.0.2.120", "paused"]]);
     });
 
     it("returns every scope when a credential refusal releases the attempt, and keeps them after a rate limit", async () => {

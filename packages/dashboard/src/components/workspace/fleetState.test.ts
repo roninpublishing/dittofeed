@@ -11,6 +11,7 @@ import {
   providerOptions,
   readinessLabel,
   sortFleetRows,
+  stateChip,
 } from "./fleetState";
 
 const scope = (health: string, extra: Record<string, unknown> = {}) => ({
@@ -202,6 +203,20 @@ describe("labels", () => {
   it("offers every action except the current state", () => {
     expect(availableActions("active")).toEqual(["pause", "drain", "retire"]);
     expect(availableActions("paused")).toEqual(["resume", "drain", "retire"]);
+  });
+
+  it("labels the state chip and marks a fleet pause", () => {
+    const base = fleet.trucks[0]!;
+    expect(stateChip(base)).toEqual({ label: "Active", fleetPause: null });
+    expect(
+      stateChip({ ...base, state: "paused", pausedByFleet: true }),
+    ).toEqual({ label: "Paused", fleetPause: "Fleet pause" });
+    expect(stateChip({ ...base, state: "paused" })).toEqual({
+      label: "Paused",
+      fleetPause: null,
+    });
+    expect(stateChip({ ...base, state: "draining" }).label).toBe("Draining");
+    expect(stateChip({ ...base, state: "retired" }).label).toBe("Retired");
   });
 });
 

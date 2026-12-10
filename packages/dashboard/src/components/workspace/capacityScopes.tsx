@@ -30,6 +30,7 @@ import {
   buildCapacityBody,
   buildCapacityRows,
   CapacityDraft,
+  capacityLimitWarning,
   CapacitySortKey,
   DENIED_LABEL,
   domainCapacityLabel,
@@ -109,6 +110,7 @@ function CapacityDialog({
   const [advanced, setAdvanced] = useState(false);
   const nextId = useRef(0);
   const kindLabel = draft.scopeKind === "account" ? "Account" : "Domain";
+  const limitWarning = capacityLimitWarning(draft);
   const submit = async () => {
     const result = buildCapacityBody({ workspaceId, draft });
     if (!result.ok) throw new Error(result.error);
@@ -276,6 +278,7 @@ function CapacityDialog({
           </Button>
         </Stack>
       )}
+      {limitWarning && <Alert severity="warning">{limitWarning}</Alert>}
     </EditorDialog>
   );
 }

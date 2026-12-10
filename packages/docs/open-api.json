@@ -7792,6 +7792,10 @@
                                             "subscriptionGroupId": {
                                               "type": "string"
                                             },
+                                            "alwaysSend": {
+                                              "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                              "type": "boolean"
+                                            },
                                             "variant": {
                                               "anyOf": [
                                                 {
@@ -8442,6 +8446,10 @@
                                             "subscriptionGroupId": {
                                               "type": "string"
                                             },
+                                            "alwaysSend": {
+                                              "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                              "type": "boolean"
+                                            },
                                             "variant": {
                                               "anyOf": [
                                                 {
@@ -8895,6 +8903,10 @@
                                                                 "subscriptionGroupId": {
                                                                   "type": "string"
                                                                 },
+                                                                "alwaysSend": {
+                                                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                                  "type": "boolean"
+                                                                },
                                                                 "syncProperties": {
                                                                   "type": "boolean"
                                                                 },
@@ -9059,6 +9071,10 @@
                                                                 "subscriptionGroupId": {
                                                                   "type": "string"
                                                                 },
+                                                                "alwaysSend": {
+                                                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                                  "type": "boolean"
+                                                                },
                                                                 "syncProperties": {
                                                                   "type": "boolean"
                                                                 },
@@ -9111,6 +9127,10 @@
                                                                 },
                                                                 "subscriptionGroupId": {
                                                                   "type": "string"
+                                                                },
+                                                                "alwaysSend": {
+                                                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                                  "type": "boolean"
                                                                 },
                                                                 "syncProperties": {
                                                                   "type": "boolean"
@@ -9616,6 +9636,10 @@
                                                                 "subscriptionGroupId": {
                                                                   "type": "string"
                                                                 },
+                                                                "alwaysSend": {
+                                                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                                  "type": "boolean"
+                                                                },
                                                                 "syncProperties": {
                                                                   "type": "boolean"
                                                                 },
@@ -9780,6 +9804,10 @@
                                                                 "subscriptionGroupId": {
                                                                   "type": "string"
                                                                 },
+                                                                "alwaysSend": {
+                                                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                                  "type": "boolean"
+                                                                },
                                                                 "syncProperties": {
                                                                   "type": "boolean"
                                                                 },
@@ -9832,6 +9860,10 @@
                                                                 },
                                                                 "subscriptionGroupId": {
                                                                   "type": "string"
+                                                                },
+                                                                "alwaysSend": {
+                                                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                                  "type": "boolean"
                                                                 },
                                                                 "syncProperties": {
                                                                   "type": "boolean"
@@ -10417,6 +10449,10 @@
                                                         "subscriptionGroupId": {
                                                           "type": "string"
                                                         },
+                                                        "alwaysSend": {
+                                                          "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                          "type": "boolean"
+                                                        },
                                                         "syncProperties": {
                                                           "type": "boolean"
                                                         },
@@ -10581,6 +10617,10 @@
                                                         "subscriptionGroupId": {
                                                           "type": "string"
                                                         },
+                                                        "alwaysSend": {
+                                                          "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                          "type": "boolean"
+                                                        },
                                                         "syncProperties": {
                                                           "type": "boolean"
                                                         },
@@ -10633,6 +10673,10 @@
                                                         },
                                                         "subscriptionGroupId": {
                                                           "type": "string"
+                                                        },
+                                                        "alwaysSend": {
+                                                          "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                          "type": "boolean"
                                                         },
                                                         "syncProperties": {
                                                           "type": "boolean"
@@ -11350,6 +11394,10 @@
                                 "subscriptionGroupId": {
                                   "type": "string"
                                 },
+                                "alwaysSend": {
+                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                  "type": "boolean"
+                                },
                                 "variant": {
                                   "anyOf": [
                                     {
@@ -11868,6 +11916,10 @@
                                                           "subscriptionGroupId": {
                                                             "type": "string"
                                                           },
+                                                          "alwaysSend": {
+                                                            "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                            "type": "boolean"
+                                                          },
                                                           "syncProperties": {
                                                             "type": "boolean"
                                                           },
@@ -12032,6 +12084,10 @@
                                                           "subscriptionGroupId": {
                                                             "type": "string"
                                                           },
+                                                          "alwaysSend": {
+                                                            "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                            "type": "boolean"
+                                                          },
                                                           "syncProperties": {
                                                             "type": "boolean"
                                                           },
@@ -12084,6 +12140,10 @@
                                                           },
                                                           "subscriptionGroupId": {
                                                             "type": "string"
+                                                          },
+                                                          "alwaysSend": {
+                                                            "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                            "type": "boolean"
                                                           },
                                                           "syncProperties": {
                                                             "type": "boolean"
@@ -12796,6 +12856,10 @@
                                       "subscriptionGroupId": {
                                         "type": "string"
                                       },
+                                      "alwaysSend": {
+                                        "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                        "type": "boolean"
+                                      },
                                       "variant": {
                                         "anyOf": [
                                           {
@@ -13283,6 +13347,10 @@
                                                           "subscriptionGroupId": {
                                                             "type": "string"
                                                           },
+                                                          "alwaysSend": {
+                                                            "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                            "type": "boolean"
+                                                          },
                                                           "syncProperties": {
                                                             "type": "boolean"
                                                           },
@@ -13447,6 +13515,10 @@
                                                           "subscriptionGroupId": {
                                                             "type": "string"
                                                           },
+                                                          "alwaysSend": {
+                                                            "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                            "type": "boolean"
+                                                          },
                                                           "syncProperties": {
                                                             "type": "boolean"
                                                           },
@@ -13499,6 +13571,10 @@
                                                           },
                                                           "subscriptionGroupId": {
                                                             "type": "string"
+                                                          },
+                                                          "alwaysSend": {
+                                                            "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                            "type": "boolean"
                                                           },
                                                           "syncProperties": {
                                                             "type": "boolean"
@@ -14227,6 +14303,10 @@
                                       "subscriptionGroupId": {
                                         "type": "string"
                                       },
+                                      "alwaysSend": {
+                                        "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                        "type": "boolean"
+                                      },
                                       "variant": {
                                         "anyOf": [
                                           {
@@ -14608,6 +14688,12 @@
                                     "type": "string",
                                     "enum": [
                                       "CantStart"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "AlwaysSendConflict"
                                     ]
                                   }
                                 ]
@@ -34196,6 +34282,10 @@
                                           }
                                         ]
                                       },
+                                      "alwaysSend": {
+                                        "description": "Skips subscription group checks so the broadcast is sent even to contacts who unsubscribed. Requires a broadcast without a subscription group.",
+                                        "type": "boolean"
+                                      },
                                       "espSelection": {
                                         "anyOf": [
                                           {
@@ -34736,6 +34826,10 @@
                                       }
                                     ]
                                   },
+                                  "alwaysSend": {
+                                    "description": "Skips subscription group checks so the broadcast is sent even to contacts who unsubscribed. Requires a broadcast without a subscription group.",
+                                    "type": "boolean"
+                                  },
                                   "espSelection": {
                                     "anyOf": [
                                       {
@@ -35021,6 +35115,10 @@
                                       ]
                                     }
                                   ]
+                                },
+                                "alwaysSend": {
+                                  "description": "Skips subscription group checks so the broadcast is sent even to contacts who unsubscribed. Requires a broadcast without a subscription group.",
+                                  "type": "boolean"
                                 },
                                 "espSelection": {
                                   "anyOf": [
@@ -63073,6 +63171,10 @@
                                             "subscriptionGroupId": {
                                               "type": "string"
                                             },
+                                            "alwaysSend": {
+                                              "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                              "type": "boolean"
+                                            },
                                             "variant": {
                                               "anyOf": [
                                                 {
@@ -63723,6 +63825,10 @@
                                             "subscriptionGroupId": {
                                               "type": "string"
                                             },
+                                            "alwaysSend": {
+                                              "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                              "type": "boolean"
+                                            },
                                             "variant": {
                                               "anyOf": [
                                                 {
@@ -64176,6 +64282,10 @@
                                                                 "subscriptionGroupId": {
                                                                   "type": "string"
                                                                 },
+                                                                "alwaysSend": {
+                                                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                                  "type": "boolean"
+                                                                },
                                                                 "syncProperties": {
                                                                   "type": "boolean"
                                                                 },
@@ -64340,6 +64450,10 @@
                                                                 "subscriptionGroupId": {
                                                                   "type": "string"
                                                                 },
+                                                                "alwaysSend": {
+                                                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                                  "type": "boolean"
+                                                                },
                                                                 "syncProperties": {
                                                                   "type": "boolean"
                                                                 },
@@ -64392,6 +64506,10 @@
                                                                 },
                                                                 "subscriptionGroupId": {
                                                                   "type": "string"
+                                                                },
+                                                                "alwaysSend": {
+                                                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                                  "type": "boolean"
                                                                 },
                                                                 "syncProperties": {
                                                                   "type": "boolean"
@@ -64897,6 +65015,10 @@
                                                                 "subscriptionGroupId": {
                                                                   "type": "string"
                                                                 },
+                                                                "alwaysSend": {
+                                                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                                  "type": "boolean"
+                                                                },
                                                                 "syncProperties": {
                                                                   "type": "boolean"
                                                                 },
@@ -65061,6 +65183,10 @@
                                                                 "subscriptionGroupId": {
                                                                   "type": "string"
                                                                 },
+                                                                "alwaysSend": {
+                                                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                                  "type": "boolean"
+                                                                },
                                                                 "syncProperties": {
                                                                   "type": "boolean"
                                                                 },
@@ -65113,6 +65239,10 @@
                                                                 },
                                                                 "subscriptionGroupId": {
                                                                   "type": "string"
+                                                                },
+                                                                "alwaysSend": {
+                                                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                                  "type": "boolean"
                                                                 },
                                                                 "syncProperties": {
                                                                   "type": "boolean"
@@ -65698,6 +65828,10 @@
                                                         "subscriptionGroupId": {
                                                           "type": "string"
                                                         },
+                                                        "alwaysSend": {
+                                                          "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                          "type": "boolean"
+                                                        },
                                                         "syncProperties": {
                                                           "type": "boolean"
                                                         },
@@ -65862,6 +65996,10 @@
                                                         "subscriptionGroupId": {
                                                           "type": "string"
                                                         },
+                                                        "alwaysSend": {
+                                                          "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                          "type": "boolean"
+                                                        },
                                                         "syncProperties": {
                                                           "type": "boolean"
                                                         },
@@ -65914,6 +66052,10 @@
                                                         },
                                                         "subscriptionGroupId": {
                                                           "type": "string"
+                                                        },
+                                                        "alwaysSend": {
+                                                          "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                          "type": "boolean"
                                                         },
                                                         "syncProperties": {
                                                           "type": "boolean"
@@ -66631,6 +66773,10 @@
                                 "subscriptionGroupId": {
                                   "type": "string"
                                 },
+                                "alwaysSend": {
+                                  "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                  "type": "boolean"
+                                },
                                 "variant": {
                                   "anyOf": [
                                     {
@@ -67154,6 +67300,10 @@
                                                           "subscriptionGroupId": {
                                                             "type": "string"
                                                           },
+                                                          "alwaysSend": {
+                                                            "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                            "type": "boolean"
+                                                          },
                                                           "syncProperties": {
                                                             "type": "boolean"
                                                           },
@@ -67318,6 +67468,10 @@
                                                           "subscriptionGroupId": {
                                                             "type": "string"
                                                           },
+                                                          "alwaysSend": {
+                                                            "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                            "type": "boolean"
+                                                          },
                                                           "syncProperties": {
                                                             "type": "boolean"
                                                           },
@@ -67370,6 +67524,10 @@
                                                           },
                                                           "subscriptionGroupId": {
                                                             "type": "string"
+                                                          },
+                                                          "alwaysSend": {
+                                                            "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                            "type": "boolean"
                                                           },
                                                           "syncProperties": {
                                                             "type": "boolean"
@@ -68082,6 +68240,10 @@
                                       "subscriptionGroupId": {
                                         "type": "string"
                                       },
+                                      "alwaysSend": {
+                                        "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                        "type": "boolean"
+                                      },
                                       "variant": {
                                         "anyOf": [
                                           {
@@ -68569,6 +68731,10 @@
                                                           "subscriptionGroupId": {
                                                             "type": "string"
                                                           },
+                                                          "alwaysSend": {
+                                                            "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                            "type": "boolean"
+                                                          },
                                                           "syncProperties": {
                                                             "type": "boolean"
                                                           },
@@ -68733,6 +68899,10 @@
                                                           "subscriptionGroupId": {
                                                             "type": "string"
                                                           },
+                                                          "alwaysSend": {
+                                                            "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                            "type": "boolean"
+                                                          },
                                                           "syncProperties": {
                                                             "type": "boolean"
                                                           },
@@ -68785,6 +68955,10 @@
                                                           },
                                                           "subscriptionGroupId": {
                                                             "type": "string"
+                                                          },
+                                                          "alwaysSend": {
+                                                            "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                                            "type": "boolean"
                                                           },
                                                           "syncProperties": {
                                                             "type": "boolean"
@@ -69513,6 +69687,10 @@
                                       "subscriptionGroupId": {
                                         "type": "string"
                                       },
+                                      "alwaysSend": {
+                                        "description": "Email only. Skips subscription group checks so the email is sent even if the contact unsubscribed. Mutually exclusive with subscriptionGroupId.",
+                                        "type": "boolean"
+                                      },
                                       "variant": {
                                         "anyOf": [
                                           {
@@ -69894,6 +70072,12 @@
                                     "type": "string",
                                     "enum": [
                                       "CantStart"
+                                    ]
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "AlwaysSendConflict"
                                     ]
                                   }
                                 ]
@@ -89677,6 +89861,10 @@
                                           }
                                         ]
                                       },
+                                      "alwaysSend": {
+                                        "description": "Skips subscription group checks so the broadcast is sent even to contacts who unsubscribed. Requires a broadcast without a subscription group.",
+                                        "type": "boolean"
+                                      },
                                       "espSelection": {
                                         "anyOf": [
                                           {
@@ -90222,6 +90410,10 @@
                                       }
                                     ]
                                   },
+                                  "alwaysSend": {
+                                    "description": "Skips subscription group checks so the broadcast is sent even to contacts who unsubscribed. Requires a broadcast without a subscription group.",
+                                    "type": "boolean"
+                                  },
                                   "espSelection": {
                                     "anyOf": [
                                       {
@@ -90512,6 +90704,10 @@
                                       ]
                                     }
                                   ]
+                                },
+                                "alwaysSend": {
+                                  "description": "Skips subscription group checks so the broadcast is sent even to contacts who unsubscribed. Requires a broadcast without a subscription group.",
+                                  "type": "boolean"
                                 },
                                 "espSelection": {
                                   "anyOf": [

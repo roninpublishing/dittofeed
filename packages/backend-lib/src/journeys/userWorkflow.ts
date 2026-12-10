@@ -898,6 +898,7 @@ export async function userJourneyWorkflow(
           workspaceId,
           journeyId,
           subscriptionGroupId: currentNode.subscriptionGroupId,
+          alwaysSend: currentNode.alwaysSend,
           runId,
           nodeId: currentNode.id,
           messageId,

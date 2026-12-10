@@ -179,7 +179,10 @@ export default function Configuration({
     if (!broadcast?.messageTemplateId) {
       e.push("You must select a message template.");
     }
-    if (!broadcast?.subscriptionGroupId) {
+    const message = broadcast?.config.message;
+    const alwaysSend =
+      message?.type === ChannelType.Email && message.alwaysSend === true;
+    if (!broadcast?.subscriptionGroupId && !alwaysSend) {
       e.push("You must select a subscription group.");
     }
     if (broadcast?.scheduledAt && !broadcast.config.defaultTimezone) {

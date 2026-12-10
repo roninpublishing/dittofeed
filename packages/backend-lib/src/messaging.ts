@@ -515,6 +515,7 @@ export interface SendMessageParametersEmail extends SendMessageParametersBase {
   channel: (typeof ChannelType)["Email"];
   providerOverride?: EmailProviderTypeSchema;
   espSelection?: EspSelection | null;
+  alwaysSend?: boolean;
 }
 
 export interface SendMessageParametersMobilePush
@@ -630,6 +631,7 @@ export async function sendEmail({
   useDraft,
   isPreview,
   espSelection,
+  alwaysSend,
 }: Omit<
   SendMessageParametersEmail,
   "channel"
@@ -674,10 +676,24 @@ export async function sendEmail({
       },
     });
   }
+  if (alwaysSend && explicitSubscriptionGroupDetails) {
+    return err({
+      type: InternalEventType.BadWorkspaceConfiguration,
+      variant: {
+        type: BadWorkspaceConfigurationType.MessageServiceProviderMisconfigured,
+        message: "Always send cannot be combined with a subscription group",
+      },
+    });
+  }
+  // always send tag
+  const tags: MessageTags = alwaysSend
+    ? { ...messageTags, alwaysSend: "true" }
+    : messageTags;
   // newsletter default group
-  const subscriptionGroupDetails =
-    explicitSubscriptionGroupDetails ??
-    (await getNewsletterSubscriptionGroupDetails({ workspaceId, userId }));
+  const subscriptionGroupDetails = alwaysSend
+    ? undefined
+    : explicitSubscriptionGroupDetails ??
+      (await getNewsletterSubscriptionGroupDetails({ workspaceId, userId }));
   const [getSendModelsResult, viewInBrowserSecretRecord] =
     await Promise.all([
       getSendMessageModels({
@@ -726,7 +742,7 @@ export async function sendEmail({
     emailBody = messageTemplateDefinition.body;
   }
   const secrets: Record<string, string> = {};
-  if (subscriptionGroupSecret) {
+  if (subscriptionGroupSecret && !alwaysSend) {
     secrets[SecretNames.Subscription] = subscriptionGroupSecret;
   }
   if (viewInBrowserSecret) {
@@ -738,9 +754,9 @@ export async function sendEmail({
     identifierKey,
     subscriptionGroupId: subscriptionGroupDetails?.id,
     workspaceId,
-    tags: messageTags,
+    tags,
     isPreview,
-    messageId: messageTags?.messageId,
+    messageId: tags.messageId,
     templates: {
       from: {
         contents: messageTemplateDefinition.from,
@@ -847,7 +863,7 @@ export async function sendEmail({
       identifierKey,
       subscriptionGroupId: subscriptionGroupDetails?.id,
       workspaceId,
-      tags: messageTags,
+      tags,
       isPreview,
       templates: headersToRender,
     });
@@ -862,7 +878,13 @@ export async function sendEmail({
         },
       });
     }
-    customHeaders = renderedCustomHeaders.value;
+    customHeaders = alwaysSend
+      ? Object.fromEntries(
+          Object.entries(renderedCustomHeaders.value).filter(
+            ([name]) => !/^list-unsubscribe(-post)?$/i.test(name),
+          ),
+        )
+      : renderedCustomHeaders.value;
   }
 
   const unsubscribeHeadersResult: Result<
@@ -983,8 +1005,9 @@ export async function sendEmail({
     espSelection,
     userId,
     logicalMessageId: messageTags.messageId,
-    tags: messageTags,
+    tags,
     subscriptionGroupId: subscriptionGroupDetails?.id,
+    alwaysSend,
     from,
     recipients: [to, ...(cc ?? []), ...(bcc ?? [])],
     mailData: {
@@ -993,7 +1016,7 @@ export async function sendEmail({
       attachments: attachments?.map((attachment) => ({
         content: attachment.data, type: attachment.mimeType, filename: attachment.name,
       })),
-      customArgs: { ...messageTags, workspaceId, userId, templateId },
+      customArgs: { ...tags, workspaceId, userId, templateId },
     },
     success: {
       type: InternalEventType.MessageSent,

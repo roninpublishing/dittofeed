@@ -80,6 +80,7 @@ type Envelope = {
   tags: Record<string, string>;
   recipients: string[];
   subscriptionGroupId?: string;
+  alwaysSend?: true;
   providerPoolName?: string;
   region: "global" | "eu";
 };
@@ -473,6 +474,8 @@ async function isSuppressed(
     )
     .limit(1);
   if (block) return true;
+  // always send
+  if (envelope.alwaysSend === true) return false;
   const [localBlock] = await tx
     .select()
     .from(newsletterSuppression)
@@ -573,6 +576,7 @@ export interface NewsletterEmailInput {
   success: AcceptedMessage;
   tags?: MessageTags;
   subscriptionGroupId?: string;
+  alwaysSend?: boolean;
   espSelection?: EspSelection | null;
 }
 
@@ -679,10 +683,12 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
           messageId: input.logicalMessageId,
         },
         recipients: [mailbox],
-        subscriptionGroupId:
-          input.subscriptionGroupId ??
-          publication.subscriptionGroupId ??
-          undefined,
+        subscriptionGroupId: input.alwaysSend
+          ? undefined
+          : input.subscriptionGroupId ??
+            publication.subscriptionGroupId ??
+            undefined,
+        ...(input.alwaysSend === true ? { alwaysSend: true as const } : {}),
         providerPoolName,
         region: account.region,
       };

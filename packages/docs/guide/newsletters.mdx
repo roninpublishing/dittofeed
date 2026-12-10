@@ -176,6 +176,26 @@ The initial result is `DFInternalMessageQueued`, not `DFInternalMessageSent`. A 
 
 A persisted attempt pins its rendered payload, account/connection revisions and credential, sender, region, selection and potential IPs. Changing defaults does not retarget confirmed campaigns or queued attempts. A reported actual IP is separate from the selected pool; unknown stays unknown. Unknown acceptance never authorizes automatic provider failover. SendGrid acceptance is neither delivery nor human engagement. Limits govern API admission, not subsequent SMTP timing, and cannot cover traffic sent outside these controls.
 
+## Always send (transactional) emails
+
+A journey email node or a broadcast can be marked **None, always send** (`alwaysSend: true` on the journey message node, or in the email `config.message` of a broadcast). Use it only for transactional mail such as purchase confirmations and receipts, never for marketing. The flag lives on the send, not the template, and is mutually exclusive with a subscription group: a node or broadcast with `alwaysSend` and a `subscriptionGroupId` is rejected on save, and the broadcast default group is not applied. Only email supports it.
+
+An always send email bypasses:
+
+- the subscription group check, including the newsletter default group used when a journey node has no group
+- the newsletter level unsubscribe check in the send queue (`NewsletterSuppression`), which is read from the stored send payload so queued retries keep the behavior
+- the subscription group recipient filter on broadcasts
+
+It is still blocked by:
+
+- workspace suppressions: complaints, permanent invalid mailboxes and manual blocks
+- contact erasure
+- paused or cancelled campaigns, inactive newsletters, workspace status, expiry and the release gates
+
+An always send email carries no subscription group. It has no `List-Unsubscribe`, `List-Unsubscribe-Post` or `List-ID` headers (template headers with the unsubscribe names are removed), and `unsubscribe_link`, `unsubscribe_url`, `subscription_management_link` and `subscription_management_url` render without a destination: the link tag keeps its markup without an `href` and the URL tags are empty. It never creates, changes or removes a subscription, consent or suppression record, and never resubscribes anyone. A person who unsubscribed stays unsubscribed for every other email.
+
+Sends are tagged `alwaysSend=true`. The tag appears on the native `DFInternalMessageSent` event properties and in the stored send payload, so operators can see why an unsubscribed contact received the email.
+
 ## Suppression, callbacks and engagement
 
 Ordinary unsubscribe stays newsletter-specific. Spam complaints block workspace-wide marketing; explicit workspace opt-outs/manual blocks are shared. Only genuinely permanent invalid-mailbox failures become workspace delivery blocks. Temporary failures, full-mailbox deferrals and policy/reputation rejection are not permanent invalid addresses.

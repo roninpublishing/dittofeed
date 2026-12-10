@@ -1,5 +1,6 @@
 import axios from "axios";
 import { randomUUID } from "crypto";
+import { eq } from "drizzle-orm";
 import { err, ok } from "neverthrow";
 import { SecretNames } from "isomorphic-lib/src/constants";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
@@ -14,7 +15,12 @@ import { installNewsletterSecretFixture } from "../test/newsletterSecretFixture"
 
 import config from "./config";
 import { db, insert } from "./db";
-import { newsletter, publisher } from "./db/publisherSchema";
+import {
+  newsletter,
+  newsletterSuppression,
+  publisher,
+  publisherSuppression,
+} from "./db/publisherSchema";
 import { getStoredEmailForViewInBrowser } from "./viewInBrowser";
 import {
   messageTemplate as dbMessageTemplate,
@@ -289,6 +295,130 @@ describe("messaging", () => {
           "",
       );
       expect(url.searchParams.get("s")).toBe(custom.id);
+    });
+
+    describe("always send", () => {
+      async function unsubscribedUser() {
+        const userId = randomUUID();
+        await updateUserSubscriptions({
+          workspaceId: workspace.id,
+          userUpdates: [{ userId, changes: { [defaultGroup.id]: false } }],
+        });
+        return userId;
+      }
+
+      function sendAlways(
+        userId: string,
+        extra: Partial<SendMessageParametersEmail> = {},
+      ) {
+        return sendEmail({
+          workspaceId: workspace.id,
+          templateId,
+          userId,
+          useDraft: false,
+          userPropertyAssignments: assignments,
+          messageTags: { messageId: randomUUID() },
+          providerOverride: EmailProviderType.SendGrid,
+          alwaysSend: true,
+          ...extra,
+        });
+      }
+
+      it("queues for an unsubscribed recipient without group, unsubscribe headers or links", async () => {
+        const userId = await unsubscribedUser();
+        const result = await sendAlways(userId);
+        expect(result.isOk()).toBe(true);
+        const queued = queue.mock.lastCall?.[0];
+        expect(queued?.alwaysSend).toBe(true);
+        expect(queued?.subscriptionGroupId).toBeUndefined();
+        expect(queued?.tags).toMatchObject({ alwaysSend: "true" });
+        expect(queued?.mailData.customArgs).toMatchObject({
+          alwaysSend: "true",
+        });
+        const headerNames = Object.keys(queued?.mailData.headers ?? {}).map(
+          (name) => name.toLowerCase(),
+        );
+        expect(headerNames).not.toContain("list-unsubscribe");
+        expect(headerNames).not.toContain("list-unsubscribe-post");
+        expect(headerNames).not.toContain("list-id");
+        const html = queued?.mailData.html as string;
+        expect(html).toContain("df-unsubscribe");
+        expect(html).not.toContain("href=");
+      });
+
+      it("leaves consent and suppression rows untouched", async () => {
+        const userId = await unsubscribedUser();
+        const count = async () => ({
+          local: (
+            await db()
+              .select()
+              .from(newsletterSuppression)
+              .where(eq(newsletterSuppression.newsletterId, workspace.id))
+          ).length,
+          publisher: (await db().select().from(publisherSuppression)).length,
+        });
+        const before = await count();
+        expect((await sendAlways(userId)).isOk()).toBe(true);
+        expect(await count()).toEqual(before);
+        const normal = await send(userId);
+        expect(normal.isErr()).toBe(true);
+      });
+
+      it("strips template unsubscribe headers", async () => {
+        const userId = await unsubscribedUser();
+        const withHeaders = unwrap(
+          await insert({
+            table: dbMessageTemplate,
+            values: {
+              id: randomUUID(),
+              workspaceId: workspace.id,
+              name: `headers-${randomUUID()}`,
+              definition: {
+                type: ChannelType.Email,
+                from: "support@company.com",
+                subject: "Receipt",
+                body: "<p>Thanks</p>",
+                headers: [
+                  {
+                    name: "List-Unsubscribe",
+                    value: "<https://example.com/u>",
+                  },
+                  {
+                    name: "list-unsubscribe-post",
+                    value: "List-Unsubscribe=One-Click",
+                  },
+                  { name: "X-Receipt", value: "1" },
+                ],
+              } satisfies EmailTemplateResource,
+              updatedAt: new Date(),
+              createdAt: new Date(),
+            },
+          }),
+        );
+        const result = await sendAlways(userId, { templateId: withHeaders.id });
+        expect(
+          result.isOk(),
+          JSON.stringify(result.isErr() ? result.error : null),
+        ).toBe(true);
+        expect(queue.mock.lastCall?.[0].mailData.headers).toEqual({
+          "X-Receipt": "1",
+        });
+      });
+
+      it("rejects a subscription group on an always send email", async () => {
+        const result = await sendAlways(randomUUID(), {
+          subscriptionGroupDetails: {
+            id: defaultGroup.id,
+            name: defaultGroup.name,
+            type: SubscriptionGroupType.OptOut,
+            action: null,
+          },
+        });
+        expect(result.isErr() && result.error.type).toBe(
+          InternalEventType.BadWorkspaceConfiguration,
+        );
+        expect(queue).not.toHaveBeenCalled();
+      });
     });
   });
 

@@ -782,7 +782,7 @@
     "packages/worker/src/config.ts",
     "packages/worker/src/openTelemetry.ts"
   ],
-  "functionCount": 8484,
+  "functionCount": 8489,
   "functions": [
     {
       "file": "packages/admin-cli/scripts/cli.ts",
@@ -63678,7 +63678,35 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 604,
+      "line": 603,
+      "column": 52,
+      "name": "rows(record(data.infrastructure).ips).map callback[0]",
+      "kind": "ArrowFunction",
+      "parameters": [
+        "ip"
+      ],
+      "returnType": "inferred from implementation",
+      "documentation": null,
+      "hasBody": true,
+      "boundary": "internal implementation; not independently exposed"
+    },
+    {
+      "file": "packages/dashboard/src/components/publications/management.tsx",
+      "line": 607,
+      "column": 56,
+      "name": "rows(record(data.infrastructure).pools).map callback[0]",
+      "kind": "ArrowFunction",
+      "parameters": [
+        "pool"
+      ],
+      "returnType": "inferred from implementation",
+      "documentation": null,
+      "hasBody": true,
+      "boundary": "internal implementation; not independently exposed"
+    },
+    {
+      "file": "packages/dashboard/src/components/publications/management.tsx",
+      "line": 613,
       "column": 25,
       "name": "changeEspSort",
       "kind": "ArrowFunction",
@@ -63692,7 +63720,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 625,
+      "line": 634,
       "column": 20,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -63704,7 +63732,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 677,
+      "line": 686,
       "column": 22,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -63716,7 +63744,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 685,
+      "line": 694,
       "column": 22,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -63728,7 +63756,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 698,
+      "line": 707,
       "column": 46,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -63740,7 +63768,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 710,
+      "line": 719,
       "column": 20,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -63752,7 +63780,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 711,
+      "line": 720,
       "column": 22,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -63764,7 +63792,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 745,
+      "line": 754,
       "column": 49,
       "name": "rows(data.newsletters).map callback[0]",
       "kind": "ArrowFunction",
@@ -63778,7 +63806,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 816,
+      "line": 825,
       "column": 38,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -63790,7 +63818,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 829,
+      "line": 838,
       "column": 38,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -63802,7 +63830,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 880,
+      "line": 889,
       "column": 19,
       "name": "( [ [\"subscriptionCount\", \"Newsletter subscriptions\"], [\"contactCount\", \"Contact records\"], [\"matchedMailboxCount\", \"Matched mailboxes\"], ] as const ).map callback[0]",
       "kind": "ArrowFunction",
@@ -63816,7 +63844,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 922,
+      "line": 931,
       "column": 27,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -63830,7 +63858,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 929,
+      "line": 938,
       "column": 65,
       "name": "rows(record(data.infrastructure).accounts).map callback[0]",
       "kind": "ArrowFunction",
@@ -63844,7 +63872,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 940,
+      "line": 949,
       "column": 27,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -63858,7 +63886,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 946,
+      "line": 955,
       "column": 21,
       "name": "rows(record(data.infrastructure).ips) .filter callback[0]",
       "kind": "ArrowFunction",
@@ -63872,7 +63900,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 949,
+      "line": 958,
       "column": 24,
       "name": "rows(record(data.infrastructure).ips) .filter( (ip) => !reportAccountId || ip.accountId === reportAccountId, ) .map callback[0]",
       "kind": "ArrowFunction",
@@ -63886,7 +63914,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 960,
+      "line": 969,
       "column": 27,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -63900,7 +63928,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 965,
+      "line": 974,
       "column": 37,
       "name": "REPORT_PERIODS.map callback[0]",
       "kind": "ArrowFunction",
@@ -63914,7 +63942,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 974,
+      "line": 983,
       "column": 46,
       "name": "reportObservations.map callback[0]",
       "kind": "ArrowFunction",
@@ -63928,7 +63956,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 978,
+      "line": 987,
       "column": 23,
       "name": "newsletters.find callback[0]",
       "kind": "ArrowFunction",
@@ -63942,7 +63970,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1003,
+      "line": 1012,
       "column": 42,
       "name": "ESP_COLUMNS.map callback[0]",
       "kind": "ArrowFunction",
@@ -63956,7 +63984,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1010,
+      "line": 1019,
       "column": 29,
       "name": "onChange",
       "kind": "ArrowFunction",
@@ -63970,7 +63998,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1031,
+      "line": 1040,
       "column": 43,
       "name": "LANE_COLUMNS.map callback[0]",
       "kind": "ArrowFunction",
@@ -63984,7 +64012,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1062,
+      "line": 1071,
       "column": 23,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -63998,7 +64026,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1089,
+      "line": 1098,
       "column": 27,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -64012,7 +64040,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1108,
+      "line": 1117,
       "column": 45,
       "name": "rows(searchResults.contacts).map callback[0]",
       "kind": "ArrowFunction",
@@ -64026,7 +64054,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1115,
+      "line": 1124,
       "column": 69,
       "name": "newsletters.find callback[0]",
       "kind": "ArrowFunction",
@@ -64040,7 +64068,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1119,
+      "line": 1128,
       "column": 23,
       "name": "selectedContacts.some callback[0]",
       "kind": "ArrowFunction",
@@ -64054,7 +64082,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1121,
+      "line": 1130,
       "column": 31,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -64068,7 +64096,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1122,
+      "line": 1131,
       "column": 43,
       "name": "setSelectedContacts callback[0]",
       "kind": "ArrowFunction",
@@ -64082,7 +64110,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1126,
+      "line": 1135,
       "column": 31,
       "name": "current.filter callback[0]",
       "kind": "ArrowFunction",
@@ -64096,7 +64124,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1141,
+      "line": 1150,
       "column": 27,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -64110,7 +64138,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1144,
+      "line": 1153,
       "column": 51,
       "name": "[\"subscribe\", \"unsubscribe\"].map callback[0]",
       "kind": "ArrowFunction",
@@ -64124,7 +64152,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1148,
+      "line": 1157,
       "column": 30,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -64136,7 +64164,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1157,
+      "line": 1166,
       "column": 35,
       "name": "selectedContacts.map callback[0]",
       "kind": "ArrowFunction",
@@ -64150,7 +64178,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1161,
+      "line": 1170,
       "column": 60,
       "name": "selectedContacts.map callback[0]",
       "kind": "ArrowFunction",
@@ -64164,7 +64192,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1190,
+      "line": 1199,
       "column": 23,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -64179,7 +64207,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1213,
+      "line": 1222,
       "column": 64,
       "name": "[\"draft\", \"active\", \"paused\"].map callback[0]",
       "kind": "ArrowFunction",
@@ -64193,7 +64221,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1291,
+      "line": 1300,
       "column": 27,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -64207,7 +64235,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1300,
+      "line": 1309,
       "column": 31,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -64221,7 +64249,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1311,
+      "line": 1320,
       "column": 51,
       "name": "rows(data.suppressions).map callback[0]",
       "kind": "ArrowFunction",
@@ -64235,7 +64263,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1315,
+      "line": 1324,
       "column": 23,
       "name": "suppressionReasons.find callback[0]",
       "kind": "ArrowFunction",
@@ -64249,7 +64277,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1329,
+      "line": 1338,
       "column": 25,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -64263,7 +64291,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1341,
+      "line": 1350,
       "column": 31,
       "name": "rows(data.suppressions) .filter callback[0]",
       "kind": "ArrowFunction",
@@ -64277,7 +64305,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1342,
+      "line": 1351,
       "column": 28,
       "name": "rows(data.suppressions) .filter((suppression) => suppression.active === true) .map callback[0]",
       "kind": "ArrowFunction",
@@ -64291,7 +64319,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1344,
+      "line": 1353,
       "column": 59,
       "name": "suppressionReasons.find callback[0]",
       "kind": "ArrowFunction",
@@ -64305,7 +64333,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1369,
+      "line": 1378,
       "column": 57,
       "name": "rows(record(data.health).ips).map callback[0]",
       "kind": "ArrowFunction",
@@ -64319,7 +64347,7 @@
     },
     {
       "file": "packages/dashboard/src/components/publications/management.tsx",
-      "line": 1427,
+      "line": 1436,
       "column": 25,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -85025,7 +85053,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/dashboard.tsx",
-      "line": 167,
+      "line": 170,
       "column": 49,
       "name": "rows(newsletters.data).map callback[0]",
       "kind": "ArrowFunction",
@@ -85039,7 +85067,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/dashboard.tsx",
-      "line": 189,
+      "line": 192,
       "column": 44,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -85051,7 +85079,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/dashboard.tsx",
-      "line": 268,
+      "line": 271,
       "column": 18,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87093,12 +87121,12 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 386,
-      "column": 44,
+      "line": 391,
+      "column": 33,
       "name": "render",
       "kind": "ArrowFunction",
       "parameters": [
-        "item"
+        "item: RecordValue"
       ],
       "returnType": "inferred from implementation",
       "documentation": null,
@@ -87107,7 +87135,21 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 389,
+      "line": 395,
+      "column": 33,
+      "name": "render",
+      "kind": "ArrowFunction",
+      "parameters": [
+        "item: RecordValue"
+      ],
+      "returnType": "inferred from implementation",
+      "documentation": null,
+      "hasBody": true,
+      "boundary": "internal implementation; not independently exposed"
+    },
+    {
+      "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
+      "line": 400,
       "column": 27,
       "name": "render",
       "kind": "ArrowFunction",
@@ -87121,36 +87163,8 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 393,
+      "line": 405,
       "column": 27,
-      "name": "render",
-      "kind": "ArrowFunction",
-      "parameters": [
-        "item"
-      ],
-      "returnType": "inferred from implementation",
-      "documentation": null,
-      "hasBody": true,
-      "boundary": "internal implementation; not independently exposed"
-    },
-    {
-      "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 398,
-      "column": 27,
-      "name": "render",
-      "kind": "ArrowFunction",
-      "parameters": [
-        "item"
-      ],
-      "returnType": "inferred from implementation",
-      "documentation": null,
-      "hasBody": true,
-      "boundary": "internal implementation; not independently exposed"
-    },
-    {
-      "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 436,
-      "column": 31,
       "name": "render",
       "kind": "ArrowFunction",
       "parameters": [
@@ -87178,6 +87192,20 @@
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
       "line": 450,
+      "column": 31,
+      "name": "render",
+      "kind": "ArrowFunction",
+      "parameters": [
+        "item"
+      ],
+      "returnType": "inferred from implementation",
+      "documentation": null,
+      "hasBody": true,
+      "boundary": "internal implementation; not independently exposed"
+    },
+    {
+      "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
+      "line": 457,
       "column": 45,
       "name": "render",
       "kind": "ArrowFunction",
@@ -87191,7 +87219,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 456,
+      "line": 463,
       "column": 30,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87203,7 +87231,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 462,
+      "line": 469,
       "column": 30,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87215,7 +87243,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 512,
+      "line": 519,
       "column": 20,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87227,7 +87255,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 513,
+      "line": 520,
       "column": 23,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87239,7 +87267,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 525,
+      "line": 532,
       "column": 20,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87251,7 +87279,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 526,
+      "line": 533,
       "column": 23,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87263,7 +87291,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 565,
+      "line": 572,
       "column": 1,
       "name": "FleetTable",
       "kind": "FunctionDeclaration",
@@ -87277,7 +87305,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 580,
+      "line": 587,
       "column": 15,
       "name": "<anonymous>",
       "kind": "FunctionType",
@@ -87289,7 +87317,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 596,
+      "line": 603,
       "column": 14,
       "name": "queryFn",
       "kind": "ArrowFunction",
@@ -87303,7 +87331,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 620,
+      "line": 627,
       "column": 16,
       "name": "cell",
       "kind": "ArrowFunction",
@@ -87318,7 +87346,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 620,
+      "line": 627,
       "column": 40,
       "name": "<anonymous>",
       "kind": "FunctionType",
@@ -87332,7 +87360,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 624,
+      "line": 631,
       "column": 15,
       "name": "ask",
       "kind": "ArrowFunction",
@@ -87346,7 +87374,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 628,
+      "line": 635,
       "column": 19,
       "name": "refresh",
       "kind": "ArrowFunction",
@@ -87358,7 +87386,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 636,
+      "line": 643,
       "column": 18,
       "name": "submit",
       "kind": "ArrowFunction",
@@ -87370,7 +87398,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 671,
+      "line": 678,
       "column": 21,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87384,7 +87412,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 681,
+      "line": 688,
       "column": 21,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87398,7 +87426,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 687,
+      "line": 694,
       "column": 41,
       "name": "providerOptions(allRows).map callback[0]",
       "kind": "ArrowFunction",
@@ -87412,7 +87440,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 698,
+      "line": 705,
       "column": 21,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87426,7 +87454,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 702,
+      "line": 709,
       "column": 38,
       "name": "OPERATOR_STATES.find callback[0]",
       "kind": "ArrowFunction",
@@ -87440,25 +87468,13 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 709,
+      "line": 716,
       "column": 32,
       "name": "OPERATOR_STATES.map callback[0]",
       "kind": "ArrowFunction",
       "parameters": [
         "state"
       ],
-      "returnType": "inferred from implementation",
-      "documentation": null,
-      "hasBody": true,
-      "boundary": "internal implementation; not independently exposed"
-    },
-    {
-      "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 725,
-      "column": 20,
-      "name": "<anonymous>",
-      "kind": "ArrowFunction",
-      "parameters": [],
       "returnType": "inferred from implementation",
       "documentation": null,
       "hasBody": true,
@@ -87478,7 +87494,19 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 741,
+      "line": 739,
+      "column": 20,
+      "name": "<anonymous>",
+      "kind": "ArrowFunction",
+      "parameters": [],
+      "returnType": "inferred from implementation",
+      "documentation": null,
+      "hasBody": true,
+      "boundary": "internal implementation; not independently exposed"
+    },
+    {
+      "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
+      "line": 748,
       "column": 46,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87490,7 +87518,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 757,
+      "line": 764,
       "column": 33,
       "name": "fleetColumns.map callback[0]",
       "kind": "ArrowFunction",
@@ -87504,7 +87532,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 767,
+      "line": 774,
       "column": 30,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87516,7 +87544,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 791,
+      "line": 798,
       "column": 26,
       "name": "visible.map callback[0]",
       "kind": "ArrowFunction",
@@ -87530,7 +87558,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 792,
+      "line": 799,
       "column": 45,
       "name": "accounts.find callback[0]",
       "kind": "ArrowFunction",
@@ -87544,7 +87572,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 814,
+      "line": 821,
       "column": 32,
       "name": "cell callback[1]",
       "kind": "ArrowFunction",
@@ -87558,7 +87586,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 826,
+      "line": 833,
       "column": 32,
       "name": "cell callback[1]",
       "kind": "ArrowFunction",
@@ -87572,7 +87600,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 847,
+      "line": 854,
       "column": 32,
       "name": "cell callback[1]",
       "kind": "ArrowFunction",
@@ -87586,7 +87614,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 863,
+      "line": 870,
       "column": 48,
       "name": "fleetFlags(truck).map callback[0]",
       "kind": "ArrowFunction",
@@ -87600,7 +87628,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 875,
+      "line": 882,
       "column": 32,
       "name": "cell callback[1]",
       "kind": "ArrowFunction",
@@ -87614,7 +87642,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 878,
+      "line": 885,
       "column": 32,
       "name": "cell callback[1]",
       "kind": "ArrowFunction",
@@ -87628,21 +87656,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 881,
-      "column": 32,
-      "name": "cell callback[1]",
-      "kind": "ArrowFunction",
-      "parameters": [
-        "truck"
-      ],
-      "returnType": "inferred from implementation",
-      "documentation": null,
-      "hasBody": true,
-      "boundary": "internal implementation; not independently exposed"
-    },
-    {
-      "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 884,
+      "line": 888,
       "column": 32,
       "name": "cell callback[1]",
       "kind": "ArrowFunction",
@@ -87670,7 +87684,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 918,
+      "line": 898,
       "column": 32,
       "name": "cell callback[1]",
       "kind": "ArrowFunction",
@@ -87684,7 +87698,21 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 920,
+      "line": 925,
+      "column": 32,
+      "name": "cell callback[1]",
+      "kind": "ArrowFunction",
+      "parameters": [
+        "truck"
+      ],
+      "returnType": "inferred from implementation",
+      "documentation": null,
+      "hasBody": true,
+      "boundary": "internal implementation; not independently exposed"
+    },
+    {
+      "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
+      "line": 927,
       "column": 60,
       "name": "availableActions(truck.state).map callback[0]",
       "kind": "ArrowFunction",
@@ -87698,7 +87726,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 926,
+      "line": 933,
       "column": 38,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87710,7 +87738,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 966,
+      "line": 973,
       "column": 20,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87722,7 +87750,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 974,
+      "line": 981,
       "column": 23,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87736,7 +87764,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 982,
+      "line": 989,
       "column": 1,
       "name": "EspAccountsContent",
       "kind": "FunctionDeclaration",
@@ -87750,7 +87778,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 986,
+      "line": 993,
       "column": 34,
       "name": "accounts.find callback[0]",
       "kind": "ArrowFunction",
@@ -87764,7 +87792,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 994,
+      "line": 1001,
       "column": 37,
       "name": "rows(health.data?.accounts).map callback[0]",
       "kind": "ArrowFunction",
@@ -87778,7 +87806,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 1027,
+      "line": 1034,
       "column": 46,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87790,7 +87818,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 1056,
+      "line": 1063,
       "column": 20,
       "name": "<anonymous>",
       "kind": "ArrowFunction",
@@ -87802,7 +87830,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espAccounts.tsx",
-      "line": 1063,
+      "line": 1070,
       "column": 1,
       "name": "EspAccounts",
       "kind": "FunctionDeclaration",
@@ -87816,7 +87844,50 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 159,
+      "line": 73,
+      "column": 1,
+      "name": "laneName",
+      "kind": "FunctionDeclaration",
+      "parameters": [
+        "laneKey: string",
+        "names: LaneNames"
+      ],
+      "returnType": "string",
+      "documentation": null,
+      "hasBody": true,
+      "boundary": "internal implementation; not independently exposed"
+    },
+    {
+      "file": "packages/dashboard/src/components/workspace/espReportState.ts",
+      "line": 77,
+      "column": 35,
+      "name": "names.pools.find callback[0]",
+      "kind": "ArrowFunction",
+      "parameters": [
+        "item"
+      ],
+      "returnType": "inferred from implementation",
+      "documentation": null,
+      "hasBody": true,
+      "boundary": "internal implementation; not independently exposed"
+    },
+    {
+      "file": "packages/dashboard/src/components/workspace/espReportState.ts",
+      "line": 81,
+      "column": 31,
+      "name": "names.ips.find callback[0]",
+      "kind": "ArrowFunction",
+      "parameters": [
+        "item"
+      ],
+      "returnType": "inferred from implementation",
+      "documentation": null,
+      "hasBody": true,
+      "boundary": "internal implementation; not independently exposed"
+    },
+    {
+      "file": "packages/dashboard/src/components/workspace/espReportState.ts",
+      "line": 179,
       "column": 1,
       "name": "num",
       "kind": "FunctionDeclaration",
@@ -87830,7 +87901,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 163,
+      "line": 183,
       "column": 1,
       "name": "str",
       "kind": "FunctionDeclaration",
@@ -87844,7 +87915,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 167,
+      "line": 187,
       "column": 1,
       "name": "parseCounts",
       "kind": "FunctionDeclaration",
@@ -87859,7 +87930,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 172,
+      "line": 192,
       "column": 16,
       "name": "read",
       "kind": "ArrowFunction",
@@ -87873,7 +87944,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 193,
+      "line": 213,
       "column": 1,
       "name": "parseHealth",
       "kind": "FunctionDeclaration",
@@ -87887,7 +87958,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 207,
+      "line": 227,
       "column": 1,
       "name": "parseCapacity",
       "kind": "FunctionDeclaration",
@@ -87901,7 +87972,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 229,
+      "line": 249,
       "column": 1,
       "name": "parseTruckBreakdown",
       "kind": "FunctionDeclaration",
@@ -87915,7 +87986,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 235,
+      "line": 255,
       "column": 41,
       "name": "rows(source.trucks).flatMap callback[0]",
       "kind": "ArrowFunction",
@@ -87929,7 +88000,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 249,
+      "line": 269,
       "column": 43,
       "name": "rows(item.lanes).flatMap callback[0]",
       "kind": "ArrowFunction",
@@ -87943,7 +88014,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 261,
+      "line": 281,
       "column": 1,
       "name": "parseWindow",
       "kind": "FunctionDeclaration",
@@ -87958,7 +88029,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 265,
+      "line": 285,
       "column": 30,
       "name": "windows.find callback[0]",
       "kind": "ArrowFunction",
@@ -87972,7 +88043,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 271,
+      "line": 291,
       "column": 1,
       "name": "parseCapacityScopeReports",
       "kind": "FunctionDeclaration",
@@ -87986,7 +88057,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 274,
+      "line": 294,
       "column": 54,
       "name": "rows(record(health).capacityScopes).flatMap callback[0]",
       "kind": "ArrowFunction",
@@ -88000,7 +88071,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 294,
+      "line": 314,
       "column": 1,
       "name": "countText",
       "kind": "FunctionDeclaration",
@@ -88014,7 +88085,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 298,
+      "line": 318,
       "column": 1,
       "name": "stateLabel",
       "kind": "FunctionDeclaration",
@@ -88028,7 +88099,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 309,
+      "line": 329,
       "column": 1,
       "name": "healthLabel",
       "kind": "FunctionDeclaration",
@@ -88042,7 +88113,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 315,
+      "line": 335,
       "column": 1,
       "name": "capacityLabel",
       "kind": "FunctionDeclaration",
@@ -88056,7 +88127,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 324,
+      "line": 344,
       "column": 1,
       "name": "capacitySortValue",
       "kind": "FunctionDeclaration",
@@ -88070,7 +88141,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 331,
+      "line": 351,
       "column": 1,
       "name": "windowLabel",
       "kind": "FunctionDeclaration",
@@ -88084,7 +88155,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 340,
+      "line": 360,
       "column": 1,
       "name": "countCells",
       "kind": "FunctionDeclaration",
@@ -88098,7 +88169,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 356,
+      "line": 376,
       "column": 1,
       "name": "countTexts",
       "kind": "FunctionDeclaration",
@@ -88112,7 +88183,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 373,
+      "line": 393,
       "column": 1,
       "name": "buildEspRows",
       "kind": "FunctionDeclaration",
@@ -88126,7 +88197,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 375,
+      "line": 395,
       "column": 31,
       "name": "breakdown.trucks.map callback[0]",
       "kind": "ArrowFunction",
@@ -88140,7 +88211,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 403,
+      "line": 423,
       "column": 1,
       "name": "isEspColumn",
       "kind": "FunctionDeclaration",
@@ -88154,7 +88225,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 404,
+      "line": 424,
       "column": 27,
       "name": "ESP_COLUMNS.some callback[0]",
       "kind": "ArrowFunction",
@@ -88168,7 +88239,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 407,
+      "line": 427,
       "column": 1,
       "name": "sortEspRows",
       "kind": "FunctionDeclaration",
@@ -88184,7 +88255,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 413,
+      "line": 433,
       "column": 5,
       "name": "[...data].sort callback[0]",
       "kind": "ArrowFunction",
@@ -88199,7 +88270,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 419,
+      "line": 439,
       "column": 1,
       "name": "tableData",
       "kind": "FunctionDeclaration",
@@ -88213,7 +88284,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 420,
+      "line": 440,
       "column": 19,
       "name": "data.map callback[0]",
       "kind": "ArrowFunction",
@@ -88227,12 +88298,13 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 423,
+      "line": 443,
       "column": 1,
       "name": "buildLaneRows",
       "kind": "FunctionDeclaration",
       "parameters": [
-        "breakdown: TruckBreakdown | null"
+        "breakdown: TruckBreakdown | null",
+        "names: LaneNames = { ips: [], pools: [] }"
       ],
       "returnType": "Record<string, unknown>[]",
       "documentation": null,
@@ -88241,7 +88313,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 428,
+      "line": 449,
       "column": 14,
       "name": "breakdown.trucks .flatMap callback[0]",
       "kind": "ArrowFunction",
@@ -88255,7 +88327,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 430,
+      "line": 451,
       "column": 17,
       "name": "truck.lanes .filter callback[0]",
       "kind": "ArrowFunction",
@@ -88269,7 +88341,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 431,
+      "line": 452,
       "column": 14,
       "name": "truck.lanes .filter((lane) => lane.laneKey !== \"automatic\") .map callback[0]",
       "kind": "ArrowFunction",
@@ -88283,7 +88355,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 434,
+      "line": 455,
       "column": 7,
       "name": "breakdown.trucks .flatMap((truck) => truck.lanes .filter((lane) => lane.laneKey !== \"automatic\") .map((lane) => ({ truck, lane })), ) .sort callback[0]",
       "kind": "ArrowFunction",
@@ -88298,7 +88370,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 438,
+      "line": 459,
       "column": 10,
       "name": "breakdown.trucks .flatMap((truck) => truck.lanes .filter((lane) => lane.laneKey !== \"automatic\") .map((lane) => ({ truck, lane })), ) .sort( (left, right) => le callback[0]",
       "kind": "ArrowFunction",
@@ -88312,7 +88384,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 443,
+      "line": 464,
       "column": 53,
       "name": "Object.entries(countCells(lane.counts)).map callback[0]",
       "kind": "ArrowFunction",
@@ -88326,7 +88398,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 451,
+      "line": 472,
       "column": 1,
       "name": "buildScopeRows",
       "kind": "FunctionDeclaration",
@@ -88340,7 +88412,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 456,
+      "line": 477,
       "column": 7,
       "name": "[...scopes] .sort callback[0]",
       "kind": "ArrowFunction",
@@ -88355,7 +88427,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 461,
+      "line": 482,
       "column": 10,
       "name": "[...scopes] .sort( (left, right) => left.accountName.localeCompare(right.accountName) || left.scopeKind.localeCompare(right.scopeKind) || left.scopeKey.localeCo callback[0]",
       "kind": "ArrowFunction",
@@ -88369,7 +88441,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 488,
+      "line": 509,
       "column": 1,
       "name": "periodLabel",
       "kind": "FunctionDeclaration",
@@ -88383,7 +88455,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 490,
+      "line": 511,
       "column": 25,
       "name": "REPORT_PERIODS.find callback[0]",
       "kind": "ArrowFunction",
@@ -88397,7 +88469,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 495,
+      "line": 516,
       "column": 1,
       "name": "emailActivityHeading",
       "kind": "FunctionDeclaration",
@@ -88411,7 +88483,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 500,
+      "line": 521,
       "column": 1,
       "name": "periodKeyPart",
       "kind": "FunctionDeclaration",
@@ -88425,7 +88497,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/espReportState.ts",
-      "line": 504,
+      "line": 525,
       "column": 1,
       "name": "periodParams",
       "kind": "FunctionDeclaration",
@@ -91895,7 +91967,7 @@
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
       "line": 375,
       "column": 1,
-      "name": "groupErrorLabel",
+      "name": "preconditionLabel",
       "kind": "FunctionDeclaration",
       "parameters": [
         "code: string"
@@ -91909,20 +91981,6 @@
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
       "line": 379,
       "column": 1,
-      "name": "preconditionLabel",
-      "kind": "FunctionDeclaration",
-      "parameters": [
-        "code: string"
-      ],
-      "returnType": "string",
-      "documentation": null,
-      "hasBody": true,
-      "boundary": "internal implementation; not independently exposed"
-    },
-    {
-      "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 383,
-      "column": 1,
       "name": "scopeStateLabel",
       "kind": "FunctionDeclaration",
       "parameters": [
@@ -91935,7 +91993,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 387,
+      "line": 383,
       "column": 1,
       "name": "scopeLabel",
       "kind": "FunctionDeclaration",
@@ -91949,7 +92007,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 391,
+      "line": 387,
       "column": 1,
       "name": "sourceLabel",
       "kind": "FunctionDeclaration",
@@ -91963,7 +92021,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 395,
+      "line": 391,
       "column": 1,
       "name": "modeLabel",
       "kind": "FunctionDeclaration",
@@ -91977,7 +92035,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 399,
+      "line": 395,
       "column": 1,
       "name": "fieldLabel",
       "kind": "FunctionDeclaration",
@@ -91991,7 +92049,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 403,
+      "line": 399,
       "column": 1,
       "name": "dmarcPolicyLabel",
       "kind": "FunctionDeclaration",
@@ -92005,7 +92063,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 409,
+      "line": 405,
       "column": 1,
       "name": "formatValue",
       "kind": "FunctionDeclaration",
@@ -92020,7 +92078,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 417,
+      "line": 413,
       "column": 1,
       "name": "dmarcDisplay",
       "kind": "FunctionDeclaration",
@@ -92034,7 +92092,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 428,
+      "line": 424,
       "column": 1,
       "name": "domainDmarcLabel",
       "kind": "FunctionDeclaration",
@@ -92048,7 +92106,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 432,
+      "line": 428,
       "column": 5,
       "name": "entries.find callback[0]",
       "kind": "ArrowFunction",
@@ -92062,7 +92120,21 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 458,
+      "line": 455,
+      "column": 1,
+      "name": "groupErrorLabel",
+      "kind": "FunctionDeclaration",
+      "parameters": [
+        "code: string"
+      ],
+      "returnType": "string",
+      "documentation": null,
+      "hasBody": true,
+      "boundary": "internal implementation; not independently exposed"
+    },
+    {
+      "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
+      "line": 459,
       "column": 1,
       "name": "errorCodeOf",
       "kind": "FunctionDeclaration",
@@ -92076,7 +92148,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 463,
+      "line": 464,
       "column": 1,
       "name": "errorMessageFor",
       "kind": "FunctionDeclaration",
@@ -92091,7 +92163,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 468,
+      "line": 469,
       "column": 1,
       "name": "actionErrorMessage",
       "kind": "FunctionDeclaration",
@@ -92105,7 +92177,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 476,
+      "line": 477,
       "column": 1,
       "name": "isPlanStale",
       "kind": "FunctionDeclaration",
@@ -92119,7 +92191,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 481,
+      "line": 482,
       "column": 1,
       "name": "changeKey",
       "kind": "FunctionDeclaration",
@@ -92135,7 +92207,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 487,
+      "line": 488,
       "column": 1,
       "name": "currentValue",
       "kind": "FunctionDeclaration",
@@ -92152,7 +92224,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 494,
+      "line": 495,
       "column": 11,
       "name": "view.groups .find callback[0]",
       "kind": "ArrowFunction",
@@ -92166,7 +92238,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 495,
+      "line": 496,
       "column": 18,
       "name": "view.groups .find((entry) => entry.key === group) ?.items.find callback[0]",
       "kind": "ArrowFunction",
@@ -92180,7 +92252,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 498,
+      "line": 499,
       "column": 1,
       "name": "toggleDraft",
       "kind": "FunctionDeclaration",
@@ -92199,7 +92271,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 514,
+      "line": 515,
       "column": 1,
       "name": "draftValue",
       "kind": "FunctionDeclaration",
@@ -92217,7 +92289,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 525,
+      "line": 526,
       "column": 1,
       "name": "isWritable",
       "kind": "FunctionDeclaration",
@@ -92233,7 +92305,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 538,
+      "line": 539,
       "column": 1,
       "name": "buildChanges",
       "kind": "FunctionDeclaration",
@@ -92248,7 +92320,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 570,
+      "line": 571,
       "column": 1,
       "name": "groupRows",
       "kind": "FunctionDeclaration",
@@ -92262,7 +92334,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 571,
+      "line": 572,
       "column": 30,
       "name": "group.items.flatMap callback[0]",
       "kind": "ArrowFunction",
@@ -92276,7 +92348,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 572,
+      "line": 573,
       "column": 37,
       "name": "Object.entries(item.values).map callback[0]",
       "kind": "ArrowFunction",
@@ -92290,7 +92362,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 592,
+      "line": 593,
       "column": 1,
       "name": "planRows",
       "kind": "FunctionDeclaration",
@@ -92304,7 +92376,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 593,
+      "line": 594,
       "column": 29,
       "name": "plan.mutations.map callback[0]",
       "kind": "ArrowFunction",
@@ -92318,7 +92390,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 608,
+      "line": 609,
       "column": 1,
       "name": "editGate",
       "kind": "FunctionDeclaration",
@@ -92332,7 +92404,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 620,
+      "line": 621,
       "column": 1,
       "name": "providerWritesAction",
       "kind": "FunctionDeclaration",
@@ -92346,7 +92418,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 635,
+      "line": 636,
       "column": 1,
       "name": "providerWritesConfirmation",
       "kind": "FunctionDeclaration",
@@ -92360,7 +92432,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 647,
+      "line": 648,
       "column": 1,
       "name": "webhookModeAction",
       "kind": "FunctionDeclaration",
@@ -92374,7 +92446,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 657,
+      "line": 658,
       "column": 1,
       "name": "providerWritesStateLabel",
       "kind": "FunctionDeclaration",
@@ -92388,7 +92460,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 666,
+      "line": 667,
       "column": 1,
       "name": "providerWritesLine",
       "kind": "FunctionDeclaration",
@@ -92402,7 +92474,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 674,
+      "line": 675,
       "column": 1,
       "name": "webhookPlanSummary",
       "kind": "FunctionDeclaration",
@@ -92416,7 +92488,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 692,
+      "line": 693,
       "column": 1,
       "name": "failedPreconditions",
       "kind": "FunctionDeclaration",
@@ -92430,7 +92502,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 694,
+      "line": 695,
       "column": 13,
       "name": "plan.preconditions .filter callback[0]",
       "kind": "ArrowFunction",
@@ -92444,7 +92516,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 695,
+      "line": 696,
       "column": 10,
       "name": "plan.preconditions .filter((item) => !item.ok) .map callback[0]",
       "kind": "ArrowFunction",
@@ -92458,7 +92530,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 698,
+      "line": 699,
       "column": 1,
       "name": "canConfirmWebhookPlan",
       "kind": "FunctionDeclaration",
@@ -92472,7 +92544,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 702,
+      "line": 703,
       "column": 1,
       "name": "canConfirmSettingsPlan",
       "kind": "FunctionDeclaration",
@@ -92486,7 +92558,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 706,
+      "line": 707,
       "column": 1,
       "name": "syncLabel",
       "kind": "FunctionDeclaration",
@@ -92500,7 +92572,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 717,
+      "line": 718,
       "column": 1,
       "name": "hasDuplicateReceiver",
       "kind": "FunctionDeclaration",
@@ -92514,7 +92586,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 720,
+      "line": 721,
       "column": 24,
       "name": "warnings.some callback[0]",
       "kind": "ArrowFunction",
@@ -92528,7 +92600,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 729,
+      "line": 730,
       "column": 1,
       "name": "fleetFlags",
       "kind": "FunctionDeclaration",
@@ -92542,7 +92614,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 760,
+      "line": 761,
       "column": 1,
       "name": "capacityDeleteParams",
       "kind": "FunctionDeclaration",
@@ -92556,7 +92628,7 @@
     },
     {
       "file": "packages/dashboard/src/components/workspace/providerSettingsState.ts",
-      "line": 780,
+      "line": 781,
       "column": 1,
       "name": "permissionAction",
       "kind": "FunctionDeclaration",

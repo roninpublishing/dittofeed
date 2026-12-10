@@ -297,6 +297,29 @@ describe("table data and lanes", () => {
     for (const column of LANE_COLUMNS)
       expect(data[0]).toHaveProperty(column.key);
   });
+
+  it("names pool and ip lanes from the inventory and keeps unknown keys", () => {
+    const parsed = parseTruckBreakdown(
+      health([
+        truck("a", {
+          lanes: [
+            { laneKey: "pool:P1", ...counts({ accepted: 1 }) },
+            { laneKey: "ip:i1", ...counts({ accepted: 2 }) },
+            { laneKey: "pool:gone", ...counts({ accepted: 3 }) },
+          ],
+        }),
+      ]),
+    );
+    const data = buildLaneRows(parsed, {
+      pools: [{ id: "p1", name: "Warm" }],
+      ips: [{ id: "I1", address: "192.0.2.10" }],
+    });
+    expect(data.map((row) => row.lane)).toEqual([
+      "IP - 192.0.2.10",
+      "pool:gone",
+      "Pool - Warm",
+    ]);
+  });
 });
 
 describe("capacity scopes", () => {

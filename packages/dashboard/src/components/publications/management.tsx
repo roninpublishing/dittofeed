@@ -599,7 +599,16 @@ export default function PublicationManagement({
   );
   const espBreakdown = parseTruckBreakdown(data.health);
   const espRows = buildEspRows(espBreakdown);
-  const laneRows = buildLaneRows(espBreakdown);
+  const laneRows = buildLaneRows(espBreakdown, {
+    ips: rows(record(data.infrastructure).ips).map((ip) => ({
+      id: text(ip.id),
+      address: text(ip.address),
+    })),
+    pools: rows(record(data.infrastructure).pools).map((pool) => ({
+      id: text(pool.id),
+      name: text(pool.name),
+    })),
+  });
   const scopeRows = buildScopeRows(parseCapacityScopeReports(data.health));
   const changeEspSort = (key: EspColumnKey) => {
     setEspDirection(espSort === key && espDirection === "asc" ? "desc" : "asc");

@@ -236,6 +236,12 @@ describe("labels", () => {
     );
     expect(warningLabel("mystery")).toBe("mystery");
     expect(groupErrorLabel("no_domain")).toBe("No domain");
+    expect(groupErrorLabel("sendgrid_management_request_failed")).toBe(
+      "SendGrid request failed",
+    );
+    expect(groupErrorLabel("provider_settings_unavailable")).toBe(
+      "Provider settings unavailable",
+    );
     expect(groupErrorLabel("odd_code")).toBe("odd_code");
   });
 });

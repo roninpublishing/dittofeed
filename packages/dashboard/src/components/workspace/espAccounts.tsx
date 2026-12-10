@@ -383,11 +383,18 @@ function AccountDetails({
               label="Saved account configuration"
               data={[account]}
               columns={[
-                { label: "Region", render: (item) => text(item.region) },
-                {
-                  label: "Provider subuser",
-                  render: (item) => value(item.username),
-                },
+                ...(telnyx
+                  ? []
+                  : [
+                      {
+                        label: "Region",
+                        render: (item: RecordValue) => text(item.region),
+                      },
+                      {
+                        label: "Provider subuser",
+                        render: (item: RecordValue) => value(item.username),
+                      },
+                    ]),
                 {
                   label: "Management credential",
                   render: (item) =>

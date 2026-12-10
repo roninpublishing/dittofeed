@@ -64,6 +64,26 @@ export interface TruckBreakdown {
   trucks: TruckReport[];
 }
 
+// lane names
+export interface LaneNames {
+  ips: { id: string; address: string }[];
+  pools: { id: string; name: string }[];
+}
+
+export function laneName(laneKey: string, names: LaneNames): string {
+  const [kind, ...rest] = laneKey.split(":");
+  const id = rest.join(":").toLowerCase();
+  if (kind === "pool") {
+    const pool = names.pools.find((item) => item.id.toLowerCase() === id);
+    if (pool) return `Pool - ${pool.name}`;
+  }
+  if (kind === "ip") {
+    const ip = names.ips.find((item) => item.id.toLowerCase() === id);
+    if (ip) return `IP - ${ip.address}`;
+  }
+  return laneKey;
+}
+
 export interface CapacityScopeReport {
   accountId: string;
   accountName: string;
@@ -422,6 +442,7 @@ export function tableData(data: EspReportRow[]): Record<string, unknown>[] {
 
 export function buildLaneRows(
   breakdown: TruckBreakdown | null,
+  names: LaneNames = { ips: [], pools: [] },
 ): Record<string, unknown>[] {
   if (breakdown === null) return [];
   return breakdown.trucks
@@ -438,7 +459,7 @@ export function buildLaneRows(
     .map(({ truck, lane }) => ({
       id: `${truck.accountId}:${lane.laneKey}`,
       account: truck.accountName,
-      lane: lane.laneKey,
+      lane: laneName(lane.laneKey, names),
       ...Object.fromEntries(
         Object.entries(countCells(lane.counts)).map(([key, value]) => [
           key,

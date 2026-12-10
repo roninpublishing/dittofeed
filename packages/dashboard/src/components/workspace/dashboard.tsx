@@ -112,6 +112,9 @@ export default function WorkspaceDashboard({
         queryKey: ["workspace-infrastructure", apiBase, workspaceId],
       }),
       queryClient.invalidateQueries({
+        queryKey: ["workspace-fleet", apiBase, workspaceId],
+      }),
+      queryClient.invalidateQueries({
         queryKey: ["publication-management", apiBase, workspaceId],
       }),
       queryClient.invalidateQueries({

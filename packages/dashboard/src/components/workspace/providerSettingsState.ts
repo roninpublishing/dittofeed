@@ -372,10 +372,6 @@ export function warningLabel(code: string): string {
   return warningLabels[code] ?? code;
 }
 
-export function groupErrorLabel(code: string): string {
-  return groupErrorLabels[code] ?? code;
-}
-
 export function preconditionLabel(code: string): string {
   return preconditionLabels[code] ?? code;
 }
@@ -451,9 +447,14 @@ const errorMessages: Record<string, string> = {
   telnyx_rejected: "Telnyx rejected the change",
   telnyx_credentials_rejected: "Telnyx credentials rejected",
   telnyx_unavailable: "Telnyx unavailable",
+  provider_settings_unavailable: "Provider settings unavailable",
   sendgrid_management_request_failed: "SendGrid request failed",
   provider_settings_failed: "Provider change failed",
 };
+
+export function groupErrorLabel(code: string): string {
+  return groupErrorLabels[code] ?? errorMessages[code] ?? code;
+}
 
 export function errorCodeOf(failure: unknown): string | null {
   if (!axios.isAxiosError(failure)) return null;

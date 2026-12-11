@@ -33,7 +33,7 @@ function isTrackingDomainAdministration(method: string, path: string): boolean {
 
 function isProviderChangeAdministration(method: string, path: string): boolean {
   return !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()) &&
-    /^\/api\/publications\/infrastructure\/(?:accounts\/(?:settings|provider-writes|webhook-mode)|publisher-settings)$/.test(normalizeApiPath(path));
+    /^\/api\/publications\/infrastructure\/(?:accounts\/(?:settings|provider-writes|webhook-mode)|publisher-settings|dns(?:\/connections(?:\/disconnect)?|\/oauth\/start)?)$/.test(normalizeApiPath(path));
 }
 
 function isHeldMailboxMutation(method: string, path: string): boolean {
@@ -60,6 +60,8 @@ const readPostPaths: Record<string, true | undefined> = {
   "/api/publications/infrastructure/routing/preview": true,
   "/api/publications/infrastructure/accounts/settings/plan": true,
   "/api/publications/infrastructure/accounts/webhook-mode/plan": true,
+  "/api/publications/infrastructure/dns/plan": true,
+  "/api/publications/infrastructure/dns/connections/test": true,
 };
 
 /**

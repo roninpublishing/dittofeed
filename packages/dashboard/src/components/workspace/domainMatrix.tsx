@@ -21,6 +21,8 @@ import { useMemo, useState } from "react";
 
 import { InventorySortDirection } from "../../lib/tableSorting";
 import { errorText } from "../publications/settingsShared";
+import PublishDns from "./dnsPublish";
+import { targetForMatrixDomain } from "./dnsState";
 import {
   blockerLabel,
   cellStateColor,
@@ -42,9 +44,11 @@ import Link from "./navigation";
 export default function DomainMatrix({
   apiBase,
   workspaceId,
+  onComplete,
 }: {
   apiBase: string;
   workspaceId: string;
+  onComplete: () => Promise<void>;
 }) {
   const [filters, setFilters] = useState(emptyMatrixFilters);
   const [sort, setSort] = useState<MatrixSortKey>("domain");
@@ -144,6 +148,7 @@ export default function DomainMatrix({
                 >
                   {sortLabel("eligible", "Eligible")}
                 </TableCell>
+                <TableCell>DNS</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -198,12 +203,20 @@ export default function DomainMatrix({
                         ))}
                       </TableCell>
                       <TableCell align="right">{count ?? "Unknown"}</TableCell>
+                      <TableCell>
+                        <PublishDns
+                          apiBase={apiBase}
+                          workspaceId={workspaceId}
+                          target={targetForMatrixDomain(domain.domain)}
+                          onComplete={onComplete}
+                        />
+                      </TableCell>
                     </TableRow>
                   );
                 })}
               {!domains.length && (
                 <TableRow>
-                  <TableCell colSpan={trucks.length + 4}>
+                  <TableCell colSpan={trucks.length + 5}>
                     {query.isPending ? "Loading" : "No domains"}
                   </TableCell>
                 </TableRow>

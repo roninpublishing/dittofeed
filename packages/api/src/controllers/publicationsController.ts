@@ -1,6 +1,24 @@
 import { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
 import {
+  createTokenConnection,
+  disconnectDnsConnection,
+  listDnsConnections,
+  testDnsConnection,
+  updateDnsConnection,
+} from "backend-lib/src/dns/connections";
+import {
+  cloudflareOauthAvailable,
+  DNS_OAUTH_BIND_COOKIE,
+  dnsOauthCookie,
+} from "backend-lib/src/dns/oauth";
+import { startDnsOauth } from "backend-lib/src/dns/oauthFlow";
+import {
+  applyDnsPublish,
+  listCreatedDnsRecords,
+  planDnsPublish,
+} from "backend-lib/src/dns/plan";
+import {
   deactivatePublisherSuppression,
   getClickTrackingSettings,
   getHeldMailboxSettings,
@@ -1122,6 +1140,219 @@ export default async function publicationsController(fastify: FastifyInstance) {
           enabled: managerProviderWrites,
           caller: providerCaller(request, workspaceId),
         });
+      }),
+  );
+  f.get(
+    "/infrastructure/dns/connections",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "List the workspace's DNS provider connections (Cloudflare): name, method, account, last 4 characters, status, who connected it, whether OAuth is offered by this server and whether the caller may change connections. Never returns credentials.",
+        querystring: contracts.DnsConnectionsQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId } = request.query;
+          return listDnsConnections(
+            await trackingPublisher(request, workspaceId),
+            providerCaller(request, workspaceId),
+            cloudflareOauthAvailable(),
+          );
+        },
+        true,
+      ),
+  );
+  f.post(
+    "/infrastructure/dns/connections",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Connect a Cloudflare account with an API token (needs Account: Read, Zone: Read and DNS: Edit). The token is validated against Cloudflare before it is saved, stored encrypted and never returned. An Admin, or a WorkspaceManager while manager provider changes are permitted. Audited.",
+        body: contracts.DnsConnectionRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, ...body } = request.body;
+          return createTokenConnection({
+            ...body,
+            publisherId: await trackingPublisher(request, workspaceId),
+            caller: providerCaller(request, workspaceId),
+          });
+        },
+        true,
+      ),
+  );
+  f.put(
+    "/infrastructure/dns/connections",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Rename a DNS connection, switch its Cloudflare account (must be visible to its credentials) or replace its API token. Same permissions as connecting. Audited.",
+        body: contracts.DnsConnectionUpdateRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, ...body } = request.body;
+          return updateDnsConnection({
+            ...body,
+            publisherId: await trackingPublisher(request, workspaceId),
+            caller: providerCaller(request, workspaceId),
+          });
+        },
+        true,
+      ),
+  );
+  f.post(
+    "/infrastructure/dns/connections/test",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Test one DNS connection without changing DNS: are the credentials live, which accounts are visible, is the selected account visible and how many zones can be read. A rejected credential marks the connection as needing a reconnect.",
+        body: contracts.DnsConnectionTestRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, connectionId } = request.body;
+          return testDnsConnection({
+            publisherId: await trackingPublisher(request, workspaceId, true),
+            connectionId,
+          });
+        },
+        true,
+      ),
+  );
+  f.post(
+    "/infrastructure/dns/connections/disconnect",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Disconnect a DNS connection (confirm=true): its stored credentials are deleted. DNS records already published stay in place. Same permissions as connecting. Audited.",
+        body: contracts.DnsConnectionDisconnectRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, connectionId } = request.body;
+          return disconnectDnsConnection({
+            publisherId: await trackingPublisher(request, workspaceId),
+            connectionId,
+            caller: providerCaller(request, workspaceId),
+          });
+        },
+        true,
+      ),
+  );
+  f.post(
+    "/infrastructure/dns/oauth/start",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Start Connect with Cloudflare (authorization code with PKCE). Returns the Cloudflare authorization URL; open it in a browser to grant access, and the connection is saved when Cloudflare redirects back. Pass name for a new connection or connectionId to reconnect one. Only available when the server has a Cloudflare OAuth client configured. Same permissions as connecting.",
+        body: contracts.DnsOauthStartRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, ...body } = request.body;
+          const { bind, ...started } = await startDnsOauth({
+            ...body,
+            publisherId: await trackingPublisher(request, workspaceId),
+            caller: providerCaller(request, workspaceId),
+          });
+          if (bind) {
+            void reply.setCookie(DNS_OAUTH_BIND_COOKIE, bind, dnsOauthCookie());
+          }
+          return started;
+        },
+        true,
+      ),
+  );
+  f.post(
+    "/infrastructure/dns/plan",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Plan DNS publishing for a domain, a tracking domain or one ESP account domain without writing: collects the records Dittofeed needs, finds the covering Cloudflare zone across all connections, reads the current records and returns create, update, unchanged or blocked per record with a planHash. When several connections cover the zone the plan asks for connectionId. MX and DMARC are never written; SPF is merged into the existing record; nothing is ever deleted.",
+        body: contracts.DnsPlanRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, ...body } = request.body;
+          return planDnsPublish({
+            ...body,
+            publisherId: await trackingPublisher(request, workspaceId, true),
+          });
+        },
+        true,
+      ),
+  );
+  f.put(
+    "/infrastructure/dns",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Apply a confirmed DNS plan (confirm=true and the planHash; 409 plan_stale when the zone or inputs changed, 409 connection_required when several connections cover the zone). Writes only created and updated records: CNAMEs are DNS-only, TXT values are added when missing, an existing SPF record gets the needed include merged in. Audited before the first write and again with the result. An Admin, or a WorkspaceManager while manager provider changes are permitted.",
+        body: contracts.DnsApplyRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, confirm: _confirm, ...body } = request.body;
+          return applyDnsPublish({
+            ...body,
+            publisherId: await trackingPublisher(request, workspaceId),
+            caller: providerCaller(request, workspaceId),
+          });
+        },
+        true,
+      ),
+  );
+  f.get(
+    "/infrastructure/dns/records",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "List the DNS records this integration created (newest first, at most 200), with the connection, zone, type, name and content.",
+        querystring: contracts.DnsRecordsQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, connectionId } = request.query;
+        return listCreatedDnsRecords(
+          await trackingPublisher(request, workspaceId),
+          connectionId,
+        );
       }),
   );
   f.post(

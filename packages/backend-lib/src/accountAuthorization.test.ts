@@ -187,6 +187,13 @@ describe("Google browser authorization boundaries", () => {
       ["PUT", "/api/publications/infrastructure/accounts/webhook-mode"],
       ["POST", "/api/publications/infrastructure/accounts/settings/plan"],
       ["POST", "/api/publications/infrastructure/accounts/webhook-mode/plan"],
+      ["POST", "/api/publications/infrastructure/dns/connections"],
+      ["PUT", "/api/publications/infrastructure/dns/connections"],
+      ["POST", "/api/publications/infrastructure/dns/connections/test"],
+      ["POST", "/api/publications/infrastructure/dns/connections/disconnect"],
+      ["POST", "/api/publications/infrastructure/dns/oauth/start"],
+      ["POST", "/api/publications/infrastructure/dns/plan"],
+      ["PUT", "/api/publications/infrastructure/dns"],
       ["DELETE", "/api/publications/infrastructure/capacity/scopes"],
     ] as const)
       expect(requiredGoogleApiRole(method, path)).toBe(
@@ -202,6 +209,8 @@ describe("Google browser authorization boundaries", () => {
     for (const path of [
       "/api/publications/infrastructure/publisher-settings",
       "/api/publications/infrastructure/accounts/settings",
+      "/api/publications/infrastructure/dns/connections",
+      "/api/publications/infrastructure/dns/records",
     ])
       expect(requiredGoogleApiRole("GET", path)).toBe(RoleEnum.Viewer);
   });

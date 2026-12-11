@@ -122,6 +122,74 @@ export const providerWebhookRegistration = pgTable("ProviderWebhookRegistration"
   check("ProviderWebhookRegistration_createdBy_check", sql`${t.createdBy} in ('df')`),
 ]);
 
+export type DnsConnectionMethod = "token" | "oauth";
+export type DnsConnectionStatus = "active" | "needs_reconnect";
+export const dnsConnection = pgTable("PublisherDnsConnection", {
+  id: uuid().primaryKey().defaultRandom(),
+  publisherId: uuid().notNull().references(() => publisher.workspaceId, { onDelete: "cascade" }),
+  provider: text().$type<"cloudflare">().default("cloudflare").notNull(),
+  name: text().notNull(),
+  method: text().$type<DnsConnectionMethod>().notNull(),
+  status: text().$type<DnsConnectionStatus>().default("active").notNull(),
+  accountId: text(),
+  accountName: text(),
+  encryptedCredential: encrypted().notNull(),
+  encryptedRefreshCredential: encrypted(),
+  last4: text().notNull(),
+  expiresAt: timestamp({ withTimezone: true, mode: "date" }),
+  lastError: text(),
+  connectedBy: text().notNull(),
+  connectedAt: timestamp({ withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  revision: integer().default(1).notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  unique("PublisherDnsConnection_name_unique").on(t.publisherId, t.name),
+  check("PublisherDnsConnection_provider_check", sql`${t.provider} in ('cloudflare')`),
+  check("PublisherDnsConnection_method_check", sql`${t.method} in ('token', 'oauth')`),
+  check("PublisherDnsConnection_status_check", sql`${t.status} in ('active', 'needs_reconnect')`),
+  check("PublisherDnsConnection_last4_check", sql`char_length(${t.last4}) = 4`),
+  check("PublisherDnsConnection_token_refresh_check", sql`${t.method} = 'oauth' or (${t.encryptedRefreshCredential} is null and ${t.expiresAt} is null)`),
+  check("PublisherDnsConnection_account_check", sql`(${t.accountId} is null) = (${t.accountName} is null)`),
+]);
+
+export const dnsOauthFlow = pgTable("PublisherDnsOauthFlow", {
+  id: uuid().primaryKey().defaultRandom(),
+  publisherId: uuid().notNull().references(() => publisher.workspaceId, { onDelete: "cascade" }),
+  connectionId: uuid().references(() => dnsConnection.id, { onDelete: "cascade" }),
+  name: text(),
+  stateHash: text().notNull().unique(),
+  encryptedVerifier: encrypted().notNull(),
+  bindHash: text(),
+  returnTo: text().notNull(),
+  createdBy: text().notNull(),
+  expiresAt: timestamp({ withTimezone: true, mode: "date" }).notNull(),
+  createdAt: createdAt(),
+}, (t) => [
+  check("PublisherDnsOauthFlow_target_check", sql`${t.connectionId} is not null or ${t.name} is not null`),
+]);
+
+export const dnsCreatedRecord = pgTable("PublisherDnsRecord", {
+  id: uuid().primaryKey().defaultRandom(),
+  publisherId: uuid().notNull().references(() => publisher.workspaceId, { onDelete: "cascade" }),
+  connectionId: uuid().references(() => dnsConnection.id, { onDelete: "set null" }),
+  connectionName: text().notNull(),
+  zoneId: text().notNull(),
+  zoneName: text().notNull(),
+  providerRecordId: text().notNull(),
+  type: text().notNull(),
+  name: text().notNull(),
+  content: text().notNull(),
+  purpose: text().notNull(),
+  planHash: text().notNull(),
+  createdBy: text().notNull(),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("PublisherDnsRecord_object_unique").on(t.publisherId, t.zoneId, t.providerRecordId),
+  index("PublisherDnsRecord_publisher_idx").on(t.publisherId, t.createdAt.desc()),
+  check("PublisherDnsRecord_type_check", sql`${t.type} in ('CNAME', 'TXT')`),
+]);
+
 export const sendingTruckHealth = pgTable("SendingTruckHealth", {
   accountId: uuid().notNull().references(() => publisherSendgridAccount.id, { onDelete: "cascade" }),
   scopeKind: text().$type<TruckScopeKind>().notNull(),

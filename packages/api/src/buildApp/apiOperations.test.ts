@@ -116,6 +116,11 @@ describe("machine API operation policy", () => {
     ["PUT", "/api/publications/infrastructure/accounts/provider-writes"],
     ["PUT", "/api/publications/infrastructure/accounts/webhook-mode"],
     ["PUT", "/api/publications/infrastructure/publisher-settings"],
+    ["POST", "/api/publications/infrastructure/dns/connections"],
+    ["PUT", "/api/publications/infrastructure/dns/connections"],
+    ["POST", "/api/publications/infrastructure/dns/connections/disconnect"],
+    ["POST", "/api/publications/infrastructure/dns/oauth/start"],
+    ["PUT", "/api/publications/infrastructure/dns"],
   ] as const)(
     "classifies %s %s as credential administration, never a plain write",
     (method, path) => {
@@ -130,6 +135,8 @@ describe("machine API operation policy", () => {
   it.each([
     "/api/publications/infrastructure/accounts/settings",
     "/api/publications/infrastructure/publisher-settings",
+    "/api/publications/infrastructure/dns/connections",
+    "/api/publications/infrastructure/dns/records",
   ])("keeps reading %s on the read grant", (path) => {
     for (const root of ["/api", "/api/admin"]) {
       expect(requiredApiScopes("GET", `${root}${path.slice(4)}`)).toEqual([
@@ -141,6 +148,8 @@ describe("machine API operation policy", () => {
   it.each([
     "/api/publications/infrastructure/accounts/settings/plan",
     "/api/publications/infrastructure/accounts/webhook-mode/plan",
+    "/api/publications/infrastructure/dns/plan",
+    "/api/publications/infrastructure/dns/connections/test",
   ])("plans through %s with the read grant only", (path) => {
     for (const root of ["/api", "/api/admin"]) {
       expect(classifyApiOperation("POST", `${root}${path.slice(4)}`)).toBe(

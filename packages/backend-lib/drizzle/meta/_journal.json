@@ -232,6 +232,13 @@
       "when": 1795652400000,
       "tag": "0032_drop_newsletter_default",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795652500000,
+      "tag": "0033_dns_connections",
+      "breakpoints": true
     }
   ]
 }

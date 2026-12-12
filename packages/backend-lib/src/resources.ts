@@ -1,8 +1,15 @@
 import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
+import {
+  DuplicateBroadcastError,
+  DuplicateBroadcastErrorTypeEnum,
+  DuplicateBroadcastRequest,
+  DuplicateBroadcastResponse,
+} from "isomorphic-lib/src/broadcastWorkflow";
 import protectedUserProperties from "isomorphic-lib/src/protectedUserProperties";
 import { schemaValidateWithErr } from "isomorphic-lib/src/resultHandling/schemaValidation";
 import { err, ok, Result } from "neverthrow";
 
+import { cloneBroadcast } from "./broadcastDuplicate";
 import { Db, db } from "./db";
 import * as schema from "./db/schema";
 import { getMessageTemplates, getSubscribedSegments } from "./journeys";
@@ -265,30 +272,19 @@ export async function duplicateResource({
           });
         }
         const duplicateName = buildDuplicateName(name, existingNames);
-        const inserted = await tx
-          .insert(schema.broadcast)
-          .values({
-            workspaceId: original.workspaceId,
-            name: duplicateName,
-            journeyId: original.journeyId,
-            messageTemplateId: original.messageTemplateId,
-            segmentId: original.segmentId,
-            subscriptionGroupId: original.subscriptionGroupId,
-            config: original.config,
-            version: original.version,
-          })
-          .returning({
-            id: schema.broadcast.id,
-            name: schema.broadcast.name,
-          });
-        const newBroadcast = inserted[0];
-        if (!newBroadcast) {
+        const cloned = await cloneBroadcast({
+          tx,
+          original,
+          name: duplicateName,
+          now: Date.now(),
+        });
+        if (cloned.isErr()) {
           return err({
             type: DuplicateResourceErrorType.ResourceNotFound,
-            message: "Failed to duplicate broadcast",
+            message: cloned.error.message,
           });
         }
-        return ok(newBroadcast);
+        return ok({ id: cloned.value.id, name: cloned.value.name });
       }
       case DuplicateResourceTypeEnum.UserProperty: {
         if (protectedUserProperties.has(name)) {
@@ -345,6 +341,58 @@ export async function duplicateResource({
         });
       }
     }
+  });
+}
+
+export async function duplicateBroadcast({
+  workspaceId,
+  broadcastId,
+  name,
+}: DuplicateBroadcastRequest): Promise<
+  Result<DuplicateBroadcastResponse, DuplicateBroadcastError>
+> {
+  return db().transaction(async (tx) => {
+    const original = await tx.query.broadcast.findFirst({
+      where: and(
+        eq(schema.broadcast.workspaceId, workspaceId),
+        eq(schema.broadcast.id, broadcastId),
+      ),
+    });
+    if (!original) {
+      return err({
+        type: DuplicateBroadcastErrorTypeEnum.NotFound,
+        message: "Broadcast not found",
+      });
+    }
+    const existingNames = await fetchExistingNames({
+      tx,
+      workspaceId,
+      resourceType: DuplicateResourceTypeEnum.Broadcast,
+    });
+    let duplicateName: string;
+    if (name === undefined) {
+      duplicateName = buildDuplicateName(original.name, existingNames);
+    } else {
+      duplicateName = name.trim();
+      if (duplicateName.length === 0) {
+        return err({
+          type: DuplicateBroadcastErrorTypeEnum.InvalidName,
+          message: "Broadcast name is required",
+        });
+      }
+      if (existingNames.includes(duplicateName)) {
+        return err({
+          type: DuplicateBroadcastErrorTypeEnum.NameConflict,
+          message: "A broadcast with this name already exists",
+        });
+      }
+    }
+    return cloneBroadcast({
+      tx,
+      original,
+      name: duplicateName,
+      now: Date.now(),
+    });
   });
 }
 

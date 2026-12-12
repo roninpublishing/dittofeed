@@ -2,6 +2,7 @@
 import { CalendarDateTime, parseDateTime, Time } from "@internationalized/date";
 import { LoadingButton } from "@mui/lab";
 import {
+  Alert,
   Autocomplete,
   Box,
   Popover,
@@ -48,11 +49,21 @@ import InfoTooltip from "../infoTooltip";
 import { TimeField } from "../timeField";
 import { TimezoneAutocomplete } from "../timezoneAutocomplete";
 import { NativeSendSelection } from "../workspace/sendSelection";
+import { describeStartBroadcastError } from "./broadcastErrors";
 import {
   BroadcastState,
   BroadcastStateUpdater,
   useBroadcastSteps,
 } from "./broadcastsShared";
+import {
+  visibleScheduleCopyNote,
+  withoutScheduleCopyNote,
+} from "./scheduleCopyNote";
+import {
+  browserTimezone,
+  resolveDefaultTimezone,
+  TIMEZONE_TOOLTIP,
+} from "./scheduleDisplay";
 
 // Helper function to convert 'yyyy-MM-dd HH:mm' string to CalendarDateTime
 function stringToCalendarDateTime(
@@ -119,6 +130,13 @@ export default function Configuration({
   const { mutate: startBroadcast, isPending } = useStartBroadcastMutation();
   const { mutate: updateBroadcast } = useBroadcastMutation(state.id);
   const theme = useTheme();
+  const [startError, setStartError] = useState<string | null>(null);
+  const dismissScheduleCopy = useCallback(() => {
+    if (!broadcast) {
+      return;
+    }
+    updateBroadcast({ config: withoutScheduleCopyNote(broadcast.config) });
+  }, [broadcast, updateBroadcast]);
   const [anchorEl, setAnchorEl] = useState<HTMLButtonElement | null>(null);
   const channel = useMemo(() => {
     return broadcast?.config.message.type;
@@ -279,6 +297,11 @@ export default function Configuration({
   const scheduledStatus: "scheduled" | "immediate" = broadcast.scheduledAt
     ? "scheduled"
     : "immediate";
+  const scheduleNote = visibleScheduleCopyNote({
+    config: broadcast.config,
+    scheduledAt: broadcast.scheduledAt,
+    status: broadcast.status,
+  });
 
   const open = Boolean(anchorEl);
   const id = open ? "date-picker-popover" : undefined;
@@ -294,6 +317,16 @@ export default function Configuration({
           </ul>
         </Box>
       )}
+      {startError !== null && (
+        <Alert severity="error" onClose={() => setStartError(null)}>
+          {startError}
+        </Alert>
+      )}
+      {scheduleNote !== null && (
+        <Alert severity="warning" onClose={dismissScheduleCopy}>
+          {scheduleNote}
+        </Alert>
+      )}
       {!state.configuration?.hideScheduledSelect && (
         <Stack direction="row" spacing={2} alignItems="center">
           <Typography variant="subtitle1">Schedule Status</Typography>
@@ -302,9 +335,24 @@ export default function Configuration({
             exclusive
             disabled={disabled}
             onChange={(_, newValue) => {
+              const scheduling = newValue === "scheduled";
+              const timezone = scheduling
+                ? resolveDefaultTimezone({
+                    current: broadcast.config.defaultTimezone,
+                    supported: Intl.supportedValuesOf("timeZone"),
+                    candidates: [browserTimezone()],
+                  })
+                : undefined;
               updateBroadcast({
-                scheduledAt:
-                  newValue === "scheduled" ? getTomorrowAt8AM() : null,
+                scheduledAt: scheduling ? getTomorrowAt8AM() : null,
+                ...(timezone && timezone !== broadcast.config.defaultTimezone
+                  ? {
+                      config: {
+                        ...broadcast.config,
+                        defaultTimezone: timezone,
+                      },
+                    }
+                  : {}),
               });
             }}
           >
@@ -361,7 +409,7 @@ export default function Configuration({
               disabled={broadcast.status !== "Draft"}
               label="Timezone"
             />
-            <InfoTooltip title="The timezone used to determine the users' local delivery time." />
+            <InfoTooltip title={TIMEZONE_TOOLTIP} />
           </Stack>
         </>
       )}
@@ -542,6 +590,7 @@ export default function Configuration({
           },
         }}
         onClick={() => {
+          setStartError(null);
           startBroadcast(
             { broadcastId: state.id },
             {
@@ -555,6 +604,9 @@ export default function Configuration({
                     draft.step = BroadcastStepKeys.DELIVERIES;
                   }
                 });
+              },
+              onError: (error) => {
+                setStartError(describeStartBroadcastError(error));
               },
             },
           );

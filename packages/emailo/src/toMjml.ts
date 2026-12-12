@@ -1,5 +1,6 @@
 import { JSONContent } from "@tiptap/core";
 
+import { parseParagraphMargin } from "./spacing";
 import { ImageAttributes } from "./tipTapExtensions/image/types";
 import { UnsubscribeLinkAttributes } from "./tipTapExtensions/unsubscribeLink/utils";
 import {
@@ -96,11 +97,13 @@ function toMjmlHelper({
   content,
   childIndex = 0,
   isLastChild = false,
+  previousHasMarginBottom = false,
   mode,
 }: {
   content: JSONContent;
   childIndex?: number;
   isLastChild?: boolean;
+  previousHasMarginBottom?: boolean;
   mode: Mode;
 }): string {
   const resolvedContent: string = (
@@ -109,6 +112,11 @@ function toMjmlHelper({
         content: c,
         childIndex: index,
         isLastChild: index === (content.content?.length ?? 1) - 1,
+        previousHasMarginBottom:
+          index > 0 &&
+          parseParagraphMargin(
+            content.content?.[index - 1]?.attrs?.marginBottom,
+          ) !== null,
         mode,
       }),
     ) ?? []
@@ -179,11 +187,18 @@ function toMjmlHelper({
       });
     }
     case "paragraph": {
-      const style = [
-        childIndex === 0 || isLastChild
-          ? "margin: 0;"
-          : "margin-top: 24px; margin-bottom: 24px;",
-      ];
+      const marginBottom = parseParagraphMargin(content.attrs?.marginBottom);
+      let marginStyle: string;
+      if (isLastChild || (childIndex === 0 && !marginBottom)) {
+        marginStyle = "margin: 0;";
+      } else if (marginBottom) {
+        const marginTop =
+          childIndex === 0 || previousHasMarginBottom ? "0" : "24px";
+        marginStyle = `margin-top: ${marginTop}; margin-bottom: ${marginBottom};`;
+      } else {
+        marginStyle = "margin-top: 24px; margin-bottom: 24px;";
+      }
+      const style = [marginStyle];
 
       if (content.attrs?.textAlign) {
         style.push(`text-align: ${content.attrs.textAlign};`);

@@ -4,6 +4,7 @@ import { and, eq, SQL } from "drizzle-orm";
 import { toMjml } from "emailo/src/toMjml";
 import { CHANNEL_IDENTIFIERS } from "isomorphic-lib/src/channels";
 import { MESSAGE_ID_HEADER, SecretNames } from "isomorphic-lib/src/constants";
+import { insertPreheader } from "isomorphic-lib/src/email";
 import { messageTemplateDraftToDefinition } from "isomorphic-lib/src/messageTemplates";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import {
@@ -743,6 +744,9 @@ export async function sendEmail({
       subject: {
         contents: messageTemplateDefinition.subject,
       },
+      previewText: {
+        contents: messageTemplateDefinition.previewText,
+      },
       body: {
         contents: emailBody,
         mjml: true,
@@ -787,12 +791,14 @@ export async function sendEmail({
   const {
     from,
     subject,
-    body,
+    body: renderedBody,
+    previewText,
     replyTo: baseReplyTo,
     name: baseName,
     cc: unsplitCc,
     bcc: unsplitBcc,
   } = renderedValuesResult.value;
+  const body = insertPreheader({ html: renderedBody, previewText });
   const replyTo = !baseReplyTo?.length ? undefined : baseReplyTo;
   const emailName = !baseName?.length ? undefined : baseName;
   const cc = unsplitCc?.split(",").flatMap((email) => {

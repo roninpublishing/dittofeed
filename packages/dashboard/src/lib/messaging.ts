@@ -16,6 +16,15 @@ import { DEFAULT_WEBHOOK_DEFINITION } from "isomorphic-lib/src/webhook";
 
 import { AppState } from "./types";
 
+export async function getDefaultEmailProviderState(
+  workspaceId: string,
+): Promise<Pick<AppState, "defaultEmailProvider">> {
+  const defaultEmailProvider = await db().query.defaultEmailProvider.findFirst({
+    where: eq(schema.defaultEmailProvider.workspaceId, workspaceId),
+  });
+  return { defaultEmailProvider: defaultEmailProvider ?? null };
+}
+
 export async function serveEmailTemplate({
   workspaceId,
   messageTemplateId,

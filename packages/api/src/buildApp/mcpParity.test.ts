@@ -127,6 +127,22 @@ describe("mandatory registered application/MCP parity", () => {
     120_000,
   );
 
+  it("carries broadcast exclusions through the live MCP tool schema", async () => {
+    const { app, settings, document } = await application("single-tenant");
+    try {
+      const tools = bridge.createOperations(document, API_OPERATION_SCOPES);
+      const upsert = [...tools.values()].find(({ method, path }) => method === "PUT" && path === "/api/admin/broadcasts/v2");
+      expect(upsert).toBeDefined();
+      const validate = upsert!.validate as ((args: unknown) => boolean) & { errors?: unknown };
+      const config = { type: "V2", message: { type: "Email" }, excludeSubscriptionGroupIds: ["group"], excludeSegmentIds: ["segment"] };
+      expect(validate({ body: { name: "Weekly", config } }), JSON.stringify(validate.errors)).toBe(true);
+      expect(validate({ body: { name: "Weekly", config: { ...config, excludeSegmentIds: "segment" } } })).toBe(false);
+    } finally {
+      await app.close();
+      settings.mockRestore();
+    }
+  }, 120_000);
+
   it("fails new browser-only, hidden, untyped and schema-truncated business controls", async () => {
     const app = fastify();
     const routes: RegisteredApplicationRoute[] = [];

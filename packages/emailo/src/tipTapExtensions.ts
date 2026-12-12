@@ -7,7 +7,6 @@ import { Subscript } from "@tiptap/extension-subscript";
 import { Superscript } from "@tiptap/extension-superscript";
 import { TextAlign } from "@tiptap/extension-text-align";
 import TextStyle from "@tiptap/extension-text-style";
-import { Typography } from "@tiptap/extension-typography";
 import { Underline } from "@tiptap/extension-underline";
 import StarterKit from "@tiptap/starter-kit";
 
@@ -15,8 +14,11 @@ import { BlockquoteFigure } from "./tipTapExtensions/blockquoteFigure";
 import { FontSize } from "./tipTapExtensions/fontSize";
 import { Image } from "./tipTapExtensions/image";
 import { Link } from "./tipTapExtensions/link";
+import { LiquidSafeTypography } from "./tipTapExtensions/liquidSafeTypography";
 import { MarkupBlock } from "./tipTapExtensions/markup/block";
 import { MarkupInline } from "./tipTapExtensions/markup/inline";
+import { ParagraphSpacing } from "./tipTapExtensions/paragraphSpacing";
+import { PasteTransforms } from "./tipTapExtensions/pasteTransforms";
 import { Selection } from "./tipTapExtensions/selection";
 import { SlashCommand } from "./tipTapExtensions/slashCommand";
 import { UnsubscribeLink } from "./tipTapExtensions/unsubscribeLink";
@@ -56,7 +58,9 @@ export function getExtensions({
       FontFamily.configure({
         fonts: ["Arial", "Helvetica", "sans-serif"],
       } as any),
-      Typography,
+      LiquidSafeTypography,
+      ParagraphSpacing,
+      PasteTransforms,
       TextAlign.configure({
         types: ["paragraph", "heading"],
         alignments: ["left", "center", "right", "justify"],

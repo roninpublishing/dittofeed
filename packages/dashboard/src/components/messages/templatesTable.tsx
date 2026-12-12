@@ -362,7 +362,10 @@ export default function TemplatesTable({
   messageTemplateConfiguration?: Omit<MessageTemplateConfiguration, "type">;
 }) {
   const universalRouter = useUniversalRouter();
-  const { workspace } = useAppStorePick(["workspace"]);
+  const { workspace, defaultEmailProvider } = useAppStorePick([
+    "workspace",
+    "defaultEmailProvider",
+  ]);
 
   const [snackbarOpen, setSnackbarOpen] = useState(false);
   const [snackbarMessage, setSnackbarMessage] = useState("");
@@ -509,6 +512,7 @@ export default function TemplatesTable({
       selectedChannel,
       finalEmailContentType,
       messageTemplateConfiguration?.lowCodeEmailDefaultType,
+      defaultEmailProvider?.fromAddress,
     );
 
     const templateData: UpsertMessageTemplateParams = {

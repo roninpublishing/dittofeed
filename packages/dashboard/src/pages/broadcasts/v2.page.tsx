@@ -8,6 +8,7 @@ import { validate as validateUuid } from "uuid";
 import Broadcast from "../../components/broadcast";
 import DashboardContent from "../../components/dashboardContent";
 import { addInitialStateToProps } from "../../lib/addInitialStateToProps";
+import { getDefaultEmailProviderState } from "../../lib/messaging";
 import { requestContext } from "../../lib/requestContext";
 import { PropsWithInitialState } from "../../lib/types";
 
@@ -40,6 +41,9 @@ export const getServerSideProps: GetServerSideProps<PropsWithInitialState> =
       props: addInitialStateToProps({
         dfContext,
         props: {},
+        serverInitialState: await getDefaultEmailProviderState(
+          dfContext.workspace.id,
+        ),
       }),
     };
   });

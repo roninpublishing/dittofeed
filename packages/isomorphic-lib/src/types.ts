@@ -1580,6 +1580,12 @@ export type EmailContentsType = Static<typeof EmailContentsTypeEnum>;
 export const BaseEmailContents = Type.Object({
   from: Type.String(),
   subject: Type.String(),
+  previewText: Type.Optional(
+    Type.String({
+      description:
+        "Preview text (preheader) shown after the subject in inboxes. Supports liquid.",
+    }),
+  ),
   replyTo: Type.Optional(Type.String()),
   cc: Type.Optional(Type.String()),
   bcc: Type.Optional(Type.String()),
@@ -5725,6 +5731,9 @@ export const BroadcastV2Config = Type.Object({
   useIndividualTimezone: Type.Optional(Type.Boolean()),
   errorHandling: Type.Optional(BroadcastErrorHandling),
   batchSize: Type.Optional(Type.Number()),
+  excludeSubscriptionGroupIds: Type.Optional(Type.Array(Type.String())),
+  excludeSegmentIds: Type.Optional(Type.Array(Type.String())),
+  scheduleCopiedFrom: Type.Optional(Type.String()),
   message: Type.Union([
     // Defined separately to allow workspace member specific providers.
     BroadcastEmailMessageVariant,

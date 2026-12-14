@@ -24,11 +24,11 @@ export default function EmailLinksPanel({ body }: { body?: string }) {
     <Box
       aria-label="Links"
       sx={{
-        width: 260,
+        width: "100%",
         flexShrink: 0,
-        height: "100%",
+        maxHeight: "35%",
         overflowY: "auto",
-        borderLeft: 1,
+        borderTop: 1,
         borderColor: "divider",
         backgroundColor: "background.paper",
       }}

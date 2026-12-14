@@ -749,8 +749,8 @@ export default function EmailEditor({
         );
       }}
       renderPreviewBody={({ rendered }) => (
-        <Stack direction="row" sx={{ height: "100%", minHeight: 0 }}>
-          <Box sx={{ flex: 1, minWidth: 0, height: "100%" }}>
+        <Stack direction="column" sx={{ height: "100%", minHeight: 0 }}>
+          <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, width: "100%" }}>
             <PreviewIframe body={rendered.body} />
           </Box>
           <EmailLinksPanel body={rendered.body} />

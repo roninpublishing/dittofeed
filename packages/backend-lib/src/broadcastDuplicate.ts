@@ -118,11 +118,14 @@ async function upsertInlineTemplate({
   tx,
   source,
   broadcastId,
+  keepDraft,
 }: {
   tx: Db;
   source: MessageTemplate;
   broadcastId: string;
+  keepDraft: boolean;
 }): Promise<string> {
+  const draft = keepDraft ? source.draft : null;
   const id = getBroadcastMessageTemplateId({
     workspaceId: source.workspaceId,
     broadcastId,
@@ -135,14 +138,14 @@ async function upsertInlineTemplate({
       workspaceId: source.workspaceId,
       name,
       definition: source.definition,
-      draft: source.draft,
+      draft,
       resourceType: "Internal",
     })
     .onConflictDoUpdate({
       target: schema.messageTemplate.id,
       set: {
         definition: source.definition,
-        draft: source.draft,
+        draft,
       },
     });
   return id;
@@ -184,6 +187,7 @@ export async function cloneBroadcast({
           tx,
           source: template,
           broadcastId: id,
+          keepDraft: true,
         });
       }
     }
@@ -313,6 +317,7 @@ export async function separateBroadcastTemplate({
       tx,
       source: template,
       broadcastId,
+      keepDraft: false,
     });
     await tx
       .update(schema.broadcast)

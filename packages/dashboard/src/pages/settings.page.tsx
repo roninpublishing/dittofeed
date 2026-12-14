@@ -836,7 +836,7 @@ function DefaultEmailConfig() {
                   type: "text",
                   fieldProps: {
                     label: 'Default "From" Address',
-                    sx: { mt: 3 },
+                    sx: { "&&": { mt: 4 } },
                     value: defaultFromAddress ?? "",
                     onChange: ({ target: { value } }) => {
                       setState((state) => {

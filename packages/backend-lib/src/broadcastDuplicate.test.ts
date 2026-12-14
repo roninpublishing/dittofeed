@@ -408,6 +408,26 @@ describe("separateBroadcastTemplate", () => {
     expect(originalRow?.messageTemplateId).toBe(original.messageTemplateId);
   });
 
+  it("copies the published body and no draft when the named template has unpublished edits", async () => {
+    const { workspaceId, createBroadcast } = await setup();
+    const named = await createBroadcast({ inline: false });
+    await db()
+      .update(schema.messageTemplate)
+      .set({ draft: emailDefinition("unpublished draft") })
+      .where(eq(schema.messageTemplate.id, named.messageTemplateId!));
+
+    const { messageTemplateId } = unwrap(
+      await separateBroadcastTemplate({ workspaceId, broadcastId: named.id }),
+    );
+
+    const inline = (await templateOf(messageTemplateId))!;
+    expect(inline.definition).toEqual(emailDefinition("named body"));
+    expect(inline.draft).toBeNull();
+    expect((await templateOf(named.messageTemplateId!))?.draft).toEqual(
+      emailDefinition("unpublished draft"),
+    );
+  });
+
   it("refuses an inline template and a non-draft broadcast", async () => {
     const { workspaceId, createBroadcast } = await setup();
     const inline = await createBroadcast({ inline: true });

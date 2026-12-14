@@ -15,6 +15,7 @@ import {
   sendingPoolBinding,
   sendingPoolIp,
 } from "./db/publisherSchema";
+import { getDefaultSender, setDefaultSender } from "./defaultSender";
 import {
   decryptNewsletterSecret,
   encryptNewsletterSecret,
@@ -1429,6 +1430,30 @@ export async function upsertNewsletterDefault(input: {
     })
     .returning();
   return { newsletterId: row!.newsletterId, selection: row!.selection };
+}
+export async function getNewsletterDefaultSender(input: {
+  publisherId: string;
+  newsletterId: string;
+}) {
+  await requireNewsletter(input.publisherId, input.newsletterId);
+  return {
+    newsletterId: input.newsletterId,
+    sender: await getDefaultSender(input.newsletterId),
+  };
+}
+export async function upsertNewsletterDefaultSender(input: {
+  publisherId: string;
+  newsletterId: string;
+  sender: string | null;
+}) {
+  await requireNewsletter(input.publisherId, input.newsletterId);
+  return {
+    newsletterId: input.newsletterId,
+    sender: await setDefaultSender({
+      workspaceId: input.newsletterId,
+      sender: input.sender,
+    }),
+  };
 }
 export async function getNewsletterSendingOptions(newsletterId: string) {
   const [publication] = await db()

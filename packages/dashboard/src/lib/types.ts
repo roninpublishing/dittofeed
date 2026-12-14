@@ -165,6 +165,7 @@ export type AppState = {
   adminApiKeys?: AdminApiKeyResource[];
   secretAvailability: SecretAvailabilityResource[];
   defaultEmailProvider: DefaultEmailProviderResource | null;
+  defaultSender: string | null;
   emailProviders: PersistedEmailProvider[];
   integrations: IntegrationResource[];
   sourceControlProvider?: SourceControlProviderEnum;
@@ -214,6 +215,7 @@ export interface AppActions {
   setDefaultEmailProvider: (
     defaultEmailProvider: DefaultEmailProviderResource,
   ) => void;
+  setDefaultSender: (defaultSender: string | null) => void;
   setViewDraft: (viewDraft: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   upsertAdminApiKey: (apiKey: AdminApiKeyResource) => void;

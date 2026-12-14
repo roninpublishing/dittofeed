@@ -1,5 +1,5 @@
 import { db } from "backend-lib/src/db";
-import { emailProvider } from "backend-lib/src/db/schema";
+import { defaultEmailProvider, emailProvider } from "backend-lib/src/db/schema";
 import { upsertEmailProvider } from "backend-lib/src/messaging/email";
 import { getSecretAvailability } from "backend-lib/src/secrets";
 import { createWorkspace } from "backend-lib/src/workspaces";
@@ -139,4 +139,85 @@ describe("email provider defaults", () => {
       });
     },
   );
+});
+
+describe("default sender", () => {
+  let app: FastifyInstance;
+  let workspaceId: string;
+
+  beforeEach(async () => {
+    const workspace = await createWorkspace({ name: randomUUID() }).then(
+      unwrap,
+    );
+    workspaceId = workspace.id;
+    app = fastify();
+    await app.register(settingsController);
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  const read = async () =>
+    (
+      await app.inject({
+        method: "GET",
+        url: "/default-sender",
+        query: { workspaceId },
+      })
+    ).json<{ sender: string | null }>().sender;
+
+  const save = (sender: string | null) =>
+    app.inject({
+      method: "PUT",
+      url: "/default-sender",
+      payload: { workspaceId, sender },
+    });
+
+  it("saves without any email provider and clears again", async () => {
+    expect(await read()).toBeNull();
+    const saved = await save("  Ronin Weekly <news@ronin.example>  ");
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json<{ sender: string }>().sender).toBe(
+      "Ronin Weekly <news@ronin.example>",
+    );
+    expect(await read()).toBe("Ronin Weekly <news@ronin.example>");
+    expect((await save("")).statusCode).toBe(200);
+    expect(await read()).toBeNull();
+  });
+
+  it.each([
+    "not an address",
+    "Two <a@ronin.example>, <b@ronin.example>",
+    "<a@ronin.example>",
+    "Name <a@ronin.example>\r\nBcc: x@ronin.example",
+    '{{ user.accountManager | default: "hello@company.com"}}',
+  ])("rejects %j and keeps the stored value", async (invalid) => {
+    await save("kept@ronin.example");
+    const response = await save(invalid);
+    expect(response.statusCode).toBe(400);
+    expect(await read()).toBe("kept@ronin.example");
+  });
+
+  it("reads the legacy default From only until a sender is saved", async () => {
+    const provider = await upsertEmailProvider({
+      workspaceId,
+      setDefault: true,
+      config: { type: EmailProviderType.Test },
+    });
+    await db()
+      .update(defaultEmailProvider)
+      .set({ fromAddress: "legacy@ronin.example" })
+      .where(eq(defaultEmailProvider.workspaceId, workspaceId));
+    expect(await read()).toBe("legacy@ronin.example");
+    await save("new@ronin.example");
+    expect(await read()).toBe("new@ronin.example");
+    await save(null);
+    expect(await read()).toBeNull();
+    const row = await db().query.defaultEmailProvider.findFirst({
+      where: eq(defaultEmailProvider.workspaceId, workspaceId),
+    });
+    expect(row?.emailProviderId).toBe(provider.id);
+    expect(row?.fromAddress).toBeNull();
+  });
 });

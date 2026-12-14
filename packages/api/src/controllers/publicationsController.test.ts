@@ -498,6 +498,67 @@ describe("publication management API", () => {
       ).statusCode,
     ).toBe(404);
   });
+  it("saves, reads and clears a newsletter default sender without any email provider", async () => {
+    const apiKey = await key([...API_OPERATION_SCOPES]);
+    const child = await createNewsletter({
+      publisherId,
+      name: "Sender newsletter",
+      slug: "sender-newsletter",
+    });
+    workspaceIds.push(child.workspaceId);
+    const url = "/api/admin/publications/infrastructure/default-sender";
+    const read = async () =>
+      (
+        await app.inject({
+          method: "GET",
+          url: `${url}?workspaceId=${publisherId}&newsletterId=${child.workspaceId}`,
+          headers: headers(apiKey),
+        })
+      ).json<{ data: { sender: string | null } }>().data.sender;
+    const save = (sender: string | null) =>
+      app.inject({
+        method: "PUT",
+        url,
+        headers: headers(apiKey),
+        payload: {
+          workspaceId: publisherId,
+          newsletterId: child.workspaceId,
+          sender,
+        },
+      });
+    expect(await read()).toBeNull();
+    expect((await save("Ronin Weekly <news@ronin.example>")).statusCode).toBe(
+      200,
+    );
+    expect(await read()).toBe("Ronin Weekly <news@ronin.example>");
+    const rejected = await save("not an address");
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.json<{ code: string }>().code).toBe(
+      "invalid_default_sender",
+    );
+    expect(await read()).toBe("Ronin Weekly <news@ronin.example>");
+    expect((await save(null)).statusCode).toBe(200);
+    expect(await read()).toBeNull();
+    const foreign = await createPublisher({
+      name: `foreign-publisher-${randomUUID()}`,
+    });
+    workspaceIds.push(foreign.id);
+    const denied = await app.inject({
+      method: "PUT",
+      url,
+      headers: headers(
+        await key([...API_OPERATION_SCOPES], foreign.id),
+        foreign.id,
+      ),
+      payload: {
+        workspaceId: foreign.id,
+        newsletterId: child.workspaceId,
+        sender: "a@ronin.example",
+      },
+    });
+    expect(denied.statusCode).toBe(404);
+    expect(await read()).toBeNull();
+  });
   it("does not let a child credential become a publisher credential", async () => {
     const child = await createNewsletter({
       publisherId,

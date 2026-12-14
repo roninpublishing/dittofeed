@@ -12,6 +12,7 @@ import {
   text,
 } from "../publications/settingsShared";
 import Link from "./navigation";
+import NewsletterDefaultSender from "./newsletterDefaultSender";
 import SendSelection, { isEspSelection } from "./sendSelection";
 
 export default function NewsletterDefaults({
@@ -102,6 +103,11 @@ export default function NewsletterDefaults({
           Open newsletter
         </Button>
       </Stack>
+      <NewsletterDefaultSender
+        workspaceId={workspaceId}
+        apiBase={apiBase}
+        newsletterId={newsletterId}
+      />
       <Paper
         component="form"
         variant="outlined"

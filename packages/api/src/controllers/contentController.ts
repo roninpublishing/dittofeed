@@ -2,6 +2,7 @@ import { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
 import { db } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
+import { getDefaultSender } from "backend-lib/src/defaultSender";
 import { deleteMessageTemplate } from "backend-lib/src/journeys";
 import { renderLiquid, RenderLiquidOptions } from "backend-lib/src/liquid";
 import logger from "backend-lib/src/logger";
@@ -30,7 +31,6 @@ import {
   BatchMessageUsersRequest,
   BatchMessageUsersResponse,
   ChannelType,
-  DefaultEmailProviderResource,
   DeleteMessageTemplateRequest,
   EmailContentsType,
   EmailProviderType,
@@ -258,14 +258,10 @@ export default async function contentController(fastify: FastifyInstance) {
       const { workspaceId, emailContentsType } = request.body;
       switch (request.body.type) {
         case ChannelType.Email: {
-          const defaultEmailProvider =
-            // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-            (await db().query.defaultEmailProvider.findFirst({
-              where: eq(schema.defaultEmailProvider.workspaceId, workspaceId),
-            })) as DefaultEmailProviderResource | null;
+          const defaultSender = await getDefaultSender(workspaceId);
 
           definition = defaultEmailDefinition({
-            emailProvider: defaultEmailProvider ?? undefined,
+            emailProvider: { fromAddress: defaultSender },
             emailContentsType: emailContentsType ?? EmailContentsType.Code,
           });
           break;

@@ -25,6 +25,7 @@ import { getAdminApiKeys } from "backend-lib/src/adminApiKeys";
 import { getOrCreateWriteKey, getWriteKeys } from "backend-lib/src/auth";
 import { db } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
+import { getDefaultSender } from "backend-lib/src/defaultSender";
 import { getSecretAvailability } from "backend-lib/src/secrets";
 import { subscriptionGroupToResource } from "backend-lib/src/subscriptionGroups";
 import { eq } from "drizzle-orm";
@@ -33,6 +34,7 @@ import {
   EMAIL_PROVIDER_TYPE_TO_SECRET_NAME,
   SecretNames,
 } from "isomorphic-lib/src/constants";
+import { parseDefaultSender } from "isomorphic-lib/src/defaultSender";
 import {
   emailProviderLabel,
   isEmailProviderType,
@@ -40,10 +42,12 @@ import {
 import {
   CompletionStatus,
   DefaultEmailProviderResource,
+  DefaultSenderResource,
   EmailProviderType,
   EmptyResponse,
   EphemeralRequestStatus,
   SmtpSecretKey,
+  UpsertDefaultSenderRequest,
 } from "isomorphic-lib/src/types";
 import {
   GetServerSideProps,
@@ -190,6 +194,7 @@ export const getServerSideProps: GetServerSideProps<PropsWithInitialState> =
       writeKey,
       secretAvailability,
       adminApiKeys,
+      defaultSender,
     ] = await Promise.all([
       getOrCreateEmailProviders({ workspaceId }),
       db().query.defaultEmailProvider.findFirst({
@@ -207,12 +212,14 @@ export const getServerSideProps: GetServerSideProps<PropsWithInitialState> =
         ],
       }),
       getAdminApiKeys({ workspaceId }),
+      getDefaultSender(workspaceId),
     ]);
 
     const serverInitialState: PreloadedState = {
       emailProviders,
       secretAvailability,
       defaultEmailProvider: defaultEmailProviderRecord,
+      defaultSender,
     };
 
     if (writeKey) {
@@ -243,6 +250,7 @@ export const getServerSideProps: GetServerSideProps<PropsWithInitialState> =
   });
 
 const settingsSectionIds = {
+  defaultSender: "default-sender",
   emailChannel: "email-channel",
   webhookChannel: "webhook-channel",
   subscription: "subscriptions",
@@ -255,6 +263,13 @@ const settingsSectionIds = {
 
 function getMenuItems(authMode: string | undefined): MenuItemGroup[] {
   const baseMenuItems: MenuItemGroup[] = [
+    {
+      id: settingsSectionIds.defaultSender,
+      title: "Default Sender",
+      type: "group",
+      children: [],
+      url: `/settings#${settingsSectionIds.defaultSender}`,
+    },
     {
       id: "message-channels",
       title: "Messaging Channels",
@@ -736,22 +751,17 @@ function DefaultEmailConfig() {
     "defaultEmailProvider",
     "setDefaultEmailProvider",
   ]);
-  const [
-    { defaultProvider, defaultFromAddress, defaultProviderRequest },
-    setState,
-  ] = useImmer<{
+  const [{ defaultProvider, defaultProviderRequest }, setState] = useImmer<{
     defaultProvider: string | null;
-    defaultFromAddress: string | null;
     defaultProviderRequest: EphemeralRequestStatus<Error>;
   }>({
     defaultProvider: defaultEmailProvider?.emailProviderId ?? null,
-    defaultFromAddress: defaultEmailProvider?.fromAddress ?? null,
     defaultProviderRequest: {
       type: CompletionStatus.NotStarted,
     },
   });
 
-  const apiHandler = (emailProviderId: string, fromAddress: string) => {
+  const apiHandler = (emailProviderId: string, fromAddress: string | null) => {
     if (workspace.type !== CompletionStatus.Successful) {
       return;
     }
@@ -831,22 +841,6 @@ function DefaultEmailConfig() {
                         : "In order to use email, at least 1 email provider must be configured.",
                   },
                 },
-                {
-                  id: "default-from-address",
-                  type: "text",
-                  fieldProps: {
-                    label: 'Default "From" Address',
-                    sx: { "&&": { mt: 4 } },
-                    value: defaultFromAddress ?? "",
-                    onChange: ({ target: { value } }) => {
-                      setState((state) => {
-                        state.defaultFromAddress = value;
-                      });
-                    },
-                    helperText:
-                      'This will be used to populate "From" address in email templates.',
-                  },
-                },
               ],
             },
           ],
@@ -863,12 +857,126 @@ function DefaultEmailConfig() {
           },
         }}
         onClick={() =>
-          apiHandler(defaultProvider ?? "", defaultFromAddress ?? "")
+          apiHandler(
+            defaultProvider ?? "",
+            defaultEmailProvider?.fromAddress ?? null,
+          )
         }
       >
         Save
       </Button>
     </Fields>
+  );
+}
+
+function DefaultSenderSettings() {
+  const {
+    apiBase,
+    workspace,
+    defaultSender,
+    setDefaultSender,
+    defaultEmailProvider,
+    setDefaultEmailProvider,
+  } = useAppStorePick([
+    "apiBase",
+    "workspace",
+    "defaultSender",
+    "setDefaultSender",
+    "defaultEmailProvider",
+    "setDefaultEmailProvider",
+  ]);
+  const [value, setValue] = useState(defaultSender ?? "");
+  const [request, setRequest] = useState<EphemeralRequestStatus<Error>>({
+    type: CompletionStatus.NotStarted,
+  });
+  const trimmed = value.trim();
+  const invalid = trimmed.length > 0 && parseDefaultSender(trimmed) === null;
+  const saving = request.type === CompletionStatus.InProgress;
+
+  const handleSave = () => {
+    if (workspace.type !== CompletionStatus.Successful || invalid) {
+      return;
+    }
+    apiRequestHandlerFactory({
+      request,
+      setRequest,
+      responseSchema: DefaultSenderResource,
+      onSuccessNotice: "Saved default sender.",
+      onFailureNoticeHandler: () => "API Error: Failed to save default sender.",
+      setResponse: (response) => {
+        setDefaultSender(response.sender);
+        setValue(response.sender ?? "");
+        if (defaultEmailProvider) {
+          setDefaultEmailProvider({
+            ...defaultEmailProvider,
+            fromAddress: null,
+          });
+        }
+      },
+      requestConfig: {
+        method: "PUT",
+        url: `${apiBase}/api/settings/default-sender`,
+        data: {
+          workspaceId: workspace.value.id,
+          sender: trimmed.length > 0 ? trimmed : null,
+        } satisfies UpsertDefaultSenderRequest,
+        headers: {
+          "Content-Type": "application/json",
+        },
+      },
+    })();
+  };
+
+  return (
+    <Stack spacing={3}>
+      <SectionHeader
+        id={settingsSectionIds.defaultSender}
+        title="Default Sender"
+      />
+      <Fields
+        sections={[
+          {
+            id: "default-sender-section",
+            fieldGroups: [
+              {
+                id: "default-sender-fields",
+                name: "Default Sender",
+                fields: [
+                  {
+                    id: "default-sender",
+                    type: "text",
+                    fieldProps: {
+                      label: "From",
+                      placeholder: "Name <address@example.com>",
+                      value,
+                      error: invalid,
+                      onChange: ({ target }) => setValue(target.value),
+                      helperText: invalid
+                        ? "Use Name <address> or an email address."
+                        : "Prefills From in new emails.",
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ]}
+      >
+        <Button
+          variant="contained"
+          disabled={invalid || saving}
+          sx={{
+            alignSelf: {
+              xs: "start",
+              sm: "end",
+            },
+          }}
+          onClick={handleSave}
+        >
+          Save
+        </Button>
+      </Fields>
+    </Stack>
   );
 }
 
@@ -1420,6 +1528,7 @@ function SettingsContents() {
   }
   return (
     <>
+      <DefaultSenderSettings />
       <MessageChannelsConfig />
       <AuthenticationSettings />
       <SubscriptionManagementSettings />

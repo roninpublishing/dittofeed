@@ -40,12 +40,12 @@ import {
 import { db, insert, PostgresError, queryResult } from "./db";
 import {
   broadcast as dbBroadcast,
-  defaultEmailProvider as dbDefaultEmailProvider,
   journey as dbJourney,
   messageTemplate as dbMessageTemplate,
   segment as dbSegment,
   subscriptionGroup as dbSubscriptionGroup,
 } from "./db/schema";
+import { getDefaultSender } from "./defaultSender";
 import { confirmJourneyEmailSelections, toJourneyResource } from "./journeys";
 import logger from "./logger";
 import { enrichMessageTemplate } from "./messaging";
@@ -189,13 +189,10 @@ export async function upsertBroadcast({
   if (mDefinition) {
     messageTemplateDefinition = mDefinition;
   } else {
-    const defaultEmailProvider =
-      await db().query.defaultEmailProvider.findFirst({
-        where: eq(dbDefaultEmailProvider.workspaceId, workspaceId),
-      });
+    const defaultSender = await getDefaultSender(workspaceId);
     messageTemplateDefinition = defaultEmailDefinition({
       emailContentsType: EmailContentsType.LowCode,
-      emailProvider: defaultEmailProvider ?? undefined,
+      emailProvider: { fromAddress: defaultSender },
     });
   }
   logger().info(

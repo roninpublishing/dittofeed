@@ -1,9 +1,9 @@
 import { db, insert } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
+import { getDefaultSender } from "backend-lib/src/defaultSender";
 import { enrichMessageTemplate } from "backend-lib/src/messaging";
 import {
   CompletionStatus,
-  DefaultEmailProviderResource,
   EmailContentsType,
   EmailTemplateResource,
   MessageTemplate,
@@ -16,13 +16,10 @@ import { DEFAULT_WEBHOOK_DEFINITION } from "isomorphic-lib/src/webhook";
 
 import { AppState } from "./types";
 
-export async function getDefaultEmailProviderState(
+export async function getDefaultSenderState(
   workspaceId: string,
-): Promise<Pick<AppState, "defaultEmailProvider">> {
-  const defaultEmailProvider = await db().query.defaultEmailProvider.findFirst({
-    where: eq(schema.defaultEmailProvider.workspaceId, workspaceId),
-  });
-  return { defaultEmailProvider: defaultEmailProvider ?? null };
+): Promise<Pick<AppState, "defaultSender">> {
+  return { defaultSender: await getDefaultSender(workspaceId) };
 }
 
 export async function serveEmailTemplate({
@@ -36,21 +33,18 @@ export async function serveEmailTemplate({
   emailContentsType: EmailContentsType;
   defaultName?: string;
 }): Promise<Pick<AppState, "messages" | "userProperties">> {
-  const [emailTemplate, userProperties, defaultEmailProvider] =
-    await Promise.all([
-      db().query.messageTemplate.findFirst({
-        where: and(
-          eq(schema.messageTemplate.id, messageTemplateId),
-          eq(schema.messageTemplate.workspaceId, workspaceId),
-        ),
-      }),
-      db().query.userProperty.findMany({
-        where: eq(schema.userProperty.workspaceId, workspaceId),
-      }),
-      db().query.defaultEmailProvider.findFirst({
-        where: eq(schema.defaultEmailProvider.workspaceId, workspaceId),
-      }),
-    ]);
+  const [emailTemplate, userProperties, defaultSender] = await Promise.all([
+    db().query.messageTemplate.findFirst({
+      where: and(
+        eq(schema.messageTemplate.id, messageTemplateId),
+        eq(schema.messageTemplate.workspaceId, workspaceId),
+      ),
+    }),
+    db().query.userProperty.findMany({
+      where: eq(schema.userProperty.workspaceId, workspaceId),
+    }),
+    getDefaultSender(workspaceId),
+  ]);
 
   let emailTemplateWithDefault: MessageTemplate;
   if (!emailTemplate) {
@@ -67,10 +61,7 @@ export async function serveEmailTemplate({
         id: messageTemplateId,
         definition: defaultEmailDefinition({
           emailContentsType,
-          // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-          emailProvider: defaultEmailProvider as
-            | DefaultEmailProviderResource
-            | undefined,
+          emailProvider: { fromAddress: defaultSender },
         }) satisfies EmailTemplateResource,
       },
     }).then(unwrap);

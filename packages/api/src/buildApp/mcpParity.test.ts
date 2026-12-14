@@ -143,6 +143,31 @@ describe("mandatory registered application/MCP parity", () => {
     }
   }, 120_000);
 
+  it("exposes the default sender as typed MCP operations", async () => {
+    const { app, settings, document } = await application("single-tenant");
+    try {
+      const tools = [...bridge.createOperations(document, API_OPERATION_SCOPES).values()];
+      const find = (method: string, path: string) => tools.find((tool) => tool.method === method && tool.path === path);
+      const read = find("GET", "/api/admin/settings/default-sender");
+      const write = find("PUT", "/api/admin/settings/default-sender");
+      const newsletterWrite = find("PUT", "/api/admin/publications/infrastructure/default-sender");
+      expect(read).toBeDefined();
+      expect(write).toBeDefined();
+      expect(newsletterWrite).toBeDefined();
+      const validate = write!.validate as ((args: unknown) => boolean) & { errors?: unknown };
+      expect(validate({ body: { sender: "Ronin <news@ronin.example>" } }), JSON.stringify(validate.errors)).toBe(true);
+      expect(validate({ body: { sender: null } })).toBe(true);
+      expect(validate({ body: { sender: 5 } })).toBe(false);
+      const validateNewsletter = newsletterWrite!.validate as ((args: unknown) => boolean) & { errors?: unknown };
+      const newsletterId = "6d38dd4e-781f-4ca0-8ee4-cf671721656b";
+      expect(validateNewsletter({ body: { newsletterId, sender: null } }), JSON.stringify(validateNewsletter.errors)).toBe(true);
+      expect(validateNewsletter({ body: { sender: null } })).toBe(false);
+    } finally {
+      await app.close();
+      settings.mockRestore();
+    }
+  }, 120_000);
+
   it("fails new browser-only, hidden, untyped and schema-truncated business controls", async () => {
     const app = fastify();
     const routes: RegisteredApplicationRoute[] = [];

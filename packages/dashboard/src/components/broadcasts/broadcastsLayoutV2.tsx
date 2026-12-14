@@ -367,13 +367,13 @@ export default function BroadcastLayout({
         <Stack
           direction="row"
           justifyContent="space-between"
-          sx={{ width: "100%", gap: 1 }}
+          alignItems="center"
+          sx={{ width: "100%", columnGap: 2, rowGap: 1, flexWrap: "wrap" }}
         >
           <Stack
             direction="row"
-            spacing={2}
             alignItems="center"
-            sx={{ flex: 1, minWidth: 0, overflow: "hidden" }}
+            sx={{ display: "contents" }}
           >
             {useMobileStepper ? (
               <Stack
@@ -497,7 +497,7 @@ export default function BroadcastLayout({
                     display: "inline-flex",
                     alignItems: "center",
                     minWidth: 0,
-                    flex: 1,
+                    flex: "1 1 160px",
                   }}
                 >
                   <EditableTitle
@@ -527,7 +527,7 @@ export default function BroadcastLayout({
             direction="row"
             spacing={1}
             alignItems="center"
-            sx={{ flexShrink: 0 }}
+            sx={{ flexShrink: 0, ml: "auto" }}
           >
             <StatusButton broadcastId={state.id} />
             {!state.configuration?.hideDrawer && (

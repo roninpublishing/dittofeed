@@ -60,7 +60,7 @@ function EmailControls({
   const { data: messageTemplate } = useMessageTemplateQuery(
     broadcast?.messageTemplateId,
   );
-  const { defaultEmailProvider } = useAppStorePick(["defaultEmailProvider"]);
+  const { defaultSender } = useAppStorePick(["defaultSender"]);
   const updateMessageTemplateMutation = useMessageTemplateUpdateMutation();
   const [pendingMode, setPendingMode] = useState<EmailContentsType | null>(
     null,
@@ -85,8 +85,8 @@ function EmailControls({
         definition: defaultEmailDefinition({
           emailContentsType: newValue,
           lowCodeEmailDefaultType,
-          emailProvider: defaultEmailProvider?.fromAddress
-            ? { fromAddress: defaultEmailProvider.fromAddress }
+          emailProvider: defaultSender
+            ? { fromAddress: defaultSender }
             : undefined,
         }),
       });
@@ -199,9 +199,9 @@ function BroadcastMessageTemplateEditor({
   allowedEmailContentsTypes?: EmailContentsType[];
   lowCodeEmailDefaultType?: LowCodeEmailDefaultType;
 }) {
-  const { workspace, defaultEmailProvider } = useAppStorePick([
+  const { workspace, defaultSender } = useAppStorePick([
     "workspace",
-    "defaultEmailProvider",
+    "defaultSender",
   ]);
   const broadcastMutation = useBroadcastMutation(broadcastId);
   const { data: broadcast } = useBroadcastQuery(broadcastId);
@@ -288,7 +288,7 @@ function BroadcastMessageTemplateEditor({
       messageType,
       emailContentsType,
       lowCodeEmailDefaultType,
-      defaultEmailProvider?.fromAddress,
+      defaultSender,
     );
 
     updateMessageTemplateMutation.mutate(

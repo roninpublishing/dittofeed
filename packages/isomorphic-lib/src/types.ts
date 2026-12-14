@@ -2040,6 +2040,25 @@ export type UpsertDefaultEmailProviderRequest = Static<
   typeof UpsertDefaultEmailProviderRequest
 >;
 
+export const GetDefaultSenderRequest = Type.Object({
+  workspaceId: Type.String(),
+});
+
+export type GetDefaultSenderRequest = Static<typeof GetDefaultSenderRequest>;
+
+export const DefaultSenderResource = Type.Object({
+  workspaceId: Type.String(),
+  sender: Nullable(Type.String()),
+});
+
+export type DefaultSenderResource = Static<typeof DefaultSenderResource>;
+
+export const UpsertDefaultSenderRequest = DefaultSenderResource;
+
+export type UpsertDefaultSenderRequest = Static<
+  typeof UpsertDefaultSenderRequest
+>;
+
 export const JourneyResourceStatusEnum = {
   NotStarted: "NotStarted",
   Running: "Running",
@@ -4843,6 +4862,7 @@ export const FeatureNamesEnum = {
   DisplayJourneyPercentages: "DisplayJourneyPercentages",
   WhiteLabel: "WhiteLabel",
   ComputePropertiesGlobal: "ComputePropertiesGlobal",
+  DefaultSender: "DefaultSender",
 } as const;
 
 export const FeatureName = Type.KeyOf(Type.Const(FeatureNamesEnum));
@@ -4881,10 +4901,20 @@ export type DisplayJourneyPercentagesFeatureConfig = Static<
   typeof DisplayJourneyPercentagesFeatureConfig
 >;
 
+export const DefaultSenderFeatureConfig = Type.Object({
+  type: Type.Literal(FeatureNamesEnum.DefaultSender),
+  sender: Type.String(),
+});
+
+export type DefaultSenderFeatureConfig = Static<
+  typeof DefaultSenderFeatureConfig
+>;
+
 export const FeatureConfig = Type.Union([
   WhiteLabelFeatureConfig,
   ComputePropertiesGlobalFeatureConfig,
   DisplayJourneyPercentagesFeatureConfig,
+  DefaultSenderFeatureConfig,
 ]);
 
 export type FeatureConfig = Static<typeof FeatureConfig>;
@@ -4899,6 +4929,7 @@ export const FeatureConfigByType = {
   [FeatureNamesEnum.WhiteLabel]: WhiteLabelFeatureConfig,
   [FeatureNamesEnum.DisplayJourneyPercentages]:
     DisplayJourneyPercentagesFeatureConfig,
+  [FeatureNamesEnum.DefaultSender]: DefaultSenderFeatureConfig,
 } as const;
 
 export const ManualSegmentUploadCsvHeaders = Type.Object({

@@ -11,6 +11,7 @@ import {
   rows,
   text,
 } from "../publications/settingsShared";
+import { HeldMailboxSettings } from "./heldMailboxes";
 import Link from "./navigation";
 import SendSelection, { isEspSelection } from "./sendSelection";
 
@@ -150,6 +151,11 @@ export default function NewsletterDefaults({
           </Button>
         </Stack>
       </Paper>
+      <HeldMailboxSettings
+        workspaceId={workspaceId}
+        apiBase={apiBase}
+        newsletterId={newsletterId}
+      />
     </Stack>
   );
 }

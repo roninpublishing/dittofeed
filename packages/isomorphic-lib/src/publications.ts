@@ -249,3 +249,31 @@ export const PublisherSuppressionSearchRequest = Type.Object({
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, default: 25 })),
   offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000000, default: 0 })),
 }, { additionalProperties: false });
+
+// held mailboxes
+export const HELD_MAILBOX_MIN_HOURS = 1;
+export const HELD_MAILBOX_MAX_HOURS = 720;
+export const HELD_MAILBOX_DEFAULT_HOURS = 24;
+export const HeldMailboxMode = Type.Union([Type.Literal("off"), Type.Literal("suppress"), Type.Literal("release")]);
+export type HeldMailboxMode = Static<typeof HeldMailboxMode>;
+const HeldMailboxHours = Type.Integer({ minimum: HELD_MAILBOX_MIN_HOURS, maximum: HELD_MAILBOX_MAX_HOURS });
+export const HeldMailboxQuery = Type.Object({
+  workspaceId: Id,
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, default: 25 })),
+  offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000000, default: 0 })),
+}, { additionalProperties: false });
+export const HeldMailboxActionRequest = Type.Object({ workspaceId: Id, receiptId: Id }, { additionalProperties: false });
+export const HeldMailboxSettingsRequest = Type.Object({
+  workspaceId: Id, newsletterId: Type.Optional(Id),
+  mode: Type.Union([HeldMailboxMode, Type.Null()]),
+  afterHours: Type.Union([HeldMailboxHours, Type.Null()]),
+}, { additionalProperties: false });
+
+// publisher history
+export const PublisherHistoryQuery = Type.Object({
+  workspaceId: Id,
+  newsletterId: Type.Optional(Id),
+  action: Type.Optional(Type.String({ pattern: "^[a-z][a-z0-9_.]{0,63}$" })),
+  before: Type.Optional(Type.String({ pattern: "^[0-9T:.Z-]{20,30}\\|[0-9a-fA-F-]{36}$" })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, default: 25 })),
+}, { additionalProperties: false });

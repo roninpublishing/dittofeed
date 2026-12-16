@@ -12,6 +12,8 @@ const encrypted = () => jsonb().$type<NewsletterCiphertext>();
 export const publisher = pgTable("Publisher", {
   workspaceId: uuid().primaryKey().references(() => workspace.id, { onDelete: "cascade" }),
   createdAt: createdAt(),
+  heldMailboxMode: text().$type<"off" | "suppress" | "release">().default("off").notNull(),
+  heldMailboxAfterHours: integer().default(24).notNull(),
 });
 
 export const newsletter = pgTable("Newsletter", {
@@ -22,6 +24,8 @@ export const newsletter = pgTable("Newsletter", {
   status: text().$type<"draft" | "active" | "paused">().default("draft").notNull(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
+  heldMailboxMode: text().$type<"off" | "suppress" | "release">(),
+  heldMailboxAfterHours: integer(),
 }, (t) => [unique().on(t.publisherId, t.slug), unique().on(t.publisherId, t.workspaceId)]);
 
 export type TrackingDnsRecord = { type: "CNAME" | "TXT"; name: string; value: string };
@@ -205,7 +209,25 @@ export const newsletterWebhookReceipt = pgTable("NewsletterWebhookReceipt", {
   attempts: integer().default(0).notNull(),
   negative: boolean().default(false).notNull(),
   nextAttemptAt: createdAt(),
-}, (t) => [unique().on(t.connectionId, t.eventId), index().on(t.nextAttemptAt), index().on(t.connectionId, t.mailboxHash)]);
+  failedAt: timestamp({ withTimezone: true, mode: "date" }),
+  lastErrorCode: text(),
+  resolvedAt: timestamp({ withTimezone: true, mode: "date" }),
+  resolution: text().$type<"released" | "suppressed" | "auto_released" | "auto_suppressed">(),
+  resolvedBy: text(),
+}, (t) => [unique().on(t.connectionId, t.eventId), index().on(t.nextAttemptAt), index().on(t.connectionId, t.mailboxHash), index("NewsletterWebhookReceipt_held_idx").on(t.connectionId, t.receivedAt).where(sql`${t.negative} and ${t.processedAt} is null and ${t.resolvedAt} is null`)]);
+
+export const publisherAuditEvent = pgTable("PublisherAuditEvent", {
+  id: uuid().primaryKey().defaultRandom(),
+  publisherId: uuid().notNull().references(() => publisher.workspaceId, { onDelete: "cascade" }),
+  newsletterId: uuid().references(() => newsletter.workspaceId, { onDelete: "set null" }),
+  actor: text().notNull(),
+  action: text().notNull(),
+  targetType: text().notNull(),
+  targetId: text(),
+  previous: jsonb().$type<Record<string, unknown>>(),
+  next: jsonb().$type<Record<string, unknown>>(),
+  createdAt: createdAt(),
+}, (t) => [index("PublisherAuditEvent_publisherId_createdAt_idx").on(t.publisherId, t.createdAt.desc())]);
 
 export const publicationAutomation = pgTable("PublicationAutomation", {
   id: uuid().primaryKey().defaultRandom(),

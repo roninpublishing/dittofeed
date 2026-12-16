@@ -162,6 +162,20 @@
       "when": 1795651400000,
       "tag": "0022_receipt_negative_flag",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795651500000,
+      "tag": "0023_held_mailboxes",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795651600000,
+      "tag": "0024_publisher_audit",
+      "breakpoints": true
     }
   ]
 }

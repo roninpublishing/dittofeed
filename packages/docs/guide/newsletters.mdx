@@ -98,6 +98,9 @@ Read-only keys can inspect registry/reporting and search contacts. Management-ke
 | `POST /infrastructure/accounts/settings/plan`, `PUT /infrastructure/accounts/settings` | Plan provider setting changes (old to new, `planHash`) and apply a confirmed plan (`confirm:true`, `planHash`, `409 plan_stale`). Apply needs all four grants, provider writes on and an Admin or permitted Workspace Manager; audited before the call and after the result. |
 | `PUT /infrastructure/accounts/provider-writes` | Switch provider writes on or off for one account (`confirm:true`). All four grants; Admin or permitted Workspace Manager; audited. |
 | `POST /infrastructure/accounts/webhook-mode/plan`, `PUT /infrastructure/accounts/webhook-mode` | Plan and set `manual` or `automatic` webhook management; automatic also switches provider writes on in the same transaction. All four grants for the change; audited. |
+| `GET /infrastructure/dns/connections`, `POST /infrastructure/dns/connections`, `PUT /infrastructure/dns/connections`, `POST /infrastructure/dns/connections/test`, `POST /infrastructure/dns/connections/disconnect` | List, connect with an API token, rename, switch account or replace the token of, test, and disconnect (`confirm:true`) Cloudflare connections; see DNS publishing with Cloudflare. The list takes the read grant; changes need all four grants and an Admin or permitted Workspace Manager; the test takes the read grant. Credentials are never returned (last 4 characters only). |
+| `POST /infrastructure/dns/oauth/start`, `GET /api/public/dns/cloudflare/oauth/callback` | Start Connect with Cloudflare (returns the authorization URL) and the public redirect that completes it. Only available when the server has a Cloudflare OAuth client. |
+| `POST /infrastructure/dns/plan`, `PUT /infrastructure/dns`, `GET /infrastructure/dns/records` | Plan DNS publishing for a domain, a tracking domain or an ESP account domain (read grant, nothing written), apply a confirmed plan (`confirm:true`, `planHash`, `409 plan_stale`, all four grants, Admin or permitted Workspace Manager; audited before and after), and list the records this integration created. |
 | `GET /infrastructure/publisher-settings`, `PUT /infrastructure/publisher-settings` | Read, or as an Admin change, whether Workspace Managers may change provider settings (`managerProviderWrites`, default on). |
 | `GET /sending-options` | Supported send-time choices and whether the newsletter has any routing (`routed`). |
 | `POST /infrastructure/ip-reassignment` | Explicit, separately gated provider assignment with `confirm:true`; never an automatic purchase. |
@@ -326,6 +329,46 @@ Switching to manual needs no provider call. Reconciliation stops, provider webho
 ### One receiver per Telnyx account
 
 A Telnyx account must deliver each domain's events to one receiver. When inspection finds a domain subscribed to both the older standalone receiver (`/api/public/webhooks/telnyx`) and this connection's route, the account page and the fleet list show the warning `duplicate_telnyx_receiver`; it does not block routing. Keep the per-connection route and remove the other subscription in Telnyx.
+
+## DNS publishing with Cloudflare
+
+Dittofeed can publish the DNS records a domain needs into a Cloudflare zone you connect. Cloudflare is the only DNS provider today; the provider is a small interface (verify credentials, list accounts, find a zone, list, create and update records), so another one is one more implementation. Publishing is always a plan you confirm, never automatic.
+
+### Connections
+
+A workspace can hold several connections (several Cloudflare logins or accounts). Each has a name, a method, an account id and name, the last 4 characters of its credential, when it was connected and by whom. Credentials are stored encrypted with the newsletter secret key, never returned by any API, never logged and never written to the change history.
+
+- **API token.** Create a Cloudflare API token with Account: Read, Zone: Read and DNS: Edit on the zones to publish into, and add it under DNS connections on the Domains page (or `POST /infrastructure/dns/connections`). The token is checked against Cloudflare before it is saved. One visible account is selected automatically; when the token sees several, pick one with `PUT /infrastructure/dns/connections` (until then zone lookup spans every visible account).
+- **Connect with Cloudflare.** Authorization code with PKCE. The access token is refreshed in place shortly before it expires. A refresh Cloudflare rejects marks the connection as needing a reconnect (run Connect again from the connection); a refresh that fails only because Cloudflare is unreachable leaves it active. The callback is a public redirect authenticated by a single-use state, the PKCE verifier and, for browser sessions, the browser that started the flow. A key can start a flow too (the returned URL is opened in a browser); that flow is not bound to a browser.
+
+Connect with Cloudflare is offered only when the server has an OAuth client. Server configuration (all optional; secret ones are not logged):
+
+| Key | Meaning |
+| --- | --- |
+| `CLOUDFLARE_OAUTH_CLIENT_ID` | Enables Connect with Cloudflare. |
+| `CLOUDFLARE_OAUTH_CLIENT_SECRET` | Secret of a confidential client; omit for a public client. |
+| `CLOUDFLARE_OAUTH_AUTHORIZE_URL`, `CLOUDFLARE_OAUTH_TOKEN_URL` | Endpoint overrides (https), default to the Cloudflare dashboard OAuth endpoints. |
+| `CLOUDFLARE_OAUTH_SCOPES` | Space separated scopes, default `account-settings.read zone.read dns.read dns.write offline_access`. |
+
+Register `<dashboard origin>/api/public/dns/cloudflare/oauth/callback` as the redirect URI of the client.
+
+Connecting, changing and disconnecting need an Admin, or a Workspace Manager while manager provider changes are permitted (the same permission as provider settings). API keys need all four grants, and a key without an owner can only read.
+
+### Plan and confirm
+
+`POST /infrastructure/dns/plan` takes a target: a domain (every record the workspace needs for that sending domain), one tracking domain (`newsletterId`) or one ESP account domain (`accountId`). It collects the records from the stored tracking domain records, the stored SendGrid domain authentication records (run Check account first, the plan shows the stored data) and the Telnyx domain records read live from Telnyx. It looks the covering zone up in every connection. When more than one connection covers it the plan returns `choose_connection` with the candidates and writes nothing until you pass `connectionId`; with none it returns `no_zone` (the Domains page keeps the copy-records view), with no connections `no_connections`, with nothing to publish `no_records`. For a ready plan every record is `create`, `update`, `unchanged` or `blocked` with a reason, plus a `planHash`.
+
+`PUT /infrastructure/dns` with `confirm:true` and the hash applies it. A hash that no longer matches (the zone or the inputs changed) is `409 plan_stale`. Each applied plan writes a change history row (`dns.publish`) with the record names, types and old and new values before the first write, and a result row (`dns.publish_result`, applied or failed with the count written) after. A failure part way keeps what was written; plan again and apply, the second plan only contains what is left.
+
+### What is written, and what never is
+
+- **CNAME**: updated in place or created, always DNS-only (not proxied). A different record type at that name (A, AAAA, MX, TXT) blocks the record (`type_conflict`); nothing is deleted or replaced.
+- **TXT** (ownership, certificate validation, DKIM): added when that value is missing. Several TXT records at one name are normal and left alone. A DKIM selector that already holds another `v=DKIM1` value is blocked (`dkim_value_differs`) instead of adding a second key at the same name.
+- **SPF**: never a second `v=spf1` record. When one exists, the needed `include:` mechanisms are inserted before its `all` term (or before `redirect=`, or at the end) and everything else is kept byte for byte, including quotes. When none exists, one is created. Several existing SPF records block the change (`multiple_spf_records`). The merged record is also blocked when it exceeds 10 DNS lookups (`spf_lookup_limit`, nested includes are resolved with ordinary DNS TXT queries; an include that cannot be read is counted as one lookup and the plan warns `spf_lookup_count_incomplete`) or 255 characters (`spf_too_long`).
+- **DMARC and MX**: never written. They are listed as blocked (`never_written`) with what the zone holds today. Change them in Cloudflare.
+- **Everything else**: no record is ever deleted. Records outside the covering zone are blocked (`outside_zone`).
+
+Each record this integration created is registered (connection, zone, provider record id, type, name, content, who and when) and listed by `GET /infrastructure/dns/records`; updates are recorded in the change history only.
 
 ## Admission, queuing and uncertainty
 

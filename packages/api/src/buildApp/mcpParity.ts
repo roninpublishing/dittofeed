@@ -34,6 +34,7 @@ const PROTOCOL_OPERATIONS: Readonly<Record<string, string>> = {
   "POST /api/public/auth/google/start": "Interactive Google invitation consent with browser-bound state, nonce and PKCE.",
   "POST /api/public/auth/google/invitation": "Invitation-token preview used before authentication/consent; account invitation administration has machine equivalents.",
   "GET /api/public/auth/google/callback": "Google-signed identity callback bound to one browser consent flow.",
+  "GET /api/public/dns/cloudflare/oauth/callback": "Cloudflare OAuth redirect bound to a single-use state, PKCE verifier and the browser that started it; machine callers start the flow and open the returned URL.",
   "POST /api/public/single-tenant/login": "Browser password authentication and cookie issuance; not machine impersonation.",
   "GET /api/public/single-tenant/signout": "Browser authentication-cookie removal; machine logout revokes the actual invoking key.",
   "PUT /api/public/subscription-management/user-subscriptions": "Recipient subscription protocol authenticated by a signed subscriber hash.",

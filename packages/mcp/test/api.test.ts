@@ -11,6 +11,13 @@ type ToolReply = { isError: boolean; content: { type: "text"; text: string }[] }
 import { API_OPERATION_SCOPES, requiredApiScopes } from "isomorphic-lib/src/apiOperations";
 import {
   ConfigureEspAccountRequest,
+  DnsApplyRequest,
+  DnsConnectionDisconnectRequest,
+  DnsConnectionRequest,
+  DnsConnectionTestRequest,
+  DnsConnectionUpdateRequest,
+  DnsOauthStartRequest,
+  DnsPlanRequest,
   ProviderSettingsApplyRequest,
   ProviderSettingsPlanRequest,
   ProviderWritesRequest,
@@ -683,4 +690,70 @@ test("provider settings tools plan with the read grant, change with every grant 
   const partial = new ApiBridge({ ...config, scopes: ["read", "write", "sensitive"] }, async () => { throw new Error("must not issue a request"); });
   await assert.rejects(partial.invoke(find("PUT", "/accounts/provider-writes"), { body: { accountId, enabled: true, confirm: true } }), /not granted/);
   assert.equal(calls.length, 8);
+});
+
+const dnsBase = `${fleetBase}/dns`;
+const dnsDocument: ApiDocument = { paths: {
+  [`${dnsBase}/connections`]: {
+    get: { parameters: queryParameters("workspaceId") },
+    post: settingsBody(DnsConnectionRequest),
+    put: settingsBody(DnsConnectionUpdateRequest),
+  },
+  [`${dnsBase}/connections/test`]: { post: settingsBody(DnsConnectionTestRequest) },
+  [`${dnsBase}/connections/disconnect`]: { post: settingsBody(DnsConnectionDisconnectRequest) },
+  [`${dnsBase}/oauth/start`]: { post: settingsBody(DnsOauthStartRequest) },
+  [`${dnsBase}/plan`]: { post: settingsBody(DnsPlanRequest) },
+  [dnsBase]: { put: settingsBody(DnsApplyRequest) },
+  [`${dnsBase}/records`]: { get: { parameters: queryParameters("workspaceId") } },
+} };
+
+test("dns tools plan with the read grant and connect, publish and disconnect only with every grant", async () => {
+  const listed = (scopes: BridgeConfig["scopes"]) =>
+    [...createOperations(dnsDocument, scopes).values()].map((item) => `${item.method} ${item.path.slice(dnsBase.length)}`).sort();
+  assert.deepEqual(listed(["read"]), ["GET /connections", "GET /records", "POST /connections/test", "POST /plan"]);
+  for (const scopes of [["write"], ["read", "write", "sensitive"], ["write", "destructive", "sensitive"]] as BridgeConfig["scopes"][]) {
+    const changing = listed(scopes).filter((name) => ["PUT ", "POST /connections", "POST /oauth", "PUT"].some((prefix) => name.startsWith(prefix)) && !name.endsWith("/test") && !name.endsWith("/plan"));
+    assert.deepEqual(changing, [], `${scopes.join(",")} must not discover the changing routes`);
+  }
+  const full = [...API_OPERATION_SCOPES] as BridgeConfig["scopes"];
+  assert.deepEqual(listed(full).filter((name) => !listed(["read"]).includes(name)), [
+    "POST /connections", "POST /connections/disconnect", "POST /oauth/start", "PUT ", "PUT /connections",
+  ]);
+  const calls: { method: string; search: string; body: unknown }[] = [];
+  const bridge = new ApiBridge({ ...config, scopes: full }, async (input, init) => {
+    calls.push({ method: init!.method!, search: new URL(String(input)).search, body: init!.body ? JSON.parse(String(init!.body)) : undefined });
+    return new Response('{"data":{}}', { headers: { "content-type": "application/json" } });
+  });
+  const find = (method: string, suffix: string) => {
+    const value = [...createOperations(dnsDocument, full).values()].find((item) => item.method === method && item.path === `${dnsBase}${suffix}`);
+    assert.ok(value);
+    return value;
+  };
+  const connectionId = "0f6a4a5e-0b7e-4b8e-9a43-1b1f2c5a7d10";
+  const planHash = "a".repeat(64);
+  const target = { source: "domain", domain: "news.example.com" };
+  const token = "cf_token_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1";
+  assert.equal((await bridge.invoke(find("GET", "/connections"), {})).status, 200);
+  assert.equal((await bridge.invoke(find("POST", "/connections"), { body: { name: "Main", token } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", "/connections"), { body: { connectionId, name: "Primary" } })).status, 200);
+  assert.equal((await bridge.invoke(find("POST", "/connections/test"), { body: { connectionId } })).status, 200);
+  assert.equal((await bridge.invoke(find("POST", "/oauth/start"), { body: { name: "Cloud" } })).status, 200);
+  assert.equal((await bridge.invoke(find("POST", "/plan"), { body: { target } })).status, 200);
+  assert.equal((await bridge.invoke(find("PUT", ""), { body: { target, connectionId, confirm: true, planHash } })).status, 200);
+  assert.equal((await bridge.invoke(find("POST", "/connections/disconnect"), { body: { connectionId, confirm: true } })).status, 200);
+  assert.equal((await bridge.invoke(find("GET", "/records"), {})).status, 200);
+  assert.equal(new URLSearchParams(calls[0]!.search).get("workspaceId"), workspaceId);
+  assert.deepEqual(calls[1]!.body, { name: "Main", token, workspaceId });
+  assert.deepEqual(calls[5]!.body, { target, workspaceId });
+  assert.deepEqual(calls[6]!.body, { target, connectionId, confirm: true, planHash, workspaceId });
+  await assert.rejects(bridge.invoke(find("PUT", ""), { body: { target, planHash } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", ""), { body: { target, confirm: false, planHash } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("PUT", ""), { body: { target, confirm: true, planHash: "short" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("POST", "/plan"), { body: { target: { source: "zone", domain: "news.example.com" } } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("POST", "/connections/disconnect"), { body: { connectionId } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("POST", "/connections"), { body: { name: "Main", token: "short" } }), /Invalid tool arguments/);
+  await assert.rejects(bridge.invoke(find("POST", "/plan"), { body: { target, workspaceId: "other" } }), /Invalid tool arguments|configured workspace/);
+  const partial = new ApiBridge({ ...config, scopes: ["read", "write", "sensitive"] }, async () => { throw new Error("must not issue a request"); });
+  await assert.rejects(partial.invoke(find("PUT", ""), { body: { target, confirm: true, planHash } }), /not granted/);
+  assert.equal(calls.length, 9);
 });

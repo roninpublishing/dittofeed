@@ -308,6 +308,53 @@ export const PublisherSettingsRequest = Type.Object({
   managerProviderWrites: Type.Boolean(),
   confirm: Type.Literal(true),
 }, { additionalProperties: false });
+// DNS publishing
+export const DNS_CONNECTION_NAME = { minLength: 1, maxLength: 64 } as const;
+const DnsConnectionName = Type.String({ ...DNS_CONNECTION_NAME, pattern: "^\\S(?:.*\\S)?$" });
+const DnsAccountId = Type.String({ pattern: "^[a-f0-9]{32}$" });
+export const DnsTarget = Type.Object({
+  source: Type.Union([Type.Literal("domain"), Type.Literal("tracking"), Type.Literal("esp_account")]),
+  domain: Type.String({ minLength: 3, maxLength: 253 }),
+  newsletterId: Type.Optional(Id),
+  accountId: Type.Optional(Id),
+}, { additionalProperties: false });
+export const DnsConnectionsQuery = PublisherQuery;
+export const DnsConnectionRequest = Type.Object({
+  workspaceId: Id,
+  name: DnsConnectionName,
+  token: Type.String({ minLength: 20, maxLength: 512 }),
+  accountId: Type.Optional(DnsAccountId),
+}, { additionalProperties: false });
+export const DnsConnectionUpdateRequest = Type.Object({
+  workspaceId: Id,
+  connectionId: Id,
+  name: Type.Optional(DnsConnectionName),
+  accountId: Type.Optional(DnsAccountId),
+  token: Type.Optional(Type.String({ minLength: 20, maxLength: 512 })),
+}, { additionalProperties: false });
+export const DnsConnectionTestRequest = Type.Object({ workspaceId: Id, connectionId: Id }, { additionalProperties: false });
+export const DnsConnectionDisconnectRequest = Type.Object({ workspaceId: Id, connectionId: Id, confirm: Type.Literal(true) }, { additionalProperties: false });
+export const DnsOauthStartRequest = Type.Object({
+  workspaceId: Id,
+  name: Type.Optional(DnsConnectionName),
+  connectionId: Type.Optional(Id),
+  returnTo: Type.Optional(Type.String({ maxLength: 512 })),
+}, { additionalProperties: false });
+export const DnsPlanRequest = Type.Object({ workspaceId: Id, target: DnsTarget, connectionId: Type.Optional(Id) }, { additionalProperties: false });
+export const DnsApplyRequest = Type.Object({
+  workspaceId: Id,
+  target: DnsTarget,
+  connectionId: Type.Optional(Id),
+  confirm: Type.Literal(true),
+  planHash: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+}, { additionalProperties: false });
+export const DnsRecordsQuery = Type.Object({ workspaceId: Id, connectionId: Type.Optional(Id) }, { additionalProperties: false });
+export const DnsOauthCallbackQuery = Type.Object({
+  code: Type.Optional(Type.String({ maxLength: 2048 })),
+  state: Type.Optional(Type.String({ maxLength: 256 })),
+  error: Type.Optional(Type.String({ maxLength: 256 })),
+  error_description: Type.Optional(Type.String({ maxLength: 1024 })),
+}, { additionalProperties: true });
 export const SendingOptionsQuery = PublisherQuery;
 export const DeliveryHealthQuery = Type.Object({ workspaceId: Id, accountId: Type.Optional(Id), periodStart: Type.Optional(Type.String({ format: "date-time" })), periodEnd: Type.Optional(Type.String({ format: "date-time" })), includeTrucks: Type.Optional(Type.Boolean()) }, { additionalProperties: false });
 export const SendgridDomainRequest = Type.Object({

@@ -44,6 +44,9 @@ import {
   domainDeliverySummary,
   useDeliveryHealth,
 } from "./deliveryMetrics";
+import DnsConnections from "./dnsConnections";
+import PublishDns from "./dnsPublish";
+import { targetForAccountDomain, targetForDomain } from "./dnsState";
 import DomainMatrix from "./domainMatrix";
 import {
   buildDomainTableRows,
@@ -191,6 +194,12 @@ function SendingDomainDetails({
         >
           {checking ? "Checking…" : "Check account"}
         </Button>
+        <PublishDns
+          apiBase={props.apiBase}
+          workspaceId={props.workspaceId}
+          target={targetForAccountDomain(text(account.id), domain.hostname)}
+          onComplete={props.onComplete}
+        />
         {!observations.length && (
           <Button
             disabled={!providerAllowed}
@@ -382,6 +391,12 @@ export default function Domains({
           </Stack>
         )}
       </Stack>
+      {!props.resourceId && (
+        <DnsConnections
+          apiBase={props.apiBase}
+          workspaceId={props.workspaceId}
+        />
+      )}
       <DeliveryMetricCards
         summary={
           selected
@@ -402,6 +417,14 @@ export default function Domains({
                 size="small"
                 variant="outlined"
                 label={selected.isCurrent ? "Current" : "Historical"}
+              />
+            )}
+            {selected.kind === "tracking" && (
+              <PublishDns
+                apiBase={props.apiBase}
+                workspaceId={props.workspaceId}
+                target={targetForDomain(selected)}
+                onComplete={props.onComplete}
               />
             )}
           </Stack>
@@ -538,6 +561,7 @@ export default function Domains({
                   ))}
                   <TableCell>DMARC</TableCell>
                   <TableCell>Reputation</TableCell>
+                  <TableCell>DNS</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -590,11 +614,21 @@ export default function Domains({
                     </TableCell>
                     <TableCell>{item.dmarc}</TableCell>
                     <TableCell aria-label="Reputation not available" />
+                    <TableCell>
+                      {item.domain && (
+                        <PublishDns
+                          apiBase={props.apiBase}
+                          workspaceId={props.workspaceId}
+                          target={targetForDomain(item.domain)}
+                          onComplete={props.onComplete}
+                        />
+                      )}
+                    </TableCell>
                   </TableRow>
                 ))}
                 {!visibleRows.length && (
                   <TableRow>
-                    <TableCell colSpan={11}>
+                    <TableCell colSpan={12}>
                       {tableRows.length ? "No matching domains" : "No domains"}
                     </TableCell>
                   </TableRow>
@@ -609,6 +643,7 @@ export default function Domains({
           <DomainMatrix
             apiBase={props.apiBase}
             workspaceId={props.workspaceId}
+            onComplete={props.onComplete}
           />
         </>
       )}

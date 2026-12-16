@@ -33,8 +33,8 @@ populate those controls. Documentation no longer advertises HubSpot onboarding.
 
 `src/lib/oauth.ts`, `/oauth2/callback/hubspot`, integration APIs, saved
 configuration, token refresh, and synchronization workers remain intact. The
-OAuth callback is a backend continuation endpoint, not a settings screen; hiding
-HubSpot must not interrupt an in-flight authorization or existing integrations.
+callback and the integrations API respond as unavailable unless
+`HUBSPOT_ENABLED=true`, and the callback always requires a valid OAuth `state`.
 Restoring its dashboard UI is a separate product decision.
 
 ## DITTO Email Client branding

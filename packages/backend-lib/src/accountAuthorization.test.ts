@@ -65,6 +65,9 @@ describe("Google browser authorization boundaries", () => {
       expect(
         requiredGoogleApiRole(method, "/api/deliveries/opens/evidence"),
       ).toBe(RoleEnum.WorkspaceManager);
+      expect(
+        requiredGoogleApiRole(method, "/api/deliveries/development-opens"),
+      ).toBe(RoleEnum.WorkspaceManager);
     },
   );
 
@@ -126,13 +129,14 @@ describe("Google browser authorization boundaries", () => {
     expect(requiredGoogleDashboardRole(path)).toBe(RoleEnum.Viewer);
   });
 
-  it("keeps account mutations privileged while allowing read-only inspection", () => {
-    expect(
-      requiredGoogleApiRole(
-        "POST",
-        "/api/publications/infrastructure/accounts/inspect",
-      ),
-    ).toBe(RoleEnum.Viewer);
+  it.each([
+    "/api/publications/infrastructure/accounts/inspect",
+    "/api/publications/infrastructure/connections/inspect",
+  ])("requires a manager for persisting inspection %s", (path) => {
+    expect(requiredGoogleApiRole("POST", path)).toBe(RoleEnum.WorkspaceManager);
+  });
+
+  it("keeps account mutations privileged", () => {
     expect(
       requiredGoogleApiRole("PUT", "/api/publications/infrastructure/accounts"),
     ).toBe(RoleEnum.WorkspaceManager);
@@ -170,7 +174,12 @@ test("account control validation rejects invisible ASCII controls without reject
   expect(containsAccountControlCharacters("Ronin Publishing")).toBe(false);
 });
 
-test.each(["", "short-key", DEFAULT_BACKEND_CONFIG.secretKey])(
+test.each([
+  "",
+  "short-key",
+  DEFAULT_BACKEND_CONFIG.secretKey,
+  "GEGL1RHjFVOxIO80Dp8+ODlZPOjm2IDBJB/UunHlf3c=",
+])(
   "Google mode rejects missing, short, or publicly known signing keys",
   (secretKey) => {
     expect(() =>

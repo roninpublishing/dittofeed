@@ -30,8 +30,7 @@ export const getServerSideProps: GetServerSideProps<{
     stateParam: state,
     storedCsrfToken: ctx.req.cookies[OAUTH_COOKIE_NAME],
   });
-  // allow hubspot to be called without a state param for backwards compatibility
-  if (!validatedState && provider !== "hubspot") {
+  if (!validatedState) {
     logger().error(
       {
         provider,
@@ -50,11 +49,11 @@ export const getServerSideProps: GetServerSideProps<{
     workspaceId: dfContext.workspace.id,
     provider,
     code,
-    returnTo: validatedState?.returnTo,
+    returnTo: validatedState.returnTo,
     occupantId: dfContext.member.id,
     occupantType: "WorkspaceMember",
     baseRedirectUri: "/dashboard/oauth2/callback",
-    flow: validatedState?.flow,
+    flow: validatedState.flow,
   });
 
   if (callbackResult.isErr()) {

@@ -2,7 +2,10 @@ import { fastifyRequestContext } from "@fastify/request-context";
 import { createAdminApiKey } from "backend-lib/src/adminApiKeys";
 import config from "backend-lib/src/config";
 import { db } from "backend-lib/src/db";
-import { publisherSendgridAccount } from "backend-lib/src/db/publisherSchema";
+import {
+  publisher,
+  publisherSendgridAccount,
+} from "backend-lib/src/db/publisherSchema";
 import {
   journey,
   workspace,
@@ -10,7 +13,7 @@ import {
   workspaceMemberRole,
 } from "backend-lib/src/db/schema";
 import { createNewsletter, createPublisher } from "backend-lib/src/newsletters";
-import { JourneyNodeType } from "backend-lib/src/types";
+import { AuthMode, JourneyNodeType } from "backend-lib/src/types";
 import { randomUUID } from "crypto";
 import { eq, inArray } from "drizzle-orm";
 import fastify, { FastifyInstance } from "fastify";
@@ -751,4 +754,184 @@ describe("publication management API", () => {
       },
     });
   });
+});
+
+interface SessionUser {
+  id: string;
+  email: string;
+  emailVerified: boolean;
+  createdAt: string;
+}
+
+describe("publisher setup by browser session", () => {
+  let sessionApp: FastifyInstance;
+  let sessionMember: SessionUser | undefined;
+  let originalAuthMode: AuthMode;
+
+  beforeEach(async () => {
+    originalAuthMode = config().authMode;
+    sessionMember = undefined;
+    sessionApp = fastify();
+    TYPE_REFS.forEach((definition) => sessionApp.addSchema(definition));
+    await sessionApp.register(fastifyRequestContext);
+    // session member
+    sessionApp.addHook("preHandler", (request, _reply, done) => {
+      if (sessionMember) request.requestContext.set("member", sessionMember);
+      done();
+    });
+    await sessionApp.register(publicationsController, {
+      prefix: "/api/publications",
+    });
+  });
+  afterEach(async () => {
+    config().authMode = originalAuthMode;
+    await sessionApp.close();
+  });
+
+  async function plainWorkspace() {
+    const [row] = await db()
+      .insert(workspace)
+      .values({ name: `session-${randomUUID()}` })
+      .returning();
+    if (!row) throw new Error("Missing workspace");
+    workspaceIds.push(row.id);
+    return row;
+  }
+
+  async function memberWithRole(
+    workspaceId: string,
+    role?: "Admin" | "WorkspaceManager" | "Author" | "Viewer",
+  ) {
+    const [member] = await db()
+      .insert(workspaceMember)
+      .values({ email: `${randomUUID()}@example.test` })
+      .returning();
+    if (!member) throw new Error("Missing member");
+    if (role)
+      await db()
+        .insert(workspaceMemberRole)
+        .values({ workspaceId, workspaceMemberId: member.id, role });
+    return member;
+  }
+
+  function sessionUser(id: string): SessionUser {
+    return {
+      id,
+      email: `${id}@example.test`,
+      emailVerified: true,
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  function setup(payload: Record<string, unknown>) {
+    return sessionApp.inject({
+      method: "POST",
+      url: "/api/publications/publisher",
+      payload,
+    });
+  }
+
+  it("lets the single-tenant session opt in an existing workspace and create a new one", async () => {
+    config().authMode = "single-tenant";
+    sessionMember = sessionUser("anonymous");
+    const existing = await plainWorkspace();
+    const optIn = await setup({
+      workspaceId: existing.id,
+      name: existing.name,
+    });
+    expect(optIn.statusCode).toBe(200);
+    expect(optIn.json()).toMatchObject({
+      data: { workspaceId: existing.id, type: "Parent" },
+    });
+    const name = `single-tenant-new-${randomUUID()}`;
+    const created = await setup({
+      workspaceId: publisherId,
+      name,
+      createNewWorkspace: true,
+    });
+    expect(created.statusCode).toBe(200);
+    const createdId = created.json<{ data: { id: string } }>().data.id;
+    workspaceIds.push(createdId);
+    expect(createdId).not.toBe(publisherId);
+    expect(
+      await db()
+        .select()
+        .from(workspaceMemberRole)
+        .where(eq(workspaceMemberRole.workspaceId, createdId)),
+    ).toHaveLength(0);
+  });
+
+  it("maps publisher setup rejections to their HTTP status", async () => {
+    config().authMode = "single-tenant";
+    sessionMember = sessionUser("anonymous");
+    const existing = await plainWorkspace();
+    const missing = await setup({ workspaceId: randomUUID(), name: "Missing" });
+    expect(missing.statusCode).toBe(404);
+    const taken = await setup({
+      workspaceId: existing.id,
+      name: existing.name,
+      createNewWorkspace: true,
+    });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json()).toMatchObject({ code: "workspace_name_taken" });
+    const blank = await setup({ workspaceId: existing.id, name: "   " });
+    expect(blank.statusCode).toBe(400);
+  });
+
+  it.each([undefined, "Viewer", "Author"] as const)(
+    "refuses a google member with role %s with 403",
+    async (role) => {
+      config().authMode = "google";
+      const target = await plainWorkspace();
+      sessionMember = sessionUser((await memberWithRole(target.id, role)).id);
+      const optIn = await setup({ workspaceId: target.id, name: target.name });
+      expect(optIn.statusCode).toBe(403);
+      const created = await setup({
+        workspaceId: target.id,
+        name: `denied-${randomUUID()}`,
+        createNewWorkspace: true,
+      });
+      expect(created.statusCode).toBe(403);
+      expect(
+        await db()
+          .select()
+          .from(publisher)
+          .where(eq(publisher.workspaceId, target.id)),
+      ).toHaveLength(0);
+    },
+  );
+
+  it.each(["Admin", "WorkspaceManager"] as const)(
+    "lets a google %s member set up a publisher",
+    async (role) => {
+      config().authMode = "google";
+      const target = await plainWorkspace();
+      sessionMember = sessionUser((await memberWithRole(target.id, role)).id);
+      const response = await setup({
+        workspaceId: target.id,
+        name: target.name,
+      });
+      expect(response.statusCode).toBe(200);
+    },
+  );
+
+  it.each(["google", "multi-tenant", "anonymous"] as const)(
+    "does not let the single-tenant member id bypass the check in %s mode",
+    async (mode) => {
+      config().authMode = mode;
+      sessionMember = sessionUser("anonymous");
+      const target = await plainWorkspace();
+      const response = await setup({
+        workspaceId: target.id,
+        name: target.name,
+      });
+      expect(response.statusCode).toBe(403);
+      expect(
+        await db()
+          .select()
+          .from(publisher)
+          .where(eq(publisher.workspaceId, target.id)),
+      ).toHaveLength(0);
+    },
+  );
 });

@@ -1,10 +1,16 @@
+import { getOrCreateWriteKey } from "backend-lib/src/auth";
 import { db } from "backend-lib/src/db";
-import { emailProvider } from "backend-lib/src/db/schema";
+import {
+  adminApiKey,
+  emailProvider,
+  secret as secretTable,
+  writeKey,
+} from "backend-lib/src/db/schema";
 import { upsertEmailProvider } from "backend-lib/src/messaging/email";
 import { getSecretAvailability } from "backend-lib/src/secrets";
 import { createWorkspace } from "backend-lib/src/workspaces";
 import { randomUUID } from "crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import fastify, { FastifyInstance } from "fastify";
 import { SecretNames } from "isomorphic-lib/src/constants";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
@@ -139,4 +145,81 @@ describe("email provider defaults", () => {
       });
     },
   );
+});
+
+describe("write key deletion", () => {
+  let app: FastifyInstance;
+  let workspaceId: string;
+
+  async function remove(writeKeyName: string) {
+    return app.inject({
+      method: "DELETE",
+      url: "/write-keys",
+      payload: { workspaceId, writeKeyName },
+    });
+  }
+
+  async function secretNamed(name: string) {
+    return db().query.secret.findFirst({
+      where: and(
+        eq(secretTable.workspaceId, workspaceId),
+        eq(secretTable.name, name),
+      ),
+    });
+  }
+
+  beforeEach(async () => {
+    workspaceId = (await createWorkspace({ name: randomUUID() }).then(unwrap))
+      .id;
+    app = fastify();
+    await app.register(settingsController);
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  it("deletes a write key and its linked secret", async () => {
+    const key = await getOrCreateWriteKey({
+      workspaceId,
+      writeKeyName: "ingest",
+    });
+    expect((await remove("ingest")).statusCode).toBe(204);
+    expect(await secretNamed("ingest")).toBeUndefined();
+    expect(
+      await db().query.writeKey.findFirst({
+        where: eq(writeKey.secretId, key.secretId),
+      }),
+    ).toBeUndefined();
+  });
+
+  it("never deletes an admin key secret", async () => {
+    const name = "df-admin-api-key-deploy";
+    const [stored] = await db()
+      .insert(secretTable)
+      .values({ workspaceId, name, value: "admin-key-value" })
+      .returning();
+    await db()
+      .insert(adminApiKey)
+      .values({ workspaceId, name: "deploy", secretId: stored?.id ?? "" });
+    expect((await remove(name)).statusCode).toBe(404);
+    expect(await secretNamed(name)).toBeDefined();
+    expect(
+      await db().query.adminApiKey.findFirst({
+        where: eq(adminApiKey.workspaceId, workspaceId),
+      }),
+    ).toBeDefined();
+  });
+
+  it("never deletes a secret of another type", async () => {
+    await db()
+      .insert(secretTable)
+      .values({
+        workspaceId,
+        name: SecretNames.SendGrid,
+        configValue: { type: EmailProviderType.SendGrid, apiKey: "private" },
+      });
+    expect((await remove(SecretNames.SendGrid)).statusCode).toBe(404);
+    expect(await secretNamed(SecretNames.SendGrid)).toBeDefined();
+  });
 });

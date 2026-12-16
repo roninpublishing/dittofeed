@@ -1,3 +1,4 @@
+/** @group serial */
 import { createHash, randomUUID } from "crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";

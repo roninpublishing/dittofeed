@@ -1,3 +1,4 @@
+import { MANUAL_SEGMENT_APPEND_HEADER } from "./constants/headers";
 import type { AdminApiKeyScope } from "./types";
 
 export type ApiOperationScope = AdminApiKeyScope;
@@ -55,14 +56,46 @@ const readPostPaths: Record<string, true | undefined> = {
   "/api/content/templates/render": true,
   "/api/publications/contacts/search": true,
   "/api/publications/suppressions/search": true,
-  "/api/publications/infrastructure/accounts/inspect": true,
-  "/api/publications/infrastructure/connections/inspect": true,
   "/api/publications/infrastructure/routing/preview": true,
   "/api/publications/infrastructure/accounts/settings/plan": true,
   "/api/publications/infrastructure/accounts/webhook-mode/plan": true,
   "/api/publications/infrastructure/dns/plan": true,
   "/api/publications/infrastructure/dns/connections/test": true,
 };
+
+// request-derived scope inputs
+export interface ApiOperationRequest {
+  body?: unknown;
+  headers?: Record<string, unknown>;
+}
+
+export function isManualSegmentAppendHeader(value: unknown): boolean {
+  return typeof value === "string"
+    ? ["1", "true", "yes", "append"].includes(value.toLowerCase())
+    : value === true;
+}
+
+function isManualSegmentReplacement(
+  method: string,
+  path: string,
+  request: ApiOperationRequest | undefined,
+): boolean {
+  if (!request || method !== "POST") return false;
+  if (path === "/api/segments/manual-segment/update") {
+    const { body } = request;
+    const append =
+      body !== null && typeof body === "object" && "append" in body
+        ? body.append
+        : undefined;
+    return append !== true;
+  }
+  if (path === "/api/segments/upload-csv") {
+    return !isManualSegmentAppendHeader(
+      request.headers?.[MANUAL_SEGMENT_APPEND_HEADER],
+    );
+  }
+  return false;
+}
 
 /**
  * Classify authenticated application operations, not HTTP methods alone.
@@ -72,6 +105,7 @@ const readPostPaths: Record<string, true | undefined> = {
 export function classifyApiOperation(
   method: string,
   path: string,
+  request?: ApiOperationRequest,
 ): ApiOperationScope {
   const normalizedPath = normalizeApiPath(path);
   const normalizedMethod = method.toUpperCase();
@@ -87,6 +121,7 @@ export function classifyApiOperation(
   if (
     normalizedMethod === "DELETE" ||
     normalizedPath === "/api/segments/manual-segment/clear" ||
+    isManualSegmentReplacement(normalizedMethod, normalizedPath, request) ||
     normalizedPath === "/api/content/templates/reset" ||
     normalizedPath === "/api/broadcasts/archive" ||
     normalizedPath === "/api/broadcasts/cancel" ||
@@ -115,8 +150,9 @@ export function classifyApiOperation(
 export function requiredApiScopes(
   method: string,
   path: string,
+  request?: ApiOperationRequest,
 ): readonly ApiOperationScope[] {
   return isApiCredentialAdministration(path) || isTrackingDomainAdministration(method, path) || isProviderChangeAdministration(method, path)
     ? API_OPERATION_SCOPES
-    : [classifyApiOperation(method, path)];
+    : [classifyApiOperation(method, path, request)];
 }

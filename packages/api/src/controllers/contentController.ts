@@ -256,6 +256,18 @@ export default async function contentController(fastify: FastifyInstance) {
     async (request, reply) => {
       let definition: MessageTemplateResourceDefinition;
       const { workspaceId, emailContentsType } = request.body;
+      if (request.body.journeyMetadata) {
+        const ownedJourney = await db().query.journey.findFirst({
+          where: and(
+            eq(schema.journey.id, request.body.journeyMetadata.journeyId),
+            eq(schema.journey.workspaceId, workspaceId),
+          ),
+          columns: { id: true },
+        });
+        if (!ownedJourney) {
+          return reply.status(400).send({ message: "Journey not found" });
+        }
+      }
       switch (request.body.type) {
         case ChannelType.Email: {
           const defaultEmailProvider =
@@ -291,7 +303,10 @@ export default async function contentController(fastify: FastifyInstance) {
         const { journeyId, nodeId } = journeyMetadata;
         await db().transaction(async (tx) => {
           const journey = await tx.query.journey.findFirst({
-            where: eq(schema.journey.id, journeyId),
+            where: and(
+              eq(schema.journey.id, journeyId),
+              eq(schema.journey.workspaceId, workspaceId),
+            ),
           });
           if (!journey) {
             return;
@@ -316,7 +331,12 @@ export default async function contentController(fastify: FastifyInstance) {
             .set({
               definition: journeyDefinition,
             })
-            .where(eq(schema.journey.id, journeyId));
+            .where(
+              and(
+                eq(schema.journey.id, journeyId),
+                eq(schema.journey.workspaceId, workspaceId),
+              ),
+            );
         });
       }
       return reply.status(200).send(resource);

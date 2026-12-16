@@ -177,4 +177,6 @@ jobs:
         run: |
           set -euo pipefail
           yarn workspace backend-lib check
-          yarn jest packages/backend-lib --maxWorkers=4
+          yarn jest packages/backend-lib --maxWorkers=4 --group=-serial
+          # Suites that drain the shared send and receipt queues
+          yarn jest packages/backend-lib --selectProjects backend-lib --runInBand --group=serial

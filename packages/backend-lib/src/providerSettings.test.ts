@@ -1,3 +1,4 @@
+/** @group serial */
 /* eslint-disable no-await-in-loop, @typescript-eslint/consistent-type-assertions, @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/require-await, @typescript-eslint/unbound-method */
 import axios from "axios";
 import { generateKeyPairSync, randomUUID } from "crypto";
@@ -248,6 +249,8 @@ function publicKey() {
     .subarray(-32)
     .toString("base64");
 }
+
+jest.setTimeout(60_000);
 
 describe("provider settings", () => {
   const providers = new Providers();

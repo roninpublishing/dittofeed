@@ -1,3 +1,4 @@
+/** @group serial */
 /* eslint-disable no-await-in-loop, no-underscore-dangle, @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/require-await */
 import ResponseError from "@sendgrid/helpers/classes/response-error";
 import type { ClientResponse } from "@sendgrid/mail";
@@ -32,6 +33,8 @@ import { getRoutingPolicies, putRoutingPolicy } from "./store";
 
 type Behavior = () => Promise<Result<ClientResponse | null, ResponseError>>;
 let order = 0;
+
+jest.setTimeout(60_000);
 
 describe("multi-truck routing", () => {
   let publisherId: string;

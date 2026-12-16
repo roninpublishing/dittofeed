@@ -1,3 +1,4 @@
+/** @group serial */
 /* eslint-disable @typescript-eslint/consistent-type-assertions, no-await-in-loop, no-underscore-dangle, @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/require-await */
 import axios from "axios";
 import { randomUUID } from "crypto";
@@ -25,6 +26,8 @@ import { ChannelType, EmailProviderType, InternalEventType } from "../types";
 import { createWorkspace } from "../workspaces";
 import { getDomainMatrix, getNewsletterEligibility } from "./matrix";
 import { putRoutingPolicy } from "./store";
+
+jest.setTimeout(60_000);
 
 describe("domain and sender matrix", () => {
   let publisherId: string;

@@ -374,7 +374,10 @@ const adminAuth = fp(async (fastify: FastifyInstance) => {
         message: errorMessage,
       });
     }
-    const requiredScopes = requiredApiScopes(request.method, routePath);
+    const requiredScopes = requiredApiScopes(request.method, routePath, {
+      body: request.body,
+      headers: request.headers,
+    });
     const normalizedPath = routePath.replace(/^\/api\/admin(?=\/|$)/, "/api");
     let authenticated: AuthenticatedAdminApiKey | null;
     try {

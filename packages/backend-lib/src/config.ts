@@ -112,6 +112,7 @@ const BaseRawConfigProps = {
   dashboardApiProtocol: Type.Optional(Type.String()),
   dashboardApiPort: Type.Optional(Type.String()),
   enableMobilePush: Type.Optional(BoolStr),
+  hubspotEnabled: Type.Optional(BoolStr),
   hubspotClientId: Type.Optional(Type.String()),
   hubspotClientSecret: Type.Optional(Type.String()),
   readQueryPageSize: Type.Optional(Type.String({ format: "naturalNumber" })),
@@ -325,6 +326,7 @@ export type Config = Overwrite<
     enableAdditionalDashboardSettings: boolean;
     enableBlobStorage: boolean;
     enableMobilePush: boolean;
+    hubspotEnabled: boolean;
     enableSourceControl: boolean;
     enableOpenTracking: boolean;
     enableOpenTrackingDevLake: boolean;
@@ -400,9 +402,20 @@ export const SECRETS = new Set<keyof Config>([
   "blobStorageAccessKeyId",
   "blobStorageSecretAccessKey",
   "hyperDxApiKey",
+  "temporalApiKey",
   "databaseUrl", // Contains password
   "dashboardWriteKey", // Potentially sensitive
 ]);
+
+export function redactConfigSecrets(value: Config): Record<string, unknown> {
+  const secretNames: ReadonlySet<string> = SECRETS;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      secretNames.has(key) ? "****" : entry,
+    ]),
+  );
+}
 
 const defaultDbParams: Record<string, string> = {
   connect_timeout: "60",
@@ -414,6 +427,11 @@ export const DEFAULT_BACKEND_CONFIG = {
   password: "password",
   secretKey: "o/UopmFUqiYriIzOCXnzZXGbcYTWuE3iVx2822jC0fY=",
 } as const;
+
+export const PUBLISHED_SECRET_KEYS: ReadonlySet<string> = new Set([
+  DEFAULT_BACKEND_CONFIG.secretKey,
+  "GEGL1RHjFVOxIO80Dp8+ODlZPOjm2IDBJB/UunHlf3c=",
+]);
 
 function parseDatabaseUrl(
   rawConfig: RawConfig,
@@ -766,6 +784,7 @@ function parseRawConfig(rawConfig: RawConfig): Config {
     apiBase,
     trackDashboard: rawConfig.trackDashboard === "true",
     enableMobilePush: rawConfig.enableMobilePush === "true",
+    hubspotEnabled: rawConfig.hubspotEnabled === "true",
     readQueryPageSize: rawConfig.readQueryPageSize
       ? parseInt(rawConfig.readQueryPageSize)
       : 1000,

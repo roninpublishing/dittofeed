@@ -78,7 +78,6 @@
     "pino": "9.3.1",
     "pino-pretty": "11.2.1",
     "remeda": "^1.56.0",
-    "sns-payload-validator": "^2.1.0",
     "utility-types": "^3.10.0",
     "uuid": "^9.0.0"
   },

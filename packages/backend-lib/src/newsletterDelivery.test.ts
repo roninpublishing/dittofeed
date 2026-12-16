@@ -1,3 +1,4 @@
+/** @group serial */
 import { CommandResult } from "@clickhouse/client";
 import { MailDataRequired } from "@sendgrid/mail";
 import { createSign, generateKeyPairSync, randomUUID } from "crypto";

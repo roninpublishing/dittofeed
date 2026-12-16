@@ -1,3 +1,4 @@
+/** @group serial */
 /* eslint-disable @typescript-eslint/consistent-type-assertions, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
 import { MailDataRequired } from "@sendgrid/mail";
 import { createHash, randomUUID } from "crypto";

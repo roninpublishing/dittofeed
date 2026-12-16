@@ -1802,6 +1802,124 @@ describe("durable newsletter sends and signed inbox", () => {
       expect((await receiptRow("unsubscribe-sql-failure")).processedAt).not.toBeNull();
     });
   });
+
+  describe("negative consent fence", () => {
+    const deferral = "Pending negative consent receipt";
+    async function acceptedFirst() {
+      const first = await enqueue();
+      await drainNewsletterSends();
+      const row = await sendRow(first.sendId);
+      provider.mockClear();
+      return row;
+    }
+    function callbackEvent(
+      row: { providerMessageId: string | null },
+      name: string,
+      id: string,
+      extra: Record<string, unknown> = {},
+    ) {
+      return {
+        event: name,
+        timestamp: Math.floor(Date.now() / 1000) - 60,
+        email: "subscriber@example.com",
+        sg_event_id: id,
+        sg_message_id: `${row.providerMessageId ?? ""}.filter`,
+        ...extra,
+      };
+    }
+
+    it("defers a queued send behind an unprocessed unsubscribe receipt and suppresses it once processed", async () => {
+      const row = await acceptedFirst();
+      const next = await enqueue();
+      await callback(0, [callbackEvent(row, "unsubscribe", "fence-unsubscribe")]);
+      await drainNewsletterSends();
+      expect(provider).not.toHaveBeenCalled();
+      expect(await sendRow(next.sendId)).toMatchObject({
+        state: "queued",
+        error: deferral,
+      });
+      expect(await getNewsletterDeliveryHealth(publisherId)).toMatchObject({
+        pendingNegativeReceipts: 1,
+        negativeReceiptDeferred: 1,
+      });
+      await drainNewsletterWebhookReceipts();
+      await makeDue(next.sendId);
+      await drainNewsletterSends();
+      expect(provider).not.toHaveBeenCalled();
+      expect(await sendRow(next.sendId)).toMatchObject({ state: "suppressed" });
+      expect(await getNewsletterDeliveryHealth(publisherId)).toMatchObject({
+        pendingNegativeReceipts: 0,
+        negativeReceiptDeferred: 0,
+      });
+    });
+
+    it("persists the negative flag only for consent and suppression events", async () => {
+      const row = await acceptedFirst();
+      const cases: [string, string, Record<string, unknown>, boolean][] = [
+        ["delivered", "flag-delivered", {}, false],
+        ["open", "flag-open", {}, false],
+        ["click", "flag-click", {}, false],
+        ["group_resubscribe", "flag-resubscribe", {}, false],
+        ["bounce", "flag-soft-bounce", { bounce_classification: "Technical" }, false],
+        ["unsubscribe", "flag-unsubscribe", {}, true],
+        ["group_unsubscribe", "flag-group-unsubscribe", {}, true],
+        ["spamreport", "flag-spam", {}, true],
+        ["bounce", "flag-invalid", { bounce_classification: "Invalid Address" }, true],
+      ];
+      await callback(
+        0,
+        cases.map(([name, id, extra]) => callbackEvent(row, name, id, extra)),
+      );
+      const receipts = await db().select().from(tables.newsletterWebhookReceipt)
+        .where(eq(tables.newsletterWebhookReceipt.connectionId, connectionIds[0]!));
+      for (const [, id, , negative] of cases)
+        expect(receipts.find((receipt) => receipt.eventId === id)?.negative).toBe(negative);
+    });
+
+    it("does not defer a send behind delivered or open receipts", async () => {
+      const row = await acceptedFirst();
+      const next = await enqueue();
+      await callback(0, [
+        callbackEvent(row, "delivered", "benign-delivered"),
+        callbackEvent(row, "open", "benign-open"),
+      ]);
+      await drainNewsletterSends();
+      expect(provider).toHaveBeenCalledTimes(1);
+      expect((await sendRow(next.sendId)).state).toBe("accepted");
+    });
+
+    it("does not defer sends to a different mailbox", async () => {
+      const row = await acceptedFirst();
+      const next = await enqueue();
+      await callback(0, [
+        callbackEvent(row, "unsubscribe", "other-mailbox", { email: "other@example.com" }),
+      ]);
+      const [receipt] = await db().select().from(tables.newsletterWebhookReceipt)
+        .where(eq(tables.newsletterWebhookReceipt.eventId, "other-mailbox"));
+      expect(receipt).toMatchObject({ negative: true, processedAt: null });
+      await drainNewsletterSends();
+      expect(provider).toHaveBeenCalledTimes(1);
+      expect((await sendRow(next.sendId)).state).toBe("accepted");
+    });
+
+    it("defers a claimed send when a negative receipt lands before submission", async () => {
+      const row = await acceptedFirst();
+      const next = await enqueue();
+      let calls = 0;
+      jest.mocked(infrastructure.verifyPinnedNewsletterSelection)
+        .mockImplementation(async () => {
+          calls += 1;
+          if (calls === 1)
+            await callback(0, [callbackEvent(row, "spamreport", "late-spam")]);
+        });
+      await drainNewsletterSends();
+      expect(provider).not.toHaveBeenCalled();
+      expect(await sendRow(next.sendId)).toMatchObject({
+        state: "queued",
+        error: deferral,
+      });
+    });
+  });
   it("synchronizes native unsubscribe before a first send and protects newer explicit resubscribe from late callbacks", async () => {
     const workspaceId = newsletterIds[0]!;
     const groupId = randomUUID();

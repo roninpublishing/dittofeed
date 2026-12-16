@@ -240,7 +240,7 @@ export async function getChartData({
   const query = `
     WITH sent_messages AS (
       SELECT
-        ie.message_id AS origin_message_id,
+        if(ie.origin_message_id != '', ie.origin_message_id, ie.message_id) AS origin_message_id,
         ${timeFunction.replace(/processing_time/g, "ie.processing_time")} AS timestamp,
         ${groupSelectClause.replace(/properties/g, "ie.properties")}
       FROM internal_events AS ie
@@ -507,7 +507,7 @@ export async function getSummarizedData({
   const query = `
     WITH sent_messages AS (
       SELECT
-        ie.message_id AS origin_message_id
+        if(ie.origin_message_id != '', ie.origin_message_id, ie.message_id) AS origin_message_id
       FROM internal_events AS ie
       WHERE
         ie.workspace_id = ${workspaceIdParam}
@@ -637,7 +637,7 @@ export async function getJourneyEditorStats({
     WITH message_events AS (
       SELECT
         event,
-        if(event = '${InternalEventType.MessageSent}', message_id, origin_message_id) as origin_message_id,
+        if(event = '${InternalEventType.MessageSent}', if(origin_message_id != '', origin_message_id, message_id), origin_message_id) as origin_message_id,
         JSON_VALUE(properties, '$.nodeId') as node_id
       FROM internal_events
       WHERE

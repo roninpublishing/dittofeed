@@ -203,6 +203,7 @@ export const newsletterWebhookReceipt = pgTable("NewsletterWebhookReceipt", {
   receivedAt: createdAt(),
   processedAt: timestamp({ withTimezone: true, mode: "date" }),
   attempts: integer().default(0).notNull(),
+  negative: boolean().default(false).notNull(),
   nextAttemptAt: createdAt(),
 }, (t) => [unique().on(t.connectionId, t.eventId), index().on(t.nextAttemptAt), index().on(t.connectionId, t.mailboxHash)]);
 

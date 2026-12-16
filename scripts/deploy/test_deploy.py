@@ -42,6 +42,9 @@ class DeployTests(unittest.TestCase):
         self.image_revision = self.revision
         self.health = [True]
         self.health_revisions = []
+        self.running = ''
+        self.busy = ''
+        self.image_ids = {}
         for name, value in [('docker', self.docker), ('healthy', self.healthy), ('RELEASES', self.root / 'releases'), ('RUNTIME', self.env)]:
             p = patch.object(self.module, name, value)
             p.start()
@@ -55,7 +58,11 @@ class DeployTests(unittest.TestCase):
         if args[:2] == ('inspect', self.module.CONTAINER):
             return json.dumps([{'Image': 'sha256:old', 'Config': {'Labels': {'com.docker.compose.project.config_files': str(self.old), 'org.opencontainers.image.revision': self.old_revision}}}])
         if args[:2] == ('image', 'inspect'):
-            return json.dumps([{'Config': {'Labels': {'org.opencontainers.image.revision': self.image_revision}}}])
+            return json.dumps([{'Id': self.image_ids.get(args[2]), 'Config': {'Labels': {'org.opencontainers.image.revision': self.image_revision}}}])
+        if args[:3] == ('ps', '-a', '-q'):
+            return self.running
+        if args[:2] == ('inspect', '--format'):
+            return self.busy
         if args[0] == 'login':
             self.assertEqual(kwargs['input'], 'test-only-token')
             self.assertIn('DOCKER_CONFIG', kwargs['env'])
@@ -151,6 +158,73 @@ class DeployTests(unittest.TestCase):
         self.deploy()
         self.assertEqual(len(list((self.root / 'releases').glob('*/compose.rollback.json'))), 2)
 
+    def make_release(self, index, image=None, sha='f'):
+        release = self.root / 'releases' / (sha * 40 + '-r%02d' % index)
+        release.mkdir(parents=True, exist_ok=True)
+        for name in ('compose.production.json', 'compose.rollback.json'):
+            contract = json.loads(json.dumps(self.contract))
+            contract['services']['lite']['image'] = image or 'ghcr.io/roninpublishing/dittofeed-lite@sha256:' + '%064x' % index
+            (release / name).write_text(json.dumps(contract))
+        os.utime(release, (1000 + index, 1000 + index))
+        return release
+
+    def remaining(self):
+        return sorted(p.name[41:] for p in (self.root / 'releases').iterdir() if p.is_dir())
+
+    def test_success_keeps_newest_ten_releases(self):
+        for i in range(12):
+            self.make_release(i)
+        (self.root / 'releases' / 'notes').mkdir()
+        self.deploy()
+        kept = self.remaining()
+        self.assertEqual(len(kept), 11)
+        self.assertNotIn('r00', kept)
+        self.assertNotIn('r01', kept)
+        self.assertNotIn('r02', kept)
+        self.assertIn('r03', kept)
+        self.assertTrue((self.root / 'releases' / 'notes').is_dir())
+        self.assert_preserved()
+
+    def test_rollback_release_is_never_pruned(self):
+        for i in range(12):
+            self.make_release(i)
+        self.old = self.root / 'releases' / ('f' * 40 + '-r00') / 'compose.production.json'
+        self.deploy()
+        kept = self.remaining()
+        self.assertIn('r00', kept)
+        self.assertNotIn('r01', kept)
+        self.assertEqual(len(kept), 11)
+        self.assertEqual(json.loads(self.old.read_text())['services']['lite']['image'], 'ghcr.io/roninpublishing/dittofeed-lite@sha256:' + '0' * 64)
+
+    def test_only_unused_unreferenced_images_of_pruned_releases_are_removed(self):
+        shared = 'ghcr.io/roninpublishing/dittofeed-lite@sha256:' + 'd' * 64
+        free, busy = 'ghcr.io/roninpublishing/dittofeed-lite@sha256:' + 'e' * 64, 'ghcr.io/roninpublishing/dittofeed-lite@sha256:' + '9' * 64
+        self.make_release(0, free)
+        self.make_release(1, busy)
+        self.make_release(2, shared)
+        for i in range(3, 12):
+            self.make_release(i, shared if i == 11 else None)
+        self.image_ids = {free: 'sha256:free', busy: 'sha256:busy', shared: 'sha256:shared'}
+        self.running = 'abc\n'
+        self.busy = 'sha256:busy\n'
+        self.deploy()
+        self.assertEqual([c for c in self.calls if c[:2] == ('image', 'rm')], [('image', 'rm', free)])
+
+    def test_failed_activation_prunes_nothing(self):
+        for i in range(12):
+            self.make_release(i)
+        self.health = [False, True]
+        with self.assertRaises(RuntimeError):
+            self.deploy()
+        self.assertEqual(len(self.remaining()), 13)
+        self.assertFalse(any(c[:2] == ('image', 'rm') for c in self.calls))
+
+    def test_prune_failure_does_not_fail_activation(self):
+        self.make_release(0)
+        self.failure = 'ps'
+        self.deploy()
+        self.assert_preserved()
+
 
 class HealthTests(unittest.TestCase):
     def test_health_requires_exact_revision(self):
@@ -165,6 +239,19 @@ class HealthTests(unittest.TestCase):
         for rc, body in [(1, ''), (0, 'not json')]:
             with patch.object(m.subprocess, 'run', return_value=subprocess.CompletedProcess([], rc, body)), patch.object(m.time, 'sleep'):
                 self.assertFalse(m.healthy('expected'))
+
+    def test_non_object_json_is_unhealthy_and_retried(self):
+        m = load('droplet')
+        for body in ['[]', 'null', '1', '"expected"', '[{"version":"expected"}]']:
+            with patch.object(m.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, body)) as run, patch.object(m.time, 'sleep'):
+                self.assertFalse(m.healthy('expected'))
+                self.assertEqual(run.call_count, 30)
+
+    def test_health_recovers_after_non_object_response(self):
+        m = load('droplet')
+        answers = [subprocess.CompletedProcess([], 0, 'null'), subprocess.CompletedProcess([], 0, '{"version":"expected"}')]
+        with patch.object(m.subprocess, 'run', side_effect=answers), patch.object(m.time, 'sleep'):
+            self.assertTrue(m.healthy('expected'))
 
 
 class ClientTests(unittest.TestCase):

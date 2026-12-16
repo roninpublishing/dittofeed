@@ -170,10 +170,11 @@ export async function handleOauthCallback({
         assertUnreachable(flow);
     }
   }
-  const { dashboardUrl, hubspotClientSecret, hubspotClientId } =
+  const { dashboardUrl, hubspotClientSecret, hubspotClientId, hubspotEnabled } =
     backendConfig();
 
-  switch (provider) {
+  // hubspot flag
+  switch (provider === "hubspot" && !hubspotEnabled ? undefined : provider) {
     case "gmail": {
       const redirectUri = `${dashboardUrl}${baseRedirectUri}/gmail`;
       // Get the state from the query parameters (returned by Google)

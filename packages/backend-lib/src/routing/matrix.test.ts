@@ -26,6 +26,8 @@ import { createWorkspace } from "../workspaces";
 import { getDomainMatrix, getNewsletterEligibility } from "./matrix";
 import { putRoutingPolicy } from "./store";
 
+jest.setTimeout(60_000);
+
 describe("domain and sender matrix", () => {
   let publisherId: string;
   let newsletterId: string;

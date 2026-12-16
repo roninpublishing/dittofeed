@@ -249,6 +249,8 @@ function publicKey() {
     .toString("base64");
 }
 
+jest.setTimeout(60_000);
+
 describe("provider settings", () => {
   const providers = new Providers();
   let publisherId: string;

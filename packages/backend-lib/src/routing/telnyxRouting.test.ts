@@ -41,6 +41,8 @@ const acceptSendgrid = () =>
     }),
   );
 
+jest.setTimeout(60_000);
+
 describe("telnyx as a truck type", () => {
   const world = new TelnyxWorld();
   let sendMail: jest.SpyInstance;

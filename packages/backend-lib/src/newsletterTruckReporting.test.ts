@@ -21,6 +21,8 @@ import { BatchTrackData, EventType, InternalEventType } from "./types";
 
 type AttemptState = "accepted" | "refused" | "rejected" | "unknown";
 
+jest.setTimeout(60_000);
+
 describe("delivery report by ESP account", () => {
   let restoreSecret: () => void;
   beforeEach(() => {

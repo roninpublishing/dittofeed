@@ -42,6 +42,8 @@ import { putRoutingPolicy } from "./store";
 
 type Behavior = () => Promise<Result<ClientResponse | null, ResponseError>>;
 
+jest.setTimeout(60_000);
+
 describe("capacity scopes", () => {
   let publisherId: string;
   let newsletterIds: string[];

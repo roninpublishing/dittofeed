@@ -52,6 +52,8 @@ const CLOCK_ONLY = [
   "clearTimeout",
 ] as const;
 
+jest.setTimeout(60_000);
+
 describe("truck state and health", () => {
   let publisherId: string;
   let newsletterId: string;

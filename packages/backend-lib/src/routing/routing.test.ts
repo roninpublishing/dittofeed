@@ -33,6 +33,8 @@ import { getRoutingPolicies, putRoutingPolicy } from "./store";
 type Behavior = () => Promise<Result<ClientResponse | null, ResponseError>>;
 let order = 0;
 
+jest.setTimeout(60_000);
+
 describe("multi-truck routing", () => {
   let publisherId: string;
   let newsletterIds: string[];

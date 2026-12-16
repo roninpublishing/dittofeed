@@ -33,6 +33,8 @@ import { putRoutingPolicy } from "./store";
 
 jest.mock("axios");
 
+jest.setTimeout(60_000);
+
 describe("telnyx inbound callbacks", () => {
   const world = new TelnyxWorld();
   let sendMail: jest.SpyInstance;

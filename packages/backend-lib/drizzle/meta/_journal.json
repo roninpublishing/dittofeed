@@ -176,6 +176,62 @@
       "when": 1795651600000,
       "tag": "0024_publisher_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795651700000,
+      "tag": "0025_send_attempt_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795651800000,
+      "tag": "0026_routing_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795651900000,
+      "tag": "0027_truck_health",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795652000000,
+      "tag": "0028_capacity_scopes",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795652100000,
+      "tag": "0029_telnyx_provider",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795652200000,
+      "tag": "0030_provider_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795652300000,
+      "tag": "0031_click_tracking",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795652400000,
+      "tag": "0032_drop_newsletter_default",
+      "breakpoints": true
     }
   ]
 }

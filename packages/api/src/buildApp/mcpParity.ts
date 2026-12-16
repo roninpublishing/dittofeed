@@ -58,6 +58,7 @@ const PROVIDER_PROTOCOLS: Readonly<Record<string, string>> = {
   sendgrid: "SendGrid signed webhook event protocol.",
   "sendgrid/connections/{connectionId}": "SendGrid connection-specific signed webhook event protocol.",
   telnyx: "Telnyx signed webhook event protocol.",
+  "telnyx/connections/{connectionId}": "Telnyx connection-specific Ed25519 signed webhook event protocol.",
 };
 
 function record(value: unknown): JsonObject | undefined {

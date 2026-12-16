@@ -44,10 +44,8 @@ function selections(value: JourneyDefinition) {
 describe("journey confirmation selection snapshots", () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it("resolves one optional default for all email nodes at confirmation", async () => {
-    jest.mocked(confirmEmailSelection)
-      .mockResolvedValueOnce(first)
-      .mockResolvedValue(second);
+  it("validates one optional default for all email nodes at confirmation without storing it", async () => {
+    jest.mocked(confirmEmailSelection).mockResolvedValue(undefined);
     const original = definition();
     original.nodes.forEach((node, index) => {
       if (index === 1 && node.type === JourneyNodeType.MessageNode && node.variant.type === ChannelType.Email) {
@@ -55,21 +53,22 @@ describe("journey confirmation selection snapshots", () => {
       }
     });
     const confirmed = await confirmJourneyEmailSelections(workspaceId, original);
-    expect(selections(confirmed)).toEqual([first, first]);
+    expect(selections(confirmed)).toEqual([undefined, undefined]);
     expect(confirmEmailSelection).toHaveBeenCalledTimes(1);
     expect(selections(original)).toEqual([undefined, undefined]);
   });
 
-  it("keeps the persisted choices when a journey resumes after default changes", async () => {
-    jest.mocked(confirmEmailSelection).mockResolvedValue(first);
-    const confirmed = await confirmJourneyEmailSelections(workspaceId, definition());
-    jest.mocked(confirmEmailSelection).mockClear().mockImplementation(async ({ espSelection }) =>
-      espSelection === undefined ? second : espSelection,
-    );
+  it("keeps explicit pins and leaves unpinned nodes floating when a journey resumes after default changes", async () => {
+    jest.mocked(confirmEmailSelection).mockImplementation(async ({ espSelection }) => espSelection ?? undefined);
+    const original = definition();
+    original.nodes.forEach((node, index) => {
+      if (index === 0 && node.type === JourneyNodeType.MessageNode && node.variant.type === ChannelType.Email) {
+        node.variant.espSelection = first;
+      }
+    });
+    const confirmed = await confirmJourneyEmailSelections(workspaceId, original);
     const resumed = await confirmJourneyEmailSelections(workspaceId, confirmed);
-    expect(selections(resumed)).toEqual([first, first]);
-    expect(jest.mocked(confirmEmailSelection).mock.calls.map(([input]) => input.espSelection))
-      .toEqual([first, first]);
+    expect(selections(resumed)).toEqual([first, undefined]);
   });
 
   it("allows different explicit account choices on independent journey nodes", async () => {

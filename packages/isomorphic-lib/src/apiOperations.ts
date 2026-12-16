@@ -32,9 +32,19 @@ function isTrackingDomainAdministration(method: string, path: string): boolean {
     /^\/api\/publications\/tracking-domains(?:\/(?:provision|verify))?$/.test(normalizeApiPath(path));
 }
 
+function isProviderChangeAdministration(method: string, path: string): boolean {
+  return !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()) &&
+    /^\/api\/publications\/infrastructure\/(?:accounts\/(?:settings|provider-writes|webhook-mode)|publisher-settings)$/.test(normalizeApiPath(path));
+}
+
 function isHeldMailboxMutation(method: string, path: string): boolean {
   return !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()) &&
     /^\/api\/publications\/held-mailboxes(?:\/(?:release|suppress|settings))?$/.test(normalizeApiPath(path));
+}
+
+function isClickTrackingMutation(method: string, path: string): boolean {
+  return !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()) &&
+    normalizeApiPath(path) === "/api/publications/click-tracking/settings";
 }
 
 const readPostPaths: Record<string, true | undefined> = {
@@ -46,6 +56,9 @@ const readPostPaths: Record<string, true | undefined> = {
   "/api/content/templates/render": true,
   "/api/publications/contacts/search": true,
   "/api/publications/suppressions/search": true,
+  "/api/publications/infrastructure/routing/preview": true,
+  "/api/publications/infrastructure/accounts/settings/plan": true,
+  "/api/publications/infrastructure/accounts/webhook-mode/plan": true,
 };
 
 // request-derived scope inputs
@@ -97,6 +110,7 @@ export function classifyApiOperation(
   if (
     isApiCredentialAdministration(normalizedPath) ||
     isTrackingDomainAdministration(normalizedMethod, normalizedPath) ||
+    isProviderChangeAdministration(normalizedMethod, normalizedPath) ||
     normalizedPath === "/api/deliveries/opens/evidence" ||
     normalizedPath === "/api/deliveries/development-opens"
   ) {
@@ -110,7 +124,8 @@ export function classifyApiOperation(
     normalizedPath === "/api/broadcasts/archive" ||
     normalizedPath === "/api/broadcasts/cancel" ||
     normalizedPath === "/api/publications/suppressions/deactivate" ||
-    isHeldMailboxMutation(normalizedMethod, normalizedPath)
+    isHeldMailboxMutation(normalizedMethod, normalizedPath) ||
+    isClickTrackingMutation(normalizedMethod, normalizedPath)
   ) {
     return "destructive";
   }
@@ -135,7 +150,7 @@ export function requiredApiScopes(
   path: string,
   request?: ApiOperationRequest,
 ): readonly ApiOperationScope[] {
-  return isApiCredentialAdministration(path) || isTrackingDomainAdministration(method, path)
+  return isApiCredentialAdministration(path) || isTrackingDomainAdministration(method, path) || isProviderChangeAdministration(method, path)
     ? API_OPERATION_SCOPES
     : [classifyApiOperation(method, path, request)];
 }

@@ -45,10 +45,11 @@ export default function AccountOperations({
     webhook: "Set up signed webhook",
     sender: "Send verification email",
   };
+  const providerName = text(account.provider);
   const confirmations = {
-    domain: `Create or update SendGrid domain authentication for ${text(account.name)}?`,
+    domain: `Create or update ${providerName} domain authentication for ${text(account.name)}?`,
     webhook: `Create or repair the signed event webhook for ${text(account.name)}?`,
-    sender: `Send a SendGrid verification email for ${text(account.name)}?`,
+    sender: `Send a ${providerName} verification email for ${text(account.name)}?`,
   };
   if (result)
     return (

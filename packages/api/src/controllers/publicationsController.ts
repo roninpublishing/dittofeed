@@ -2,17 +2,20 @@ import { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import { Type } from "@sinclair/typebox";
 import {
   deactivatePublisherSuppression,
+  getClickTrackingSettings,
   getHeldMailboxSettings,
   listHeldMailboxes,
   listNewsletterSends,
   listPublisherSuppressions,
+  newsletterMailboxHash,
   releaseHeldMailbox,
   suppressHeldMailbox,
+  updateClickTrackingSettings,
   updateHeldMailboxSettings,
   upsertPublisherSuppression,
 } from "backend-lib/src/newsletterDelivery";
 import {
-  configureSendgridAccount,
+  configureEspAccount,
   createSendgridSenderIdentity,
   getNewsletterSendingOptions,
   getSendingInfrastructure,
@@ -22,7 +25,6 @@ import {
   reconcileSendgridDomain,
   reconcileSendgridPool,
   reconcileSendgridWebhook,
-  upsertNewsletterDefault,
   upsertPoolBinding,
   upsertSendingIp,
   upsertSendingPool,
@@ -43,6 +45,7 @@ import {
   searchPublicationContacts,
   updateNewsletter,
 } from "backend-lib/src/newsletters";
+import { NewsletterInfrastructureError } from "backend-lib/src/newsletterSendgrid";
 import {
   configureNewsletterTrackingDomain,
   getNewsletterTrackingDomains,
@@ -51,6 +54,21 @@ import {
   verifyNewsletterTrackingDomain,
 } from "backend-lib/src/newsletterTracking";
 import {
+  getPublisherSettings,
+  ProviderChangeCaller,
+  setManagerProviderWrites,
+  setProviderWrites,
+} from "backend-lib/src/providerChange";
+import {
+  applyProviderSettings,
+  getProviderSettings,
+  planProviderSettings,
+} from "backend-lib/src/providerSettings";
+import {
+  planWebhookMode,
+  setWebhookMode,
+} from "backend-lib/src/providerWebhooks";
+import {
   deletePublicationAutomation,
   listPublicationAutomationActions,
   listPublicationAutomationOptions,
@@ -58,10 +76,37 @@ import {
   upsertPublicationAutomation,
 } from "backend-lib/src/publicationAutomations";
 import { listPublisherAudit } from "backend-lib/src/publisherAudit";
+import {
+  getFairnessSettings,
+  putFairnessSettings,
+} from "backend-lib/src/routing/fairness";
+import {
+  getFleet,
+  setFleetState,
+  setTruckState,
+} from "backend-lib/src/routing/fleet";
+import {
+  getDomainMatrix,
+  getNewsletterEligibility,
+} from "backend-lib/src/routing/matrix";
+import {
+  deleteScopePolicy,
+  listScopePolicies,
+  putScopePolicy,
+} from "backend-lib/src/routing/scopes";
+import { previewRoute } from "backend-lib/src/routing/select";
+import {
+  getRoutingPolicies,
+  putRoutingPolicy,
+} from "backend-lib/src/routing/store";
 import { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import * as contracts from "isomorphic-lib/src/publications";
 
-async function respond(reply: FastifyReply, action: () => Promise<unknown>) {
+async function respond(
+  reply: FastifyReply,
+  action: () => Promise<unknown>,
+  providerFailure = false,
+) {
   try {
     return reply.send({ data: await action() });
   } catch (error) {
@@ -70,6 +115,17 @@ async function respond(reply: FastifyReply, action: () => Promise<unknown>) {
         code: "tracking_provider_failed",
         message: "tracking provider failed",
       });
+    }
+    // gated provider failures
+    if (
+      providerFailure &&
+      error instanceof NewsletterInfrastructureError &&
+      error.statusCode === 502 &&
+      /^[a-zA-Z0-9_]+$/.test(error.code)
+    ) {
+      return reply
+        .status(502)
+        .send({ code: error.code, message: error.code.replace(/_/g, " ") });
     }
     if (
       error instanceof Error &&
@@ -142,6 +198,21 @@ function heldMailboxActor(request: FastifyRequest): string {
   if (request.adminApiKeyId) return `api-key:${request.adminApiKeyId}`;
   const memberId = request.requestContext.get("member")?.id;
   return memberId ? `member:${memberId}` : "unknown";
+}
+
+function providerCaller(
+  request: FastifyRequest,
+  workspaceId: string,
+): ProviderChangeCaller {
+  const { requestContext } = request;
+  return {
+    actor: heldMailboxActor(request),
+    hasMember: !!requestContext.get("member"),
+    viaKey: !!request.adminApiKeyId,
+    roles: (requestContext.get("memberRoles") ?? [])
+      .filter((role) => role.workspaceId === workspaceId)
+      .map((role) => role.role),
+  };
 }
 
 /** Registered identically for browser sessions and scoped workspace bearer keys. */
@@ -262,8 +333,12 @@ export default async function publicationsController(fastify: FastifyInstance) {
       respond(reply, () =>
         createPublisher({
           ...request.body,
-          memberId: request.apiKeyAccountPrincipal?.ownerMemberId ?? request.requestContext.get("member")?.id,
-          principal: request.adminApiKeyId ? request.apiKeyAccountPrincipal : request.googleAccountPrincipal,
+          memberId:
+            request.apiKeyAccountPrincipal?.ownerMemberId ??
+            request.requestContext.get("member")?.id,
+          principal: request.adminApiKeyId
+            ? request.apiKeyAccountPrincipal
+            : request.googleAccountPrincipal,
         }),
       ),
   );
@@ -433,7 +508,7 @@ export default async function publicationsController(fastify: FastifyInstance) {
       schema: {
         ...base,
         description:
-          "Read independent ESP accounts, their resources and optional newsletter defaults. Never returns stored keys.",
+          "Read independent ESP accounts and their resources. Never returns stored keys.",
         querystring: contracts.PublisherQuery,
       },
     },
@@ -448,17 +523,17 @@ export default async function publicationsController(fastify: FastifyInstance) {
       schema: {
         ...base,
         description:
-          "Register or edit one independent ESP account locally. Keys are write-only; no subuser or provider resource is provisioned.",
-        body: contracts.ConfigureSendgridAccountRequest,
+          "Register or edit one independent ESP account (SendGrid or Telnyx) locally. Keys are write-only; no subuser or provider resource is provisioned.",
+        body: contracts.ConfigureEspAccountRequest,
       },
     },
     async (request, reply) =>
       respond(reply, async () => {
         const { workspaceId, ...body } = request.body;
-        return configureSendgridAccount({
-          ...body,
-          publisherId: await publisher(workspaceId),
-        });
+        return configureEspAccount(
+          { ...body, publisherId: await publisher(workspaceId) },
+          heldMailboxActor(request),
+        );
       }),
   );
   f.post(
@@ -632,22 +707,420 @@ export default async function publicationsController(fastify: FastifyInstance) {
         });
       }),
   );
-  f.put(
-    "/infrastructure/defaults",
+  f.get(
+    "/infrastructure/routing",
     {
       schema: {
         ...base,
         description:
-          "Save or clear an optional newsletter send prefill. Explicit per-send choices override it; existing attempts are immutable.",
-        body: contracts.NewsletterDefaultRequest,
+          "Read the workspace default routing policy, the optional newsletter override with its effective entries and where each came from, and the fairness settings. An entry is an ESP account plus a lane (automatic, one pool or one IP).",
+        querystring: contracts.RoutingQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const publisherId = await publisher(request.query.workspaceId);
+        const input = { publisherId, newsletterId: request.query.newsletterId };
+        return {
+          ...(await getRoutingPolicies(input)),
+          fairness: await getFairnessSettings(input),
+        };
+      }),
+  );
+  f.put(
+    "/infrastructure/routing",
+    {
+      schema: {
+        ...base,
+        description:
+          "Replace the workspace default routing policy, or with newsletterId that newsletter's override (inherit, exclude, replace, tier and weight overrides per entry). Selection is by priority tier, then weighted rendezvous hashing per recipient; a send-level pin wins over both. Audited; never sends mail.",
+        body: contracts.RoutingPolicyRequest,
       },
     },
     async (request, reply) =>
       respond(reply, async () => {
         const { workspaceId, ...body } = request.body;
-        return upsertNewsletterDefault({
+        return putRoutingPolicy({
           ...body,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.post(
+    "/infrastructure/routing/preview",
+    {
+      schema: {
+        ...base,
+        description:
+          "Rank the effective routes for a newsletter, optionally for one mailbox (hashed server-side, never stored or returned), with the reason each route is unavailable. Local reads only: no provider call, no reservation, no send.",
+        body: contracts.RoutingPreviewRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, mailbox, mailboxHash, ...body } = request.body;
+        return previewRoute({
+          ...body,
+          mailboxHash: mailbox ? newsletterMailboxHash(mailbox) : mailboxHash,
           publisherId: await publisher(workspaceId),
+        });
+      }),
+  );
+  f.put(
+    "/infrastructure/routing/fairness",
+    {
+      schema: {
+        ...base,
+        description:
+          "Set optional fairness across newsletters sharing capacity: a per-newsletter capacity share (percent of each IP window) and a claim priority (lower first). Off by default, which is first come, first served. Omit newsletterId for the workspace setting, which needs enabled, share and priority; with newsletterId, an omitted field inherits. Audited.",
+        body: contracts.RoutingFairnessRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, enabled, share, priority, ...body } = request.body;
+        return putFairnessSettings({
+          ...body,
+          enabled: enabled ?? null,
+          share: share ?? null,
+          priority: priority ?? null,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.get(
+    "/infrastructure/fleet",
+    {
+      schema: {
+        ...base,
+        description:
+          "List every ESP account with its operator state, readiness snapshot, circuit state, active deferral, recent fault counts, tightest capacity headroom (null when unknown) and 24 hour attempt counts. One aggregated read: no provider call.",
+        querystring: contracts.FleetQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () =>
+        getFleet(await publisher(request.query.workspaceId)),
+      ),
+  );
+  f.get(
+    "/infrastructure/domains/matrix",
+    {
+      schema: {
+        ...base,
+        description:
+          "Read the From domain by ESP account matrix: for every domain in use by a newsletter or known to an account, each account's authorization state (verified, pending, failed, missing or not applicable) from its last stored inspection with the check time, whether the account is eligible for that From and the first blocker (sandbox, paused, draining or retired, closed release gate, stale or failed readiness, open circuit or deferral, restricted Telnyx shared domain), the newsletters using the domain and read-only DMARC. One aggregated local read: no provider call.",
+        querystring: contracts.DomainMatrixQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () =>
+        getDomainMatrix(await publisher(request.query.workspaceId)),
+      ),
+  );
+  f.get(
+    "/infrastructure/routing/eligibility",
+    {
+      schema: {
+        ...base,
+        description:
+          "List the routes of a newsletter's effective routing policy that can carry its From, per From domain (observed in its sends over 90 days, or the given senderDomain), with the blocker of each route that cannot. Uses the same eligibility rules as the claim. Local reads only: no provider call.",
+        querystring: contracts.RoutingEligibilityQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...query } = request.query;
+        return getNewsletterEligibility({
+          ...query,
+          publisherId: await publisher(workspaceId),
+        });
+      }),
+  );
+  f.put(
+    "/infrastructure/accounts/state",
+    {
+      schema: {
+        ...base,
+        description:
+          "Set one ESP account to active, paused, draining or retired. Paused and draining accounts take no new claims and queued mail routes around them; in-flight attempts finish. Audited; never sends mail.",
+        body: contracts.TruckStateRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...body } = request.body;
+        return setTruckState({
+          ...body,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.put(
+    "/infrastructure/fleet/state",
+    {
+      schema: {
+        ...base,
+        description:
+          "Pause every active ESP account of the workspace, or resume the accounts a previous pause_all paused (accounts paused individually stay paused). One audit entry lists the affected accounts; never sends mail.",
+        body: contracts.FleetStateRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...body } = request.body;
+        return setFleetState({
+          ...body,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.get(
+    "/infrastructure/capacity/scopes",
+    {
+      schema: {
+        ...base,
+        description:
+          "List the account and domain capacity policies of the workspace, optionally for one ESP account, with status, limits, warm-up schedule, effective limits and usage in the current UTC hour and day. An account or domain without a policy is not capacity-limited at that scope; physical IP limits apply separately.",
+        querystring: contracts.CapacityScopesQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () =>
+        listScopePolicies(await publisher(request.query.workspaceId), {
+          accountId: request.query.accountId,
+        }),
+      ),
+  );
+  f.put(
+    "/infrastructure/capacity/scopes",
+    {
+      schema: {
+        ...base,
+        description:
+          "Create or update one account or domain capacity policy (hourly and daily limits in UTC windows, optional warm-up schedule). A new policy is paused and never admits until set active; omitted status and warm-up fields keep their stored values. A send is charged to every scope that has a policy, all or nothing. Audited; never sends mail.",
+        body: contracts.CapacityScopePolicyRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...body } = request.body;
+        return putScopePolicy({
+          ...body,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.delete(
+    "/infrastructure/capacity/scopes",
+    {
+      schema: {
+        ...base,
+        description:
+          "Delete one account or domain capacity policy with its budgets and usage in one transaction; the scope returns to no limit (physical IP limits still apply). Destructive and audited; never sends mail.",
+        querystring: contracts.CapacityScopeDeleteQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...body } = request.query;
+        return deleteScopePolicy({
+          ...body,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  const changeBase = {
+    ...base,
+    response: { ...response, 502: contracts.PublicationErrorResponse },
+  };
+  f.get(
+    "/infrastructure/accounts/settings",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Read the account-wide settings of one ESP account straight from the provider: tracking defaults, event webhooks (SendGrid), domain status with read-only DMARC and inbound state (Telnyx), webhook state per domain, the provider-writes gate, the webhook mode and whether the caller may change provider settings. Reads only; never returns keys.",
+        querystring: contracts.ProviderSettingsQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, accountId } = request.query;
+          return getProviderSettings({
+            publisherId: await trackingPublisher(request, workspaceId),
+            accountId,
+            caller: providerCaller(request, workspaceId),
+          });
+        },
+        true,
+      ),
+  );
+  f.post(
+    "/infrastructure/accounts/settings/plan",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Plan provider setting changes without writing anything: reads the provider, returns each old to new value, warnings and a planHash. DMARC and inbound routing are read-only and never accepted.",
+        body: contracts.ProviderSettingsPlanRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, ...body } = request.body;
+          return planProviderSettings({
+            ...body,
+            publisherId: await trackingPublisher(request, workspaceId),
+          });
+        },
+        true,
+      ),
+  );
+  f.put(
+    "/infrastructure/accounts/settings",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Apply a confirmed provider settings plan. Requires confirm=true and the planHash (409 plan_stale when the provider or account changed), provider writes switched on for the account, and an Admin or a WorkspaceManager while manager provider changes are permitted. Audited before the provider call and again with the result. Never changes how Dittofeed newsletters are sent.",
+        body: contracts.ProviderSettingsApplyRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, confirm: _confirm, ...body } = request.body;
+          return applyProviderSettings({
+            ...body,
+            publisherId: await trackingPublisher(request, workspaceId),
+            caller: providerCaller(request, workspaceId),
+          });
+        },
+        true,
+      ),
+  );
+  f.put(
+    "/infrastructure/accounts/provider-writes",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Switch provider writes on or off for one ESP account (confirm=true). An Admin, or a WorkspaceManager while manager provider changes are permitted. Audited; cannot be switched off while the webhook mode is automatic.",
+        body: contracts.ProviderWritesRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, accountId, enabled } = request.body;
+          return setProviderWrites({
+            publisherId: await trackingPublisher(request, workspaceId),
+            accountId,
+            enabled,
+            caller: providerCaller(request, workspaceId),
+          });
+        },
+        true,
+      ),
+  );
+  f.post(
+    "/infrastructure/accounts/webhook-mode/plan",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Plan a webhook management mode change without writing: the provider webhooks automatic mode would create or update, foreign webhooks it leaves alone, preconditions, the provider-writes change and a planHash. Switching to manual needs no provider call.",
+        body: contracts.WebhookModePlanRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, ...body } = request.body;
+          return planWebhookMode({
+            ...body,
+            publisherId: await trackingPublisher(request, workspaceId),
+          });
+        },
+        true,
+      ),
+  );
+  f.put(
+    "/infrastructure/accounts/webhook-mode",
+    {
+      schema: {
+        ...changeBase,
+        description:
+          "Switch an ESP account between manual and automatic webhook management (confirm=true and the planHash). Automatic also switches provider writes on in the same transaction; manual switches them off only when automatic mode switched them on. Provider webhooks are created after the commit and a failed sync stays visible on the account. An Admin, or a WorkspaceManager while manager provider changes are permitted. Audited.",
+        body: contracts.WebhookModeRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(
+        reply,
+        async () => {
+          const { workspaceId, accountId, mode, planHash } = request.body;
+          return setWebhookMode({
+            publisherId: await trackingPublisher(request, workspaceId),
+            accountId,
+            mode,
+            planHash,
+            caller: providerCaller(request, workspaceId),
+          });
+        },
+        true,
+      ),
+  );
+  f.get(
+    "/infrastructure/publisher-settings",
+    {
+      schema: {
+        ...base,
+        description:
+          "Read whether WorkspaceManagers may change provider settings (managerProviderWrites) and whether the caller may change providers or this permission.",
+        querystring: contracts.PublisherSettingsQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId } = request.query;
+        return getPublisherSettings(
+          await trackingPublisher(request, workspaceId),
+          providerCaller(request, workspaceId),
+        );
+      }),
+  );
+  f.put(
+    "/infrastructure/publisher-settings",
+    {
+      schema: {
+        ...base,
+        description:
+          "Admin only: allow or forbid WorkspaceManagers from changing provider settings, provider writes and webhook mode (confirm=true). On by default. Audited.",
+        body: contracts.PublisherSettingsRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, managerProviderWrites } = request.body;
+        return setManagerProviderWrites({
+          publisherId: await trackingPublisher(request, workspaceId),
+          enabled: managerProviderWrites,
+          caller: providerCaller(request, workspaceId),
         });
       }),
   );
@@ -832,6 +1305,41 @@ export default async function publicationsController(fastify: FastifyInstance) {
       }),
   );
   f.get(
+    "/click-tracking/settings",
+    {
+      schema: {
+        ...base,
+        description:
+          "Read the workspace click tracking mode and per-newsletter overrides. A null workspace mode means each SendGrid account's own setting applies; a null newsletter value inherits the workspace mode.",
+        querystring: contracts.PublisherQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () =>
+        getClickTrackingSettings(await publisher(request.query.workspaceId)),
+      ),
+  );
+  f.put(
+    "/click-tracking/settings",
+    {
+      schema: {
+        ...base,
+        description:
+          "Set click tracking for every email: off, or provider (links rewritten by the sending provider). Omit newsletterId for the workspace mode, which cannot be set back to null; with newsletterId, null mode inherits the workspace mode.",
+        body: contracts.ClickTrackingSettingsRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...body } = request.body;
+        return updateClickTrackingSettings({
+          ...body,
+          publisherId: await trackingPublisher(request, workspaceId, true),
+          actor: heldMailboxActor(request),
+        });
+      }),
+  );
+  f.get(
     "/history",
     {
       schema: {
@@ -983,16 +1491,23 @@ export default async function publicationsController(fastify: FastifyInstance) {
       schema: {
         ...base,
         description:
-          "Inspect scoped historical delivery observations and conservative shared-IP admission budgets.",
+          "Inspect scoped historical delivery observations, conservative shared-IP admission budgets and account and domain capacity policies. Optional periodStart and periodEnd (ISO date-times, default the last 30 days, at most 366 days). With includeTrucks=true it adds a per ESP account and per newsletter breakdown from the attempt ledger (accepted, refused, deferred, failed over, failed, unknown) with provider outcomes attributed to the accepting account.",
         querystring: contracts.DeliveryHealthQuery,
       },
     },
     async (request, reply) =>
-      respond(reply, async () =>
-        getPublisherDeliveryHealth(
-          await publisher(request.query.workspaceId),
-          request.query.accountId,
-        ),
-      ),
+      respond(reply, async () => {
+        const { workspaceId, accountId, periodStart, periodEnd, includeTrucks } =
+          request.query;
+        return getPublisherDeliveryHealth(
+          await publisher(workspaceId),
+          accountId,
+          {
+            ...(periodStart ? { periodStart: new Date(periodStart) } : {}),
+            ...(periodEnd ? { periodEnd: new Date(periodEnd) } : {}),
+            trucks: includeTrucks === true,
+          },
+        );
+      }),
   );
 }

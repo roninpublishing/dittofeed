@@ -1,4 +1,5 @@
 import { WorkspaceDomain } from "../../lib/workspaceDomains";
+import { parseCapacityScopes } from "./capacityScopesState";
 import {
   buildDomainTableRows,
   DomainTableRow,
@@ -82,6 +83,8 @@ it("sorts numeric metrics as numbers, keeps unknown/N-A last in both directions,
     owner: "ESP",
     status: "active",
     use: "—",
+    capacity: null,
+    dmarc: "",
   };
   const rows = [
     { ...base, id: "unknown", metrics: { delivered: null } },
@@ -146,4 +149,53 @@ it("sorts hostnames naturally and retains known attempt volumes when analytics a
       (row) => row.id,
     ),
   ).toEqual(["news10", "sending"]);
+});
+
+it("shows domain capacity per account and sorts unknown last", () => {
+  const policy = (hostname: string, remaining: number, status: string) => ({
+    accountId: "same-id",
+    accountName: "Primary ESP",
+    scopeKind: "domain",
+    scopeKey: hostname,
+    status,
+    hourlyLimit: 10,
+    dailyLimit: 100,
+    windows: [{ window: "hourly", limit: 10, reserved: 0, remaining }],
+  });
+  const { scopes } = parseCapacityScopes({
+    scopes: [
+      policy("news2.example.test", 4, "active"),
+      { ...policy("news2.example.test", 0, "paused"), accountId: "other" },
+    ],
+  });
+  const rows = buildDomainTableRows(domains, owners, undefined, scopes);
+  expect(rows.find((row) => row.id === "sending")?.capacity).toEqual({
+    label: "4 hourly",
+    value: 4,
+  });
+  expect(rows.find((row) => row.id === "tracking")?.capacity).toBeNull();
+  const none = buildDomainTableRows(domains, owners, undefined, []);
+  expect(none.find((row) => row.id === "sending")?.capacity).toEqual({
+    label: "Unknown",
+    value: null,
+  });
+  const base = rows.find((row) => row.id === "sending");
+  if (!base) throw new Error("Sending fixture missing");
+  const paused = {
+    ...base,
+    id: "paused",
+    capacity: { label: "Paused", value: 0 },
+  };
+  const unknown = {
+    ...base,
+    id: "unknown",
+    capacity: { label: "Unknown", value: null },
+  };
+  const data = [unknown, base, paused];
+  for (const direction of ["asc", "desc"] as const)
+    expect(
+      selectDomainTableRows(data, emptyDomainFilters, "capacity", direction)
+        .map((row) => row.id)
+        .pop(),
+    ).toBe("unknown");
 });

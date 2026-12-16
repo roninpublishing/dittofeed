@@ -1,4 +1,9 @@
-import { patched, proxyActivities } from "@temporalio/workflow";
+import {
+  isCancellation,
+  log,
+  patched,
+  proxyActivities,
+} from "@temporalio/workflow";
 
 import type * as activities from "./temporal/activities";
 
@@ -30,14 +35,32 @@ const {
 export const GLOBAL_CRON_ID = "global-cron-workflow";
 
 export async function globalCronWorkflow() {
-  await emitGlobalSignals();
+  // activity isolation
+  const isolated = patched("global-cron-isolation-v1");
+  async function run(name: string, step: () => Promise<unknown>) {
+    if (!isolated) {
+      await step();
+      return;
+    }
+    try {
+      await step();
+    } catch (err) {
+      if (isCancellation(err)) throw err;
+      log.error("global cron activity failed", { activity: name });
+    }
+  }
+  await run("emitGlobalSignals", () => emitGlobalSignals());
   if (patched("telnyx-email-events-v1")) {
-    await drainTelnyxEmailEvents();
+    await run("drainTelnyxEmailEvents", () => drainTelnyxEmailEvents());
   }
   if (patched("ronin-publication-workers-v1")) {
     // Apply suppression receipts before admitting queued mail or coordinating subscribers.
-    await drainNewsletterWebhookReceipts();
-    await drainPublicationAutomations();
-    await drainNewsletterSends();
+    await run("drainNewsletterWebhookReceipts", () =>
+      drainNewsletterWebhookReceipts(),
+    );
+    await run("drainPublicationAutomations", () =>
+      drainPublicationAutomations(),
+    );
+    await run("drainNewsletterSends", () => drainNewsletterSends());
   }
 }

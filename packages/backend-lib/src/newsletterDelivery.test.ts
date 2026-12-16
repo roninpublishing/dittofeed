@@ -12,6 +12,7 @@ import * as openTracking from "./messaging/openTracking";
 import { db } from "./db";
 import {
   workspace,
+  journey,
   messageTemplate,
   subscriptionGroup,
   userProperty,
@@ -22,6 +23,7 @@ import * as sendgrid from "./destinations/sendgrid";
 import * as infrastructure from "./newsletterInfrastructure";
 import { sendEmail, testTemplate } from "./messaging";
 import { synchronizeNewsletterSubscriptionEvents } from "./newsletterSubscriptions";
+import * as subscriptions from "./newsletterSubscriptions";
 import { buildSubscriptionChangeEventInner } from "./subscriptionGroups";
 import {
   deleteNewsletterDeliveryData,
@@ -1494,6 +1496,311 @@ describe("durable newsletter sends and signed inbox", () => {
         .from(tables.sendingIpBudget)
         .where(eq(tables.sendingIpBudget.ipId, ipId)),
     ).toHaveLength(0);
+  });
+
+  async function setNewsletterPaused(index: number, paused: boolean) {
+    await db().update(workspace)
+      .set({ status: paused ? "Paused" : "Active" })
+      .where(eq(workspace.id, newsletterIds[index]!));
+    await db().update(tables.newsletter)
+      .set({ status: paused ? "paused" : "active" })
+      .where(eq(tables.newsletter.workspaceId, newsletterIds[index]!));
+  }
+  async function sendRow(id: string) {
+    const [row] = await db().select().from(tables.newsletterSend)
+      .where(eq(tables.newsletterSend.id, id));
+    return row!;
+  }
+  async function makeDue(id: string) {
+    await db().update(tables.newsletterSend).set({ nextAttemptAt: new Date(0) })
+      .where(eq(tables.newsletterSend.id, id));
+  }
+
+  it("keeps queued mail queued while the newsletter is paused and sends it after resume", async () => {
+    const queued = await enqueue();
+    const before = await sendRow(queued.sendId);
+    await setNewsletterPaused(0, true);
+    await drainNewsletterSends();
+    expect(provider).not.toHaveBeenCalled();
+    const paused = await sendRow(queued.sendId);
+    expect(paused.state).toBe("queued");
+    expect(paused.expiresAt).toEqual(before.expiresAt);
+    await setNewsletterPaused(0, false);
+    await makeDue(queued.sendId);
+    await drainNewsletterSends();
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect((await sendRow(queued.sendId)).state).toBe("accepted");
+  });
+
+  it("returns a claimed send to the queue when a pause lands before submission", async () => {
+    const queued = await enqueue();
+    let calls = 0;
+    jest.mocked(infrastructure.verifyPinnedNewsletterSelection)
+      .mockImplementation(async () => {
+        calls += 1;
+        if (calls === 1) await setNewsletterPaused(0, true);
+      });
+    await drainNewsletterSends();
+    expect(provider).not.toHaveBeenCalled();
+    const paused = await sendRow(queued.sendId);
+    expect(paused.state).toBe("queued");
+    expect(paused.reservedAt).not.toBeNull();
+    await setNewsletterPaused(0, false);
+    await makeDue(queued.sendId);
+    await drainNewsletterSends();
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect((await sendRow(queued.sendId)).state).toBe("accepted");
+  });
+
+  it("treats a paused journey as a deferral, not a cancellation", async () => {
+    const queued = await enqueue();
+    const row = await sendRow(queued.sendId);
+    const envelope: { tags: Record<string, string> } = JSON.parse(decrypt(row.encryptedPayload!)!);
+    const journeyId = randomUUID();
+    envelope.tags.journeyId = journeyId;
+    await db().insert(journey).values({
+      id: journeyId,
+      workspaceId: queued.workspaceId,
+      name: "paused journey",
+      status: "Paused",
+    });
+    await db().update(tables.newsletterSend)
+      .set({ encryptedPayload: encrypt(JSON.stringify(envelope)), journeyId })
+      .where(eq(tables.newsletterSend.id, queued.sendId));
+    await drainNewsletterSends();
+    expect(provider).not.toHaveBeenCalled();
+    expect((await sendRow(queued.sendId)).state).toBe("queued");
+    await db().update(journey).set({ status: "Running" }).where(eq(journey.id, journeyId));
+    await makeDue(queued.sendId);
+    await drainNewsletterSends();
+    expect(provider).toHaveBeenCalledTimes(1);
+  });
+
+  it("still suppresses cancelled, expired and suppressed rows while the newsletter is paused", async () => {
+    const cancelled = await enqueue(0);
+    const expired = await enqueue(1);
+    await setNewsletterPaused(0, true);
+    await setNewsletterPaused(1, true);
+    await db().update(workspace).set({ status: "Tombstoned" })
+      .where(eq(workspace.id, newsletterIds[0]!));
+    await db().update(tables.newsletterSend)
+      .set({ expiresAt: new Date(Date.now() - 1) })
+      .where(eq(tables.newsletterSend.id, expired.sendId));
+    await drainNewsletterSends();
+    expect(provider).not.toHaveBeenCalled();
+    expect(await sendRow(cancelled.sendId)).toMatchObject({
+      state: "suppressed",
+      error: "Ineligible or suppressed",
+    });
+    expect(await sendRow(expired.sendId)).toMatchObject({
+      state: "suppressed",
+      error: "Expired",
+    });
+    const blocked = await enqueue(1);
+    await upsertPublisherSuppression({
+      publisherId,
+      email: "subscriber@example.com",
+      reason: "manual",
+    });
+    await makeDue(blocked.sendId);
+    await drainNewsletterSends();
+    expect(await sendRow(blocked.sendId)).toMatchObject({ state: "suppressed" });
+  });
+
+  it("applies expiry and cancellation to rows whose open tracking is unavailable", async () => {
+    const expired = await enqueue(0);
+    const cancelled = await enqueue(1);
+    config().enableOpenTracking = false;
+    await db().update(tables.newsletterSend)
+      .set({ expiresAt: new Date(Date.now() - 1) })
+      .where(eq(tables.newsletterSend.id, expired.sendId));
+    await db().update(workspace).set({ status: "Tombstoned" })
+      .where(eq(workspace.id, newsletterIds[1]!));
+    await drainNewsletterSends();
+    expect(await sendRow(expired.sendId)).toMatchObject({ state: "suppressed", error: "Expired" });
+    expect(await sendRow(cancelled.sendId)).toMatchObject({ state: "suppressed" });
+    expect(provider).not.toHaveBeenCalled();
+    config().enableOpenTracking = true;
+    const live = await enqueue(0);
+    config().enableOpenTracking = false;
+    await drainNewsletterSends();
+    expect(await sendRow(live.sendId)).toMatchObject({
+      state: "queued",
+      error: "Open tracking unavailable",
+    });
+  });
+
+  function fakeClockOnly() {
+    jest.useFakeTimers({
+      now: Date.now(),
+      doNotFake: [
+        "hrtime",
+        "nextTick",
+        "performance",
+        "queueMicrotask",
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+        "requestIdleCallback",
+        "cancelIdleCallback",
+        "setImmediate",
+        "clearImmediate",
+        "setInterval",
+        "clearInterval",
+        "setTimeout",
+        "clearTimeout",
+      ],
+    });
+  }
+
+  it("does not admit a send that expires during provider inspection", async () => {
+    const early = await enqueue();
+    let calls = 0;
+    jest.mocked(infrastructure.verifyPinnedNewsletterSelection)
+      .mockImplementation(async () => {
+        calls += 1;
+        if (calls === 1) jest.setSystemTime(Date.now() + 25 * 3_600_000);
+      });
+    fakeClockOnly();
+    try {
+      await drainNewsletterSends();
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(provider).not.toHaveBeenCalled();
+    expect(await sendRow(early.sendId)).toMatchObject({ state: "suppressed", error: "Expired" });
+    expect(await db().select().from(tables.sendingIpBudget)
+      .where(eq(tables.sendingIpBudget.ipId, ipId))).toHaveLength(0);
+
+    const late = await enqueue(0);
+    calls = 0;
+    jest.mocked(infrastructure.verifyPinnedNewsletterSelection)
+      .mockImplementation(async () => {
+        calls += 1;
+        if (calls === 2) jest.setSystemTime(Date.now() + 25 * 3_600_000);
+      });
+    fakeClockOnly();
+    try {
+      await drainNewsletterSends();
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(provider).not.toHaveBeenCalled();
+    expect(await sendRow(late.sendId)).toMatchObject({ state: "suppressed", error: "Expired" });
+  });
+
+  it("requeues a claim whose reservation window ended before submission and reserves the actual window", async () => {
+    const queued = await enqueue();
+    const claimedAt = Date.now();
+    let calls = 0;
+    jest.mocked(infrastructure.verifyPinnedNewsletterSelection)
+      .mockImplementation(async () => {
+        calls += 1;
+        if (calls === 2) jest.setSystemTime(claimedAt + 90 * 60_000);
+      });
+    fakeClockOnly();
+    try {
+      await drainNewsletterSends();
+      expect(provider).not.toHaveBeenCalled();
+      expect(await sendRow(queued.sendId)).toMatchObject({
+        state: "queued",
+        error: "Capacity window advanced",
+      });
+      await makeDue(queued.sendId);
+      await drainNewsletterSends();
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(provider).toHaveBeenCalledTimes(1);
+    const budgets = await db().select().from(tables.sendingIpBudget)
+      .where(and(
+        eq(tables.sendingIpBudget.ipId, ipId),
+        eq(tables.sendingIpBudget.windowSeconds, 3600),
+      ));
+    expect(budgets.map((budget) => budget.windowStart.getTime()).sort()).toEqual([
+      Math.floor(claimedAt / 3_600_000) * 3_600_000,
+      Math.floor((claimedAt + 90 * 60_000) / 3_600_000) * 3_600_000,
+    ].sort());
+  });
+
+  it("keeps a verified physical-IP restriction after an unrelated revision change on its account", async () => {
+    await db().update(tables.sendingIp).set({ status: "paused", hourlyLimit: 0 })
+      .where(eq(tables.sendingIp.id, ipIds[1]!));
+    await db().update(tables.publisherSendgridAccount).set({ revision: 2 })
+      .where(eq(tables.publisherSendgridAccount.id, accountIds[1]!));
+    const queued = await enqueue(0);
+    await drainNewsletterSends();
+    expect(provider).not.toHaveBeenCalled();
+    expect(await sendRow(queued.sendId)).toMatchObject({
+      state: "queued",
+      error: "Capacity deferred",
+    });
+  });
+
+  describe("receipt isolation", () => {
+    async function acceptedSend() {
+      const queued = await enqueue();
+      await drainNewsletterSends();
+      const row = await sendRow(queued.sendId);
+      projection.mockClear();
+      return row;
+    }
+    async function receiptRow(eventId: string) {
+      const [row] = await db().select().from(tables.newsletterWebhookReceipt)
+        .where(and(
+          eq(tables.newsletterWebhookReceipt.connectionId, connectionIds[0]!),
+          eq(tables.newsletterWebhookReceipt.eventId, eventId),
+        ));
+      return row!;
+    }
+
+    it("defers an undecodable receipt without blocking later receipts", async () => {
+      const row = await acceptedSend();
+      await db().insert(tables.newsletterWebhookReceipt).values({
+        connectionId: connectionIds[0]!,
+        eventId: "poison",
+        encryptedPayload: encrypt("{not json"),
+        nextAttemptAt: new Date(0),
+      });
+      await callback(0, [{
+        event: "processed",
+        timestamp: Math.floor(Date.now() / 1000) - 60,
+        email: "subscriber@example.com",
+        sg_event_id: "valid-after-poison",
+        sg_message_id: `${row.providerMessageId ?? ""}.filter`,
+        "smtp-id": "<provider-smtp>",
+      }]);
+      await expect(drainNewsletterWebhookReceipts()).resolves.toBeUndefined();
+      expect(projection).toHaveBeenCalledTimes(1);
+      expect((await receiptRow("valid-after-poison")).processedAt).not.toBeNull();
+      const poison = await receiptRow("poison");
+      expect(poison.processedAt).toBeNull();
+      expect(poison.attempts).toBe(1);
+      expect(poison.nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
+    });
+
+    it("records retry bookkeeping after a SQL failure aborts the receipt transaction", async () => {
+      const row = await acceptedSend();
+      await callback(0, [{
+        event: "unsubscribe",
+        timestamp: Math.floor(Date.now() / 1000) - 60,
+        email: "subscriber@example.com",
+        sg_event_id: "unsubscribe-sql-failure",
+        sg_message_id: `${row.providerMessageId ?? ""}.filter`,
+      }]);
+      jest.spyOn(subscriptions, "upsertNewsletterConsent")
+        .mockImplementationOnce(async (tx) => {
+          await tx.execute(sql`select 1/0`);
+        });
+      await expect(drainNewsletterWebhookReceipts()).resolves.toBeUndefined();
+      const failed = await receiptRow("unsubscribe-sql-failure");
+      expect(failed.processedAt).toBeNull();
+      expect(failed.attempts).toBe(1);
+      expect(failed.nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
+      await db().update(tables.newsletterWebhookReceipt).set({ nextAttemptAt: new Date(0) })
+        .where(eq(tables.newsletterWebhookReceipt.id, failed.id));
+      await drainNewsletterWebhookReceipts();
+      expect((await receiptRow("unsubscribe-sql-failure")).processedAt).not.toBeNull();
+    });
   });
   it("synchronizes native unsubscribe before a first send and protects newer explicit resubscribe from late callbacks", async () => {
     const workspaceId = newsletterIds[0]!;

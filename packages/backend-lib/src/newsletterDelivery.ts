@@ -33,6 +33,7 @@ import {
   newsletterWebhookReceipt,
   newsletterErasure,
 } from "./db/publisherSchema";
+import logger from "./logger";
 import { verifyTimestampedSignature } from "./crypto";
 import { sendMail, sendgridEventToDF } from "./destinations/sendgrid";
 import {
@@ -365,24 +366,34 @@ async function reserveCapacity(tx: Tx, row: Send, now: Date): Promise<boolean> {
     if (!root || root.canonicalIpId !== id) return false;
   }
   const verified = await tx
-    .select({ ip: sendingIp })
+    .select({ ip: sendingIp, accountRevision: publisherSendgridAccount.revision })
     .from(sendingIp)
     .innerJoin(
       publisherSendgridAccount,
       and(
         eq(publisherSendgridAccount.id, sendingIp.accountId),
         eq(publisherSendgridAccount.publisherId, sendingIp.publisherId),
-        eq(publisherSendgridAccount.revision, sendingIp.verifiedAccountRevision),
       ),
     )
     .where(and(
       inArray(sendingIp.canonicalIpId, canonicalIds),
       isNotNull(sendingIp.providerVerifiedAt),
     ));
+  // peer restrictions
   const peers = verified.map(({ ip }) => ip);
   // A local claim of an address is not evidence of provider ownership. Draft
   // aliases cannot constrain other accounts, nor authorize their own sends.
-  if (candidates.some((ip) => !peers.some((peer) => peer.id === ip.id))) return false;
+  if (
+    candidates.some(
+      (ip) =>
+        !verified.some(
+          (peer) =>
+            peer.ip.id === ip.id &&
+            peer.ip.verifiedAccountRevision === peer.accountRevision,
+        ),
+    )
+  )
+    return false;
   const reservations: { ipId: string; start: Date; seconds: number }[] = [];
   for (const ipId of canonicalIds) {
     const physical = peers.filter((ip) => ip.canonicalIpId === ipId);
@@ -511,8 +522,10 @@ async function eligible(
     .innerJoin(workspace, eq(workspace.id, newsletter.workspaceId))
     .where(eq(newsletter.workspaceId, row.workspaceId))
     .limit(1);
-  if (!child || child.workspace.status !== "Active") return "cancelled";
-  if (child.newsletter.status !== "active") return "paused";
+  if (!child || child.workspace.status === "Tombstoned") return "cancelled";
+  // pause handling
+  let paused =
+    child.workspace.status !== "Active" || child.newsletter.status !== "active";
   if (envelope.tags.broadcastId) {
     const [campaign] = await db()
       .select()
@@ -531,7 +544,7 @@ async function eligible(
       campaign.statusV2 === "Failed"
     )
       return "cancelled";
-    if (campaign.statusV2 === "Paused") return "paused";
+    if (campaign.statusV2 === "Paused") paused = true;
   }
   if (envelope.tags.journeyId) {
     const [flow] = await db()
@@ -545,7 +558,7 @@ async function eligible(
       )
       .limit(1);
     if (!flow || flow.status === "NotStarted") return "cancelled";
-    if (flow.status === "Paused") return "paused";
+    if (flow.status === "Paused") paused = true;
   }
   if (envelope.subscriptionGroupId) {
     const groups = await getSubscriptionGroupsWithAssignments({
@@ -559,7 +572,7 @@ async function eligible(
     )
       return "cancelled";
   }
-  return "ready";
+  return paused ? "paused" : "ready";
 }
 
 export interface NewsletterEmailInput {
@@ -807,14 +820,6 @@ async function attemptNewsletterSend(id: string): Promise<void> {
       .for("update", { skipLocked: true });
     if (!row || !row.encryptedPayload || !row.encryptedCredential) return false;
     const envelope = unpack<Envelope>(row.encryptedPayload);
-    if (!openTrackingReady(row, envelope)) {
-      await tx.update(newsletterSend).set({
-        error: "Open tracking unavailable",
-        nextAttemptAt: new Date(Date.now() + 60_000),
-        updatedAt: new Date(),
-      }).where(eq(newsletterSend.id, id));
-      return false;
-    }
     const now = new Date();
     const status = await eligible(row, envelope);
     if (
@@ -830,6 +835,14 @@ async function attemptNewsletterSend(id: string): Promise<void> {
           updatedAt: now,
         })
         .where(eq(newsletterSend.id, id));
+      return false;
+    }
+    if (!openTrackingReady(row, envelope)) {
+      await tx.update(newsletterSend).set({
+        error: "Open tracking unavailable",
+        nextAttemptAt: new Date(Date.now() + 60_000),
+        updatedAt: new Date(),
+      }).where(eq(newsletterSend.id, id));
       return false;
     }
     const [account] = await tx
@@ -885,7 +898,16 @@ async function attemptNewsletterSend(id: string): Promise<void> {
         .where(eq(newsletterSend.id, id));
       return false;
     }
-    if (!(await reserveCapacity(tx, row, now))) {
+    // admission time
+    const admittedAt = new Date();
+    if (row.expiresAt <= admittedAt) {
+      await tx
+        .update(newsletterSend)
+        .set({ state: "suppressed", error: "Expired", updatedAt: admittedAt })
+        .where(eq(newsletterSend.id, id));
+      return false;
+    }
+    if (!(await reserveCapacity(tx, row, admittedAt))) {
       await tx
         .update(newsletterSend)
         .set({
@@ -900,10 +922,10 @@ async function attemptNewsletterSend(id: string): Promise<void> {
       .update(newsletterSend)
       .set({
         state: "submitting",
-        reservedAt: now,
+        reservedAt: admittedAt,
         attempts: row.attempts + 1,
         error: null,
-        updatedAt: now,
+        updatedAt: admittedAt,
       })
       .where(eq(newsletterSend.id, id));
     return true;
@@ -964,15 +986,25 @@ async function attemptNewsletterSend(id: string): Promise<void> {
         .where(eq(newsletterSend.id, id));
       return;
     }
-    if (
-      (await isSuppressed(tx, row, envelope)) ||
-      (await eligible(row, envelope)) !== "ready"
-    ) {
+    const submitStatus = await eligible(row, envelope);
+    if (submitStatus === "cancelled" || (await isSuppressed(tx, row, envelope))) {
       await tx
         .update(newsletterSend)
         .set({
           state: "suppressed",
           error: "Ineligible or suppressed",
+          updatedAt: new Date(),
+        })
+        .where(eq(newsletterSend.id, id));
+      return;
+    }
+    if (submitStatus === "paused") {
+      await tx
+        .update(newsletterSend)
+        .set({
+          state: "queued",
+          error: "Release gate closed or paused",
+          nextAttemptAt: new Date(Date.now() + 60_000),
           updatedAt: new Date(),
         })
         .where(eq(newsletterSend.id, id));
@@ -999,6 +1031,34 @@ async function attemptNewsletterSend(id: string): Promise<void> {
           error: "Pinned ESP selection not verified",
           nextAttemptAt: new Date(Date.now() + 60_000),
           updatedAt: new Date(),
+        })
+        .where(eq(newsletterSend.id, id));
+      return;
+    }
+    // admission window
+    const submitAt = new Date();
+    if (row.expiresAt <= submitAt) {
+      await tx
+        .update(newsletterSend)
+        .set({ state: "suppressed", error: "Expired", updatedAt: submitAt })
+        .where(eq(newsletterSend.id, id));
+      return;
+    }
+    if (
+      !row.reservedAt ||
+      [3600, 86400].some(
+        (seconds) =>
+          windowStart(row.reservedAt!, seconds).getTime() !==
+          windowStart(submitAt, seconds).getTime(),
+      )
+    ) {
+      await tx
+        .update(newsletterSend)
+        .set({
+          state: "queued",
+          error: "Capacity window advanced",
+          nextAttemptAt: submitAt,
+          updatedAt: submitAt,
         })
         .where(eq(newsletterSend.id, id));
       return;
@@ -1570,6 +1630,44 @@ export function newsletterSuppressionReason(event: {
     return "invalid_mailbox";
   return null;
 }
+
+async function recordReceiptFailure(id: string, error: unknown): Promise<void> {
+  logger().error(
+    {
+      receiptId: id,
+      errorName: error instanceof Error ? error.name : typeof error,
+      errorCode:
+        error instanceof Error && "code" in error && typeof error.code === "string"
+          ? error.code
+          : undefined,
+    },
+    "Newsletter webhook receipt processing failed",
+  );
+  // fresh statement after rollback
+  try {
+    await db()
+      .update(newsletterWebhookReceipt)
+      .set({
+        attempts: sql`${newsletterWebhookReceipt.attempts} + 1`,
+        nextAttemptAt: sql`now() + least(3600000, 30000 * power(2, least(${newsletterWebhookReceipt.attempts}, 7))) * interval '1 millisecond'`,
+      })
+      .where(
+        and(
+          eq(newsletterWebhookReceipt.id, id),
+          isNull(newsletterWebhookReceipt.processedAt),
+        ),
+      );
+  } catch (bookkeeping) {
+    logger().error(
+      {
+        receiptId: id,
+        errorName:
+          bookkeeping instanceof Error ? bookkeeping.name : typeof bookkeeping,
+      },
+      "Newsletter webhook receipt retry bookkeeping failed",
+    );
+  }
+}
 export async function drainNewsletterWebhookReceipts(): Promise<void> {
   const candidates = await db()
     .select({
@@ -1591,7 +1689,8 @@ export async function drainNewsletterWebhookReceipts(): Promise<void> {
     )
     .orderBy(newsletterWebhookReceipt.nextAttemptAt)
     .limit(100);
-  for (const candidate of candidates) {
+  // per-receipt boundary
+  const processReceipt = async (candidate: (typeof candidates)[number]) => {
     const hint = candidate.encryptedPayload
       ? await correlate(
           db(),
@@ -1675,199 +1774,190 @@ export async function drainNewsletterWebhookReceipts(): Promise<void> {
         .update(newsletterWebhookReceipt)
         .set({ sendId: row.id })
         .where(eq(newsletterWebhookReceipt.id, receipt.id));
-      try {
+      if (
+        row.providerMessageId &&
+        event.sg_message_id &&
+        providerIdentity(row.providerMessageId) !==
+          providerIdentity(event.sg_message_id)
+      ) {
+        await tx
+          .update(newsletterWebhookReceipt)
+          .set({ processedAt: new Date() })
+          .where(eq(newsletterWebhookReceipt.id, receipt.id));
+        return;
+      }
+      if (
+        event.event === "processed" &&
+        typeof event["smtp-id"] === "string"
+      ) {
+        await tx
+          .update(newsletterSend)
+          .set({ providerSmtpId: event["smtp-id"].replace(/[<>]/g, "") })
+          .where(eq(newsletterSend.id, row.id));
+      }
+      const actualIp = observedSendingIp(event);
+      if (actualIp) {
+        await tx
+          .update(newsletterSend)
+          .set({ actualIp })
+          .where(eq(newsletterSend.id, row.id));
+      }
+      const envelope = unpack<Envelope>(row.encryptedPayload);
+      const reason = newsletterSuppressionReason(event);
+      if (reason)
+        await tx
+          .insert(publisherSuppression)
+          .values({
+            publisherId: row.publisherId,
+            mailboxHash: newsletterMailboxHash(event.email),
+            encryptedMailbox: encrypt(event.email),
+            reason,
+            sourceNewsletterId: row.workspaceId,
+            sourceEventId: receipt.eventId,
+          })
+          .onConflictDoUpdate({
+            target: [
+              publisherSuppression.publisherId,
+              publisherSuppression.mailboxHash,
+              publisherSuppression.reason,
+            ],
+            set: { active: true, updatedAt: new Date() },
+          });
+      const messageId = uuidv5(
+        `newsletter-webhook:${receipt.connectionId}:${receipt.eventId}`,
+        row.workspaceId,
+      );
+      const isPrimary =
+        row.mailboxHash === newsletterMailboxHash(event.email);
+      if (isPrimary) {
+        const timestamp = new Date(event.timestamp * 1000).toISOString();
         if (
-          row.providerMessageId &&
-          event.sg_message_id &&
-          providerIdentity(row.providerMessageId) !==
-            providerIdentity(event.sg_message_id)
+          ["unsubscribe", "group_unsubscribe", "group_resubscribe"].includes(
+            event.event,
+          ) &&
+          envelope.subscriptionGroupId
         ) {
-          await tx
-            .update(newsletterWebhookReceipt)
-            .set({ processedAt: new Date() })
-            .where(eq(newsletterWebhookReceipt.id, receipt.id));
-          return;
-        }
-        if (
-          event.event === "processed" &&
-          typeof event["smtp-id"] === "string"
-        ) {
-          await tx
-            .update(newsletterSend)
-            .set({ providerSmtpId: event["smtp-id"].replace(/[<>]/g, "") })
-            .where(eq(newsletterSend.id, row.id));
-        }
-        const actualIp = observedSendingIp(event);
-        if (actualIp) {
-          await tx
-            .update(newsletterSend)
-            .set({ actualIp })
-            .where(eq(newsletterSend.id, row.id));
-        }
-        const envelope = unpack<Envelope>(row.encryptedPayload);
-        const reason = newsletterSuppressionReason(event);
-        if (reason)
-          await tx
-            .insert(publisherSuppression)
-            .values({
-              publisherId: row.publisherId,
-              mailboxHash: newsletterMailboxHash(event.email),
-              encryptedMailbox: encrypt(event.email),
-              reason,
-              sourceNewsletterId: row.workspaceId,
-              sourceEventId: receipt.eventId,
-            })
-            .onConflictDoUpdate({
-              target: [
-                publisherSuppression.publisherId,
-                publisherSuppression.mailboxHash,
-                publisherSuppression.reason,
-              ],
-              set: { active: true, updatedAt: new Date() },
-            });
-        const messageId = uuidv5(
-          `newsletter-webhook:${receipt.connectionId}:${receipt.eventId}`,
-          row.workspaceId,
-        );
-        const isPrimary =
-          row.mailboxHash === newsletterMailboxHash(event.email);
-        if (isPrimary) {
-          const timestamp = new Date(event.timestamp * 1000).toISOString();
-          if (
-            ["unsubscribe", "group_unsubscribe", "group_resubscribe"].includes(
-              event.event,
-            ) &&
-            envelope.subscriptionGroupId
-          ) {
+          await submitBatch(
+            {
+              workspaceId: row.workspaceId,
+              data: {
+                batch: [
+                  buildSubscriptionChangeEventInner({
+                    messageId,
+                    userId: row.userId,
+                    timestamp,
+                    subscriptionGroupId: envelope.subscriptionGroupId,
+                    action:
+                      event.event === "group_resubscribe"
+                        ? SubscriptionChange.Subscribe
+                        : SubscriptionChange.Unsubscribe,
+                  }),
+                ],
+              },
+            },
+            { writeModeOverride: "ch-sync", workspaceLockHeld: true },
+          );
+        } else {
+          // Build identity ONLY from the stored send. All callback metadata,
+          // including workspaceId/userId/messageId, is discarded.
+          const normalized = sendgridEventToDF({
+            sendgridEvent: {
+              ...event,
+              ...envelope.tags,
+              event: event.event,
+              timestamp: event.timestamp,
+              email: event.email,
+              workspaceId: row.workspaceId,
+              userId: row.userId,
+              messageId: row.logicalMessageId,
+              "smtp-id": `<${row.id}>`,
+              sg_message_id:
+                event.sg_message_id ?? row.providerMessageId ?? row.id,
+              sg_event_id: receipt.eventId,
+            } as SendgridEvent,
+          });
+          if (normalized.isOk() && normalized.value.type === EventType.Track)
             await submitBatch(
               {
                 workspaceId: row.workspaceId,
                 data: {
+                  context: {
+                    source: SourceType.Webhook,
+                    provider: EmailProviderType.SendGrid,
+                  },
                   batch: [
-                    buildSubscriptionChangeEventInner({
+                    {
+                      ...normalized.value,
                       messageId,
-                      userId: row.userId,
                       timestamp,
-                      subscriptionGroupId: envelope.subscriptionGroupId,
-                      action:
-                        event.event === "group_resubscribe"
-                          ? SubscriptionChange.Subscribe
-                          : SubscriptionChange.Unsubscribe,
-                    }),
+                      properties: {
+                        ...normalized.value.properties,
+                        newsletterSendId: row.id,
+                        sendingIpId: row.ipId,
+                        sendingPoolId: row.poolId,
+                        actualIp: actualIp ?? row.actualIp,
+                        accountId: row.accountId,
+                        sendingAccountId: row.accountId,
+                        senderDomain: row.senderDomain,
+                        candidateIpIds: row.candidateIpIds,
+                        connectionId: row.connectionId,
+                      },
+                    },
                   ],
                 },
               },
               { writeModeOverride: "ch-sync", workspaceLockHeld: true },
             );
-          } else {
-            // Build identity ONLY from the stored send. All callback metadata,
-            // including workspaceId/userId/messageId, is discarded.
-            const normalized = sendgridEventToDF({
-              sendgridEvent: {
-                ...event,
-                ...envelope.tags,
-                event: event.event,
-                timestamp: event.timestamp,
-                email: event.email,
-                workspaceId: row.workspaceId,
-                userId: row.userId,
-                messageId: row.logicalMessageId,
-                "smtp-id": `<${row.id}>`,
-                sg_message_id:
-                  event.sg_message_id ?? row.providerMessageId ?? row.id,
-                sg_event_id: receipt.eventId,
-              } as SendgridEvent,
-            });
-            if (normalized.isOk() && normalized.value.type === EventType.Track)
-              await submitBatch(
-                {
-                  workspaceId: row.workspaceId,
-                  data: {
-                    context: {
-                      source: SourceType.Webhook,
-                      provider: EmailProviderType.SendGrid,
-                    },
-                    batch: [
-                      {
-                        ...normalized.value,
-                        messageId,
-                        timestamp,
-                        properties: {
-                          ...normalized.value.properties,
-                          newsletterSendId: row.id,
-                          sendingIpId: row.ipId,
-                          sendingPoolId: row.poolId,
-                          actualIp: actualIp ?? row.actualIp,
-                          accountId: row.accountId,
-                          sendingAccountId: row.accountId,
-                          senderDomain: row.senderDomain,
-                          candidateIpIds: row.candidateIpIds,
-                          connectionId: row.connectionId,
-                        },
-                      },
-                    ],
-                  },
-                },
-                { writeModeOverride: "ch-sync", workspaceLockHeld: true },
-              );
-          }
         }
-        if (
-          ["unsubscribe", "group_unsubscribe", "group_resubscribe"].includes(
-            event.event,
-          )
-        ) {
-          // Native projection finishes before taking this lock: its ingestion
-          // hook uses a separate transaction in the same lock domain.
-          await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtextextended(${`newsletter-optout:${row.workspaceId}`}, 0))`,
-          );
-          const consent = {
-            newsletterId: row.workspaceId,
-            sourceEventId: messageId,
-            occurredAt: new Date(event.timestamp * 1000),
-            active: event.event !== "group_resubscribe",
-          };
+      }
+      if (
+        ["unsubscribe", "group_unsubscribe", "group_resubscribe"].includes(
+          event.event,
+        )
+      ) {
+        // Native projection finishes before taking this lock: its ingestion
+        // hook uses a separate transaction in the same lock domain.
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`newsletter-optout:${row.workspaceId}`}, 0))`,
+        );
+        const consent = {
+          newsletterId: row.workspaceId,
+          sourceEventId: messageId,
+          occurredAt: new Date(event.timestamp * 1000),
+          active: event.event !== "group_resubscribe",
+        };
+        await upsertNewsletterConsent(tx, {
+          ...consent,
+          kind: "mailbox",
+          identityHash: newsletterMailboxHash(event.email),
+        });
+        if (isPrimary)
           await upsertNewsletterConsent(tx, {
             ...consent,
-            kind: "mailbox",
-            identityHash: newsletterMailboxHash(event.email),
+            kind: "contact",
+            identityHash: newsletterContactHash(row.workspaceId, row.userId),
           });
-          if (isPrimary)
-            await upsertNewsletterConsent(tx, {
-              ...consent,
-              kind: "contact",
-              identityHash: newsletterContactHash(row.workspaceId, row.userId),
-            });
-        }
-        if (
-          ["processed", "delivered", "open", "click"].includes(event.event) &&
-          ["unknown", "submitting"].includes(row.state)
-        )
-          await tx
-            .update(newsletterSend)
-            .set({ state: "accepted", updatedAt: new Date() })
-            .where(eq(newsletterSend.id, row.id));
-        await tx
-          .update(newsletterWebhookReceipt)
-          .set({ processedAt: new Date(), attempts: receipt.attempts + 1 })
-          .where(eq(newsletterWebhookReceipt.id, receipt.id));
-      } catch {
-        await tx
-          .update(newsletterWebhookReceipt)
-          .set({
-            attempts: receipt.attempts + 1,
-            nextAttemptAt: new Date(
-              Date.now() +
-                Math.min(
-                  3_600_000,
-                  30_000 * 2 ** Math.min(receipt.attempts, 7),
-                ),
-            ),
-          })
-          .where(eq(newsletterWebhookReceipt.id, receipt.id));
       }
+      if (
+        ["processed", "delivered", "open", "click"].includes(event.event) &&
+        ["unknown", "submitting"].includes(row.state)
+      )
+        await tx
+          .update(newsletterSend)
+          .set({ state: "accepted", updatedAt: new Date() })
+          .where(eq(newsletterSend.id, row.id));
+      await tx
+        .update(newsletterWebhookReceipt)
+        .set({ processedAt: new Date(), attempts: receipt.attempts + 1 })
+        .where(eq(newsletterWebhookReceipt.id, receipt.id));
     });
+  };
+  for (const candidate of candidates) {
+    try {
+      await processReceipt(candidate);
+    } catch (error) {
+      await recordReceiptFailure(candidate.id, error);
+    }
   }
 }
 

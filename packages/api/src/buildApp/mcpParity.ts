@@ -57,7 +57,6 @@ const PROTOCOL_OPERATIONS: Readonly<Record<string, string>> = {
 const PROVIDER_PROTOCOLS: Readonly<Record<string, string>> = {
   sendgrid: "SendGrid signed webhook event protocol.",
   "sendgrid/connections/{connectionId}": "SendGrid connection-specific signed webhook event protocol.",
-  "amazon-ses": "Amazon SNS signed notification/subscription handshake protocol.",
   telnyx: "Telnyx signed webhook event protocol.",
 };
 

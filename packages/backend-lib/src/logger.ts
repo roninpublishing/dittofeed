@@ -8,7 +8,7 @@ import { Logger } from "./types";
 
 let LOGGER: Logger | null = null;
 
-const redactedSecretPaths = Array.from(SECRETS).flatMap((key) => [
+export const redactedSecretPaths = Array.from(SECRETS).flatMap((key) => [
   key,
   `*.${key}`,
 ]);

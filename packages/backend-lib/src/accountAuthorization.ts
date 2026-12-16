@@ -12,8 +12,6 @@ const readPostPaths = new Set([
   "/api/deliveries/opens",
   "/api/publications/contacts/search",
   "/api/publications/suppressions/search",
-  "/api/publications/infrastructure/accounts/inspect",
-  "/api/publications/infrastructure/connections/inspect",
 ]);
 const dashboardReadPaths = new Set([
   "/",
@@ -65,7 +63,8 @@ export function requiredGoogleApiRole(method: string, url: string): Role {
     path.startsWith("/api/integrations") ||
     path.startsWith("/api/permissions") ||
     path.startsWith("/api/oauth") ||
-    path === "/api/deliveries/opens/evidence"
+    path === "/api/deliveries/opens/evidence" ||
+    path === "/api/deliveries/development-opens"
   )
     return RoleEnum.WorkspaceManager;
   if (readMethods.has(method) || (method === "POST" && readPostPaths.has(path)))

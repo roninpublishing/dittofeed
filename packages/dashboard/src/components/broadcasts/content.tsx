@@ -1,4 +1,15 @@
-import { Box, Stack, ToggleButton, ToggleButtonGroup } from "@mui/material";
+import {
+  Box,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
+  Stack,
+  ToggleButton,
+  ToggleButtonGroup,
+} from "@mui/material";
 import {
   getBroadcastMessageTemplateId,
   getBroadcastMessageTemplateName,
@@ -11,10 +22,14 @@ import {
   EmailContentsType,
   LowCodeEmailDefaultType,
 } from "isomorphic-lib/src/types";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAppStorePick } from "../../lib/appStore";
 import { getDefaultMessageTemplateDefinition } from "../../lib/defaultTemplateDefinition";
+import {
+  MODE_SWITCH_CONFIRMATION,
+  shouldConfirmModeSwitch,
+} from "../../lib/emailEditorMode";
 import { ResourceType } from "../../lib/types";
 import { useBroadcastMutation } from "../../lib/useBroadcastMutation";
 import { useBroadcastQuery } from "../../lib/useBroadcastQuery";
@@ -24,6 +39,7 @@ import EmailEditor from "../messages/emailEditor";
 import WebhookEditor from "../messages/webhookEditor";
 import ResourceSelect from "../resourceSelect";
 import { BroadcastState } from "./broadcastsShared";
+import { planInlineTemplate } from "./inlineTemplateState";
 
 function EmailControls({
   emailContentType,
@@ -41,7 +57,14 @@ function EmailControls({
   lowCodeEmailDefaultType?: LowCodeEmailDefaultType;
 }) {
   const { data: broadcast } = useBroadcastQuery(broadcastId);
+  const { data: messageTemplate } = useMessageTemplateQuery(
+    broadcast?.messageTemplateId,
+  );
+  const { defaultSender } = useAppStorePick(["defaultSender"]);
   const updateMessageTemplateMutation = useMessageTemplateUpdateMutation();
+  const [pendingMode, setPendingMode] = useState<EmailContentsType | null>(
+    null,
+  );
 
   // If allowedEmailContentsTypes is undefined, empty, or has both types, show toggle
   const shouldShowToggle =
@@ -53,28 +76,75 @@ function EmailControls({
     return null;
   }
 
+  const switchMode = (newValue: EmailContentsType) => {
+    setEmailContentType(newValue);
+    if (broadcast?.messageTemplateId) {
+      updateMessageTemplateMutation.mutate({
+        id: broadcast.messageTemplateId,
+        name: broadcast.name,
+        definition: defaultEmailDefinition({
+          emailContentsType: newValue,
+          lowCodeEmailDefaultType,
+          emailProvider: defaultSender
+            ? { fromAddress: defaultSender }
+            : undefined,
+        }),
+      });
+    }
+  };
+
   return (
-    <ToggleButtonGroup
-      value={emailContentType}
-      exclusive
-      disabled={disabled}
-      onChange={(_, newValue) => {
-        setEmailContentType(newValue);
-        if (broadcast?.messageTemplateId) {
-          updateMessageTemplateMutation.mutate({
-            id: broadcast.messageTemplateId,
-            name: broadcast.name,
-            definition: defaultEmailDefinition({
-              emailContentsType: newValue,
-              lowCodeEmailDefaultType,
-            }),
-          });
-        }
-      }}
-    >
-      <ToggleButton value={EmailContentsType.LowCode}>Low Code</ToggleButton>
-      <ToggleButton value={EmailContentsType.Code}>Code</ToggleButton>
-    </ToggleButtonGroup>
+    <>
+      <ToggleButtonGroup
+        value={emailContentType}
+        exclusive
+        disabled={disabled}
+        onChange={(_, newValue: EmailContentsType | null) => {
+          if (newValue === null) {
+            return;
+          }
+          const definition =
+            messageTemplate?.definition?.type === ChannelType.Email
+              ? messageTemplate.definition
+              : null;
+          if (
+            shouldConfirmModeSwitch({
+              definition,
+              currentMode: emailContentType,
+              nextMode: newValue,
+            })
+          ) {
+            setPendingMode(newValue);
+            return;
+          }
+          switchMode(newValue);
+        }}
+      >
+        <ToggleButton value={EmailContentsType.LowCode}>Low Code</ToggleButton>
+        <ToggleButton value={EmailContentsType.Code}>Code</ToggleButton>
+      </ToggleButtonGroup>
+      <Dialog open={pendingMode !== null} onClose={() => setPendingMode(null)}>
+        <DialogTitle>Switch editor</DialogTitle>
+        <DialogContent>
+          <DialogContentText>{MODE_SWITCH_CONFIRMATION}</DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPendingMode(null)}>Cancel</Button>
+          <Button
+            color="error"
+            onClick={() => {
+              const nextMode = pendingMode;
+              setPendingMode(null);
+              if (nextMode !== null) {
+                switchMode(nextMode);
+              }
+            }}
+          >
+            Switch
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </>
   );
 }
 
@@ -129,7 +199,10 @@ function BroadcastMessageTemplateEditor({
   allowedEmailContentsTypes?: EmailContentsType[];
   lowCodeEmailDefaultType?: LowCodeEmailDefaultType;
 }) {
-  const { workspace } = useAppStorePick(["workspace"]);
+  const { workspace, defaultSender } = useAppStorePick([
+    "workspace",
+    "defaultSender",
+  ]);
   const broadcastMutation = useBroadcastMutation(broadcastId);
   const { data: broadcast } = useBroadcastQuery(broadcastId);
   const messageTemplateId = useMemo<string | undefined>(
@@ -152,12 +225,46 @@ function BroadcastMessageTemplateEditor({
   }, [messageTemplateId, broadcastId, workspace]);
 
   const messageType = broadcast?.config.message.type;
+  const inlineTemplateId = useMemo<string | undefined>(
+    () =>
+      workspace.type === CompletionStatus.Successful
+        ? getBroadcastMessageTemplateId({
+            broadcastId,
+            workspaceId: workspace.value.id,
+          })
+        : undefined,
+    [broadcastId, workspace],
+  );
+  const inlineTemplateQuery = useMessageTemplateQuery(inlineTemplateId, {
+    refetchOnMount: "always",
+  });
+  const inlineLookupSettled =
+    inlineTemplateQuery.isSuccess && inlineTemplateQuery.isFetchedAfterMount;
+  const inlineTemplateExists = Boolean(inlineTemplateQuery.data);
+  const inlinePlanned = useRef(false);
   useEffect(() => {
+    const plan = planInlineTemplate({
+      isAttached: isInternalTemplate,
+      lookupSettled: inlineLookupSettled,
+      inlineTemplateExists,
+    });
     if (
-      isInternalTemplate ||
+      inlinePlanned.current ||
+      plan === "none" ||
+      plan === "wait" ||
       workspace.type !== CompletionStatus.Successful ||
       !messageType
     ) {
+      return;
+    }
+    inlinePlanned.current = true;
+    if (plan === "reuse") {
+      broadcastMutation.mutate({
+        messageTemplateId: getBroadcastMessageTemplateId({
+          broadcastId,
+          workspaceId: workspace.value.id,
+        }),
+      });
       return;
     }
     const workspaceId = workspace.value.id;
@@ -181,6 +288,7 @@ function BroadcastMessageTemplateEditor({
       messageType,
       emailContentsType,
       lowCodeEmailDefaultType,
+      defaultSender,
     );
 
     updateMessageTemplateMutation.mutate(
@@ -196,7 +304,14 @@ function BroadcastMessageTemplateEditor({
         },
       },
     );
-  }, [workspace, isInternalTemplate, messageType, allowedEmailContentsTypes]);
+  }, [
+    workspace,
+    isInternalTemplate,
+    messageType,
+    allowedEmailContentsTypes,
+    inlineLookupSettled,
+    inlineTemplateExists,
+  ]);
 
   if (!messageTemplate || !messageTemplateId || !isInternalTemplate) {
     return null;

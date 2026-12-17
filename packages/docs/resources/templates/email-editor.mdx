@@ -21,6 +21,12 @@ Text can be formatted by highlighting the text and selecting the desired formatt
   ![Low Code Email Editor Formatting](/images/low-code-template-formatting.png)
 </Frame>
 
+### Pasting
+
+Formatted text pasted from a document keeps headings, bold, italic, links, font settings, lists and paragraph spacing. Google redirect links (`https://www.google.com/url?q=...`) are replaced by their target URL. Straight quotes typed or pasted inside `{{ ... }}` and `{% ... %}` are never converted to curly quotes, and typographic replacements (smart quotes, arrows, `!=`) are never applied inside Liquid tags.
+
+The first pasted paragraph merges into the paragraph that holds the cursor, so it keeps that paragraph's spacing.
+
 
 ## Code-based Editor
 
@@ -43,6 +49,26 @@ A full view of your user properties, editor, and a rendered email preview:
 <Frame>
   <img src="/images/email-editor-full-view-with-mjml.png" />
 </Frame>
+
+### Pasting
+
+Pasting formatted content (`text/html`) into the code editor inserts sanitized HTML: scripts, style blocks, event handlers and `javascript:` URLs are removed, inline `style` attributes are kept, and Google redirect links are replaced by their target URL. Plain text pastes are unchanged, and code copied from VS Code stays plain text.
+
+## Switching Between Editors
+
+Switching a template between the low-code and code editors replaces the email with a blank template. In a broadcast, the switch asks for confirmation unless the body is still the untouched default; cancelling leaves the email as it was.
+
+## Subject, Preview Text and Sender
+
+Subject and preview text support Liquid. Preview text is stored in the template as `previewText`. When it is set, a hidden preheader is inserted at the very start of the rendered body for both editors, and templates without it render exactly as before. The default code template no longer contains a placeholder preheader.
+
+The "Default From Address" in Settings prefills the From field of every new template and every new inline broadcast email created from the dashboard. If it is unset, the stock sender is used. Existing templates are not changed.
+
+The merge field button next to Subject, Preview text and the code editor inserts `{{ user.<property> | default: "" }}` for an existing user property. If no first-name property exists, `firstName` is offered as a suggestion and no property is created.
+
+## Previewing Links
+
+Every link in the preview opens in a new tab, never inside the preview frame. The Links panel beside the preview lists each link with its label, its URL rendered with the sample user, an open button, and flags for empty links, `#` placeholders, `example.com`, Google redirects and non-https URLs.
 
 ## Sending Email Attachments
 

@@ -1,6 +1,11 @@
 import {
   Box,
   Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   FormControl,
   FormControlLabel,
   InputLabel,
@@ -48,6 +53,10 @@ import apiRequestHandlerFactory from "../../../lib/apiRequestHandlerFactory";
 import { useAppStorePick } from "../../../lib/appStore";
 import { getBroadcastMessageNode } from "../../../lib/broadcasts";
 import { isChannelVisible } from "../../../lib/channelVisibility";
+import {
+  MODE_SWITCH_CONFIRMATION,
+  shouldConfirmModeSwitch,
+} from "../../../lib/emailEditorMode";
 import { requestContext } from "../../../lib/requestContext";
 import { AppState, PropsWithInitialState } from "../../../lib/types";
 import { useUpdateEffect } from "../../../lib/useUpdateEffect";
@@ -220,6 +229,7 @@ const BroadcastTemplateInner: NextPage<BroadcastTemplateProps> =
       selectedChannel: channel,
       selectedLowCode: isLowCode || !template,
     });
+    const [pendingLowCode, setPendingLowCode] = useState<boolean | null>(null);
     const disabled =
       unavailable ||
       started ||
@@ -405,8 +415,26 @@ const BroadcastTemplateInner: NextPage<BroadcastTemplateProps> =
             <Switch
               checked={selectedLowCode}
               onChange={(e) => {
+                const nextLowCode = e.target.checked;
+                if (
+                  shouldConfirmModeSwitch({
+                    definition:
+                      template?.definition?.type === ChannelType.Email
+                        ? template.definition
+                        : null,
+                    currentMode: isLowCode
+                      ? EmailContentsType.LowCode
+                      : EmailContentsType.Code,
+                    nextMode: nextLowCode
+                      ? EmailContentsType.LowCode
+                      : EmailContentsType.Code,
+                  })
+                ) {
+                  setPendingLowCode(nextLowCode);
+                  return;
+                }
                 setState((draft) => {
-                  draft.selectedLowCode = e.target.checked;
+                  draft.selectedLowCode = nextLowCode;
                 });
               }}
               disabled={disabled}
@@ -454,6 +482,32 @@ const BroadcastTemplateInner: NextPage<BroadcastTemplateProps> =
         >
           {templateEditor}
         </Box>
+        <Dialog
+          open={pendingLowCode !== null}
+          onClose={() => setPendingLowCode(null)}
+        >
+          <DialogTitle>Switch editor</DialogTitle>
+          <DialogContent>
+            <DialogContentText>{MODE_SWITCH_CONFIRMATION}</DialogContentText>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setPendingLowCode(null)}>Cancel</Button>
+            <Button
+              onClick={() => {
+                const nextLowCode = pendingLowCode;
+                setPendingLowCode(null);
+                if (nextLowCode === null) {
+                  return;
+                }
+                setState((draft) => {
+                  draft.selectedLowCode = nextLowCode;
+                });
+              }}
+            >
+              Switch
+            </Button>
+          </DialogActions>
+        </Dialog>
       </>
     );
   };

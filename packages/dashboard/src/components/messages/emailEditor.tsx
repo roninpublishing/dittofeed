@@ -5,6 +5,7 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import {
   Alert,
   Autocomplete,
+  Box,
   Button,
   Chip,
   Dialog,
@@ -37,6 +38,7 @@ import React, { useMemo } from "react";
 
 import { useAppStorePick } from "../../lib/appStore";
 import { copyToClipboard } from "../../lib/copyToClipboard";
+import { forcePreviewLinksNewTab } from "../../lib/emailLinks";
 import EmailPreviewHeader from "../emailPreviewHeader";
 import TemplateEditor, {
   DraftToPreview,
@@ -44,6 +46,8 @@ import TemplateEditor, {
   TemplateEditorMode,
 } from "../templateEditor";
 import CodeEmailBodyEditor from "./codeEmailBodyEditor";
+import EmailLinksPanel from "./emailLinksPanel";
+import MergeFieldTextField from "./mergeFieldTextField";
 
 const DEFAULT_EMAIL_IDENTIFIER = "email";
 
@@ -62,6 +66,8 @@ function fieldToReadable(field: string) {
       return "Subject";
     case "replyTo":
       return "Reply-To";
+    case "previewText":
+      return "Preview text";
     default:
       return null;
   }
@@ -76,7 +82,7 @@ function PreviewIframe({ body }: { body?: string }) {
       "</head>",
       "<style type='text/css'>body { padding-left: 30px; padding-right: 30px; padding-top: 20px; padding-bottom: 20px; }</style></head>",
     );
-    return `<!DOCTYPE html>${withNewStyle}`;
+    return `<!DOCTYPE html>${forcePreviewLinksNewTab(withNewStyle)}`;
   }, [body]);
 
   if (!newBody) {
@@ -556,6 +562,12 @@ const draftToPreview: DraftToPreview = (
       value: definition.replyTo,
     };
   }
+  if (definition.previewText) {
+    content.previewText = {
+      type: RenderMessageTemplateType.PlainText,
+      value: definition.previewText,
+    };
+  }
   return content;
 };
 
@@ -662,27 +674,34 @@ export default function EmailEditor({
               }}
               value={draft.from}
             />
-            <TextField
+            <MergeFieldTextField
               label="Subject"
               required
               disabled={disabled}
-              variant="filled"
-              onChange={(e) => {
+              value={draft.subject}
+              onValueChange={(value) => {
                 setDraft((defn) => {
                   if (defn.type !== ChannelType.Email) {
                     return defn;
                   }
-                  defn.subject = e.target.value;
+                  defn.subject = value;
                   return defn;
                 });
               }}
-              InputProps={{
-                sx: {
-                  fontSize: ".75rem",
-                  borderTopRightRadius: 0,
-                },
+            />
+            <MergeFieldTextField
+              label="Preview text"
+              disabled={disabled}
+              value={draft.previewText ?? ""}
+              onValueChange={(value) => {
+                setDraft((defn) => {
+                  if (defn.type !== ChannelType.Email) {
+                    return defn;
+                  }
+                  defn.previewText = value === "" ? undefined : value;
+                  return defn;
+                });
               }}
-              value={draft.subject}
             />
           </Stack>
         );
@@ -725,11 +744,17 @@ export default function EmailEditor({
             email={up[identifierKey]}
             from={rendered.from}
             subject={rendered.subject}
+            previewText={rendered.previewText}
           />
         );
       }}
       renderPreviewBody={({ rendered }) => (
-        <PreviewIframe body={rendered.body} />
+        <Stack direction="column" sx={{ height: "100%", minHeight: 0 }}>
+          <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, width: "100%" }}>
+            <PreviewIframe body={rendered.body} />
+          </Box>
+          <EmailLinksPanel body={rendered.body} />
+        </Stack>
       )}
       draftToPreview={draftToPreview}
       fieldToReadable={fieldToReadable}

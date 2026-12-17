@@ -34,6 +34,7 @@ export const initializeStore = (preloadedState: PreloadedState = {}) =>
         member: null,
         memberRoles: [],
         defaultEmailProvider: null,
+        defaultSender: null,
         drawerOpen: true,
         emailProviders: [],
         traits: [],
@@ -538,6 +539,10 @@ export const initializeStore = (preloadedState: PreloadedState = {}) =>
         setDefaultEmailProvider: (emailProvider) =>
           set((state) => {
             state.defaultEmailProvider = emailProvider;
+          }),
+        setDefaultSender: (defaultSender) =>
+          set((state) => {
+            state.defaultSender = defaultSender;
           }),
         setViewDraft: (viewDraft) =>
           set((state) => {

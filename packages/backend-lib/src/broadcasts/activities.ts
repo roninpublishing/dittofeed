@@ -1,6 +1,6 @@
 import { ApplicationFailure } from "@temporalio/common";
 import { zonedTimeToUtc } from "date-fns-tz";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import { schemaValidateWithErr } from "isomorphic-lib/src/resultHandling/schemaValidation";
 import { omit } from "remeda";
@@ -36,6 +36,7 @@ import {
   ChannelType,
   DBWorkspaceOccupantType,
   EventType,
+  GetUsersRequest,
   GetUsersResponseItem,
   InternalEventType,
   JSONValue,
@@ -163,18 +164,96 @@ function getMessageId({
   return uuidV5(`${userId}-${broadcastId}`, workspaceId);
 }
 
+export type BroadcastRecipientFilters = Pick<
+  GetUsersRequest,
+  | "segmentFilter"
+  | "subscriptionGroupFilter"
+  | "negativeSegmentFilter"
+  | "negativeSubscriptionGroupFilter"
+>;
+
+export type BroadcastRecipientSource = Pick<
+  BroadcastResourceV2,
+  "segmentId" | "subscriptionGroupId" | "config"
+>;
+
+export function getBroadcastRecipientFilters(
+  broadcast: BroadcastRecipientSource,
+): BroadcastRecipientFilters {
+  const { excludeSegmentIds, excludeSubscriptionGroupIds } = broadcast.config;
+  return {
+    segmentFilter: broadcast.segmentId ? [broadcast.segmentId] : undefined,
+    // This will account for subscription group logic
+    subscriptionGroupFilter: broadcast.subscriptionGroupId
+      ? [broadcast.subscriptionGroupId]
+      : undefined,
+    negativeSegmentFilter: excludeSegmentIds?.length
+      ? excludeSegmentIds
+      : undefined,
+    negativeSubscriptionGroupFilter: excludeSubscriptionGroupIds?.length
+      ? excludeSubscriptionGroupIds
+      : undefined,
+  };
+}
+
+async function assertBroadcastExclusionsExist({
+  workspaceId,
+  filters,
+}: {
+  workspaceId: string;
+  filters: BroadcastRecipientFilters;
+}): Promise<void> {
+  const groupIds = filters.negativeSubscriptionGroupFilter ?? [];
+  const segmentIds = filters.negativeSegmentFilter ?? [];
+  const [groups, segments] = await Promise.all([
+    groupIds.length > 0
+      ? db()
+          .select({ id: schema.subscriptionGroup.id })
+          .from(schema.subscriptionGroup)
+          .where(
+            and(
+              eq(schema.subscriptionGroup.workspaceId, workspaceId),
+              inArray(schema.subscriptionGroup.id, groupIds),
+            ),
+          )
+      : [],
+    segmentIds.length > 0
+      ? db()
+          .select({ id: schema.segment.id })
+          .from(schema.segment)
+          .where(
+            and(
+              eq(schema.segment.workspaceId, workspaceId),
+              inArray(schema.segment.id, segmentIds),
+            ),
+          )
+      : [],
+  ]);
+  if (
+    new Set(groups.map((row) => row.id)).size !== new Set(groupIds).size ||
+    new Set(segments.map((row) => row.id)).size !== new Set(segmentIds).size
+  ) {
+    throw ApplicationFailure.nonRetryable(
+      "An excluded subscription group or segment no longer exists",
+      "MissingBroadcastExclusion",
+    );
+  }
+}
+
 async function getUnmessagedUsers(
   params: Parameters<typeof getUsers>[0] & {
     broadcastId: string;
     now: number;
+    throwOnError?: boolean;
   },
 ): Promise<{
   users: GetUsersResponseItem[];
   nextCursor?: string;
 }> {
-  const { broadcastId, ...rest } = params;
+  const { broadcastId, throwOnError, ...rest } = params;
   const { users, nextCursor } = await getUsers(rest, {
     allowInternalSegment: true,
+    throwOnError,
   }).then(unwrap);
   const nowDate = new Date(params.now);
 
@@ -257,13 +336,15 @@ export function sendMessagesFactory(sender: Sender) {
         throw new Error("Broadcast subscription group is null");
       }
 
+      const recipientFilters = getBroadcastRecipientFilters(broadcast);
+      await assertBroadcastExclusionsExist({
+        workspaceId: params.workspaceId,
+        filters: recipientFilters,
+      });
       const { users, nextCursor } = await getUnmessagedUsers({
         workspaceId: params.workspaceId,
-        segmentFilter: broadcast.segmentId ? [broadcast.segmentId] : undefined,
-        // This will account for subscription group logic
-        subscriptionGroupFilter: broadcast.subscriptionGroupId
-          ? [broadcast.subscriptionGroupId]
-          : undefined,
+        ...recipientFilters,
+        throwOnError: Boolean(recipientFilters.negativeSubscriptionGroupFilter),
         cursor: params.cursor,
         limit: params.limit,
         broadcastId: params.broadcastId,

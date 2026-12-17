@@ -15,6 +15,7 @@ import {
   UnfoldMore,
 } from "@mui/icons-material";
 import {
+  Autocomplete,
   Box,
   Button,
   CircularProgress,
@@ -55,14 +56,12 @@ import {
   SortingState,
   useReactTable,
 } from "@tanstack/react-table";
-import { AxiosError } from "axios";
 import formatDistanceToNow from "date-fns/formatDistanceToNow";
 import {
   BroadcastResource,
   BroadcastResourceV2,
   BroadcastV2Config,
   ChannelType,
-  DuplicateResourceTypeEnum,
 } from "isomorphic-lib/src/types";
 import Link from "next/link";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -71,8 +70,17 @@ import { useUniversalRouter } from "../../lib/authModeProvider";
 import { useArchiveBroadcastMutation } from "../../lib/useArchiveBroadcastMutation";
 import { useBroadcastsQuery } from "../../lib/useBroadcastsQuery";
 import { useCreateBroadcastMutation } from "../../lib/useCreateBroadcastMutation";
-import { useDuplicateResourceMutation } from "../../lib/useDuplicateResourceMutation";
 import { GreyButton, greyButtonStyle } from "../greyButtonStyle";
+import { describeBroadcastError } from "./broadcastErrors";
+import { scheduleCopyNoteText } from "./scheduleCopyNote";
+import { formatScheduledAtLabel } from "./scheduleDisplay";
+import {
+  BLANK_START_FROM,
+  buildStartFromOptions,
+  filterStartFromOptions,
+  StartFromOption,
+} from "./startFrom";
+import { useDuplicateBroadcastMutation } from "./useDuplicateBroadcastMutation";
 
 // Use the union type for the table row data
 type Row = BroadcastResource | BroadcastResourceV2;
@@ -109,7 +117,6 @@ function humanizeBroadcastStatus(status: string): string {
 function ActionsCell({ row, table }: CellContext<Row, unknown>) {
   const theme = useTheme();
   const rowId = row.original.id;
-  const rowName = row.original.name;
   const isArchived = !!row.original.archived;
   const queryClient = useQueryClient();
 
@@ -134,7 +141,7 @@ function ActionsCell({ row, table }: CellContext<Row, unknown>) {
       console.error("duplicateBroadcast function not found in table meta");
       return;
     }
-    duplicateBroadcast(rowName);
+    duplicateBroadcast(rowId);
     handleClose();
   };
 
@@ -332,12 +339,17 @@ function ScheduledAtCell({ row }: CellContext<Row, unknown>) {
     return null; // V1 broadcasts or V2 without schedule won't show anything
   }
 
-  // Simple display of the naive string, maybe format slightly if needed
-  // Example: Remove seconds if present 'YYYY-MM-DD HH:MM:SS' -> 'YYYY-MM-DD HH:MM'
-  const formattedValue = value.substring(0, 16);
+  const formattedValue = formatScheduledAtLabel({
+    scheduledAt: value,
+    timezone,
+  });
 
   return (
-    <Tooltip title={`${value} (${timezone})`} placement="bottom-start" arrow>
+    <Tooltip
+      title={timezone ? `${value} (${timezone})` : value}
+      placement="bottom-start"
+      arrow
+    >
       <Typography variant="body2">{formattedValue}</Typography>
     </Tooltip>
   );
@@ -353,6 +365,7 @@ export default function BroadcastsTable() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [broadcastName, setBroadcastName] = useState("");
+  const [startFrom, setStartFrom] = useState<StartFromOption>(BLANK_START_FROM);
   const [selectedChannel, setSelectedChannel] = useState<
     BroadcastV2Config["message"]["type"]
   >(ChannelType.Email);
@@ -364,18 +377,21 @@ export default function BroadcastsTable() {
   const query = useBroadcastsQuery();
   const createBroadcastMutation = useCreateBroadcastMutation();
 
-  const duplicateBroadcastMutation = useDuplicateResourceMutation({
+  const startFromMutation = useDuplicateBroadcastMutation();
+  const duplicateBroadcastMutation = useDuplicateBroadcastMutation({
     onSuccess: (data) => {
-      setSnackbarMessage(`Broadcast duplicated as "${data.name}"!`);
+      setSnackbarMessage(
+        data.scheduleCopiedFrom
+          ? `Broadcast duplicated as "${data.name}". ${scheduleCopyNoteText(data.scheduleCopiedFrom)}`
+          : `Broadcast duplicated as "${data.name}"!`,
+      );
       setSnackbarOpen(true);
     },
     onError: (error) => {
       console.error("Failed to duplicate broadcast:", error);
-      const errorMsg =
-        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-        (error as AxiosError<{ message?: string }>).response?.data.message ??
-        "API Error";
-      setSnackbarMessage(`Failed to duplicate broadcast: ${errorMsg}`);
+      setSnackbarMessage(
+        `Failed to duplicate broadcast: ${describeBroadcastError(error, "API Error")}`,
+      );
       setSnackbarOpen(true);
     },
   });
@@ -454,17 +470,44 @@ export default function BroadcastsTable() {
     },
     // Pass functions via meta
     meta: {
-      duplicateBroadcast: (name: string) => {
+      duplicateBroadcast: (broadcastId: string) => {
         if (duplicateBroadcastMutation.isPending) return;
-        duplicateBroadcastMutation.mutate({
-          name,
-          resourceType: DuplicateResourceTypeEnum.Broadcast,
-        });
+        duplicateBroadcastMutation.mutate({ broadcastId });
       },
     },
   });
 
+  const startFromOptions = useMemo(
+    () => buildStartFromOptions(query.data ?? []),
+    [query.data],
+  );
+
   const handleCreateBroadcast = () => {
+    if (startFrom.id !== null) {
+      const sourceId = startFrom.id;
+      if (broadcastName.trim() && !startFromMutation.isPending) {
+        startFromMutation.mutate(
+          { broadcastId: sourceId, name: broadcastName.trim() },
+          {
+            onSuccess: (data) => {
+              setSnackbarMessage("Broadcast created successfully!");
+              setSnackbarOpen(true);
+              setDialogOpen(false);
+              setBroadcastName("");
+              setStartFrom(BLANK_START_FROM);
+              universalRouter.push(`/broadcasts/v2`, { id: data.id });
+            },
+            onError: (error) => {
+              setSnackbarMessage(
+                describeBroadcastError(error, "Failed to create broadcast."),
+              );
+              setSnackbarOpen(true);
+            },
+          },
+        );
+      }
+      return;
+    }
     if (broadcastName.trim() && !createBroadcastMutation.isPending) {
       let broadcastConfigMessage: BroadcastV2Config["message"];
       switch (selectedChannel) {
@@ -523,6 +566,7 @@ export default function BroadcastsTable() {
   const closeDialog = () => {
     setDialogOpen(false);
     setBroadcastName("");
+    setStartFrom(BLANK_START_FROM);
     setSelectedChannel(ChannelType.Email);
   };
 
@@ -764,34 +808,58 @@ export default function BroadcastsTable() {
               }
             }}
           />
-          <Typography display="block" sx={{ mt: 2, mb: 1 }}>
-            Channel Type
-          </Typography>
-          <ToggleButtonGroup
-            value={selectedChannel}
-            exclusive
-            onChange={handleChannelChange}
-            aria-label="channel type"
-            size="small"
-          >
-            <ToggleButton value={ChannelType.Email} aria-label="Email">
-              Email
-            </ToggleButton>
-            <ToggleButton value={ChannelType.Webhook} aria-label="Webhook">
-              Webhook
-            </ToggleButton>
-          </ToggleButtonGroup>
+          <Autocomplete
+            sx={{ mt: 2 }}
+            options={startFromOptions}
+            value={startFrom}
+            disableClearable
+            getOptionLabel={(option) => option.label}
+            isOptionEqualToValue={(option, selected) =>
+              option.id === selected.id
+            }
+            filterOptions={(options, state) =>
+              filterStartFromOptions(options, state.inputValue)
+            }
+            onChange={(_, option) => setStartFrom(option)}
+            renderInput={(params) => (
+              <TextField {...params} label="Start from" variant="standard" />
+            )}
+          />
+          {startFrom.id === null && (
+            <>
+              <Typography display="block" sx={{ mt: 2, mb: 1 }}>
+                Channel Type
+              </Typography>
+              <ToggleButtonGroup
+                value={selectedChannel}
+                exclusive
+                onChange={handleChannelChange}
+                aria-label="channel type"
+                size="small"
+              >
+                <ToggleButton value={ChannelType.Email} aria-label="Email">
+                  Email
+                </ToggleButton>
+                <ToggleButton value={ChannelType.Webhook} aria-label="Webhook">
+                  Webhook
+                </ToggleButton>
+              </ToggleButtonGroup>
+            </>
+          )}
         </DialogContent>
         <DialogActions>
           <Button onClick={closeDialog}>Cancel</Button>
           <Button
             onClick={handleCreateBroadcast}
             disabled={
-              // TODO: replace with createBroadcastMutation.isPending
-              !broadcastName.trim() || createBroadcastMutation.isPending
+              !broadcastName.trim() ||
+              createBroadcastMutation.isPending ||
+              startFromMutation.isPending
             }
           >
-            {createBroadcastMutation.isPending ? "Creating..." : "Create"}
+            {createBroadcastMutation.isPending || startFromMutation.isPending
+              ? "Creating..."
+              : "Create"}
           </Button>
         </DialogActions>
       </Dialog>
@@ -811,6 +879,6 @@ export default function BroadcastsTable() {
 declare module "@tanstack/react-table" {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   interface TableMeta<TData = unknown> {
-    duplicateBroadcast?: (broadcastName: string) => void;
+    duplicateBroadcast?: (broadcastId: string) => void;
   }
 }

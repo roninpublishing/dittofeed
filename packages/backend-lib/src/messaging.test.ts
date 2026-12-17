@@ -190,6 +190,59 @@ describe("messaging", () => {
     },
   );
 
+  describe("preview text", () => {
+    async function renderBody({
+      previewText,
+      body,
+    }: {
+      previewText?: string;
+      body: string;
+    }) {
+      const template = unwrap(await insert({
+        table: dbMessageTemplate,
+        values: {
+          id: randomUUID(), workspaceId: workspace.id, name: `preview-${randomUUID()}`,
+          definition: {
+            type: ChannelType.Email, emailContentsType: EmailContentsType.Code,
+            from: "sender@example.invalid", subject: "Preview",
+            body,
+            ...(previewText === undefined ? {} : { previewText }),
+          } satisfies EmailTemplateResource,
+          updatedAt: new Date(), createdAt: new Date(),
+        },
+      }));
+      await upsertEmailProvider({ workspaceId: workspace.id, config: { type: EmailProviderType.Test } });
+      const sent = unwrap(await renderQueuedEmail({
+        workspaceId: workspace.id, templateId: template.id, userId: randomUUID(),
+        providerOverride: EmailProviderType.SendGrid, isPreview: true, useDraft: false,
+        messageTags: { messageId: randomUUID() },
+        userPropertyAssignments: { email: "reader@example.invalid", edition: "Spring <1>" },
+      }));
+      if (sent.type !== InternalEventType.MessageSent || sent.variant.type !== ChannelType.Email) {
+        throw new Error("Expected email delivery");
+      }
+      return sent.variant.body;
+    }
+
+    const html = '<!DOCTYPE html><html><head></head><body style="margin:0"><p>Hi</p></body></html>';
+
+    it("inserts a hidden preheader at the very start of the body when set", async () => {
+      const body = await renderBody({ body: html, previewText: "Inside {{ user.edition }}" });
+      const match = /<body[^>]*>(<span class="preheader"[^>]*>)([^<]*)<\/span>/.exec(body);
+      if (!match) throw new Error("Preheader missing");
+      expect(match[1]).toContain("display:none");
+      expect(match[2]?.startsWith("Inside Spring &lt;1&gt;")).toBe(true);
+      expect(body.indexOf("<p>Hi</p>")).toBeGreaterThan(body.indexOf("preheader"));
+    });
+
+    it.each([undefined, "", "   "])(
+      "renders the body unchanged when preview text is %p",
+      async (previewText) => {
+        expect(await renderBody({ body: html, previewText })).toBe(html);
+      },
+    );
+  });
+
   describe("newsletter default subscription group", () => {
     let defaultGroup: SubscriptionGroup;
     let restoreSecret: () => void;

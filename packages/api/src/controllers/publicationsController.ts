@@ -35,6 +35,7 @@ import {
 import {
   configureEspAccount,
   createSendgridSenderIdentity,
+  getNewsletterDefaultSender,
   getNewsletterSendingOptions,
   getSendingInfrastructure,
   inspectSendgridAccount,
@@ -43,6 +44,7 @@ import {
   reconcileSendgridDomain,
   reconcileSendgridPool,
   reconcileSendgridWebhook,
+  upsertNewsletterDefaultSender,
   upsertPoolBinding,
   upsertSendingIp,
   upsertSendingPool,
@@ -781,6 +783,44 @@ export default async function publicationsController(fastify: FastifyInstance) {
         return previewRoute({
           ...body,
           mailboxHash: mailbox ? newsletterMailboxHash(mailbox) : mailboxHash,
+          publisherId: await publisher(workspaceId),
+        });
+      }),
+  );
+  f.get(
+    "/infrastructure/default-sender",
+    {
+      schema: {
+        ...base,
+        description:
+          "Read a newsletter default sender (From) that prefills new email templates.",
+        querystring: contracts.NewsletterDefaultSenderQuery,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...query } = request.query;
+        return getNewsletterDefaultSender({
+          ...query,
+          publisherId: await publisher(workspaceId),
+        });
+      }),
+  );
+  f.put(
+    "/infrastructure/default-sender",
+    {
+      schema: {
+        ...base,
+        description:
+          "Set or clear a newsletter default sender (Name <address> or a plain address). Needs no email provider.",
+        body: contracts.NewsletterDefaultSenderRequest,
+      },
+    },
+    async (request, reply) =>
+      respond(reply, async () => {
+        const { workspaceId, ...body } = request.body;
+        return upsertNewsletterDefaultSender({
+          ...body,
           publisherId: await publisher(workspaceId),
         });
       }),

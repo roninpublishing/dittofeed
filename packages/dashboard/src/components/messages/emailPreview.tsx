@@ -1,7 +1,9 @@
+import { forcePreviewLinksNewTab } from "../../lib/emailLinks";
+
 export default function EmailPreview({ body }: { body: string }) {
   return (
     <iframe
-      srcDoc={`<!DOCTYPE html>${body}`}
+      srcDoc={`<!DOCTYPE html>${forcePreviewLinksNewTab(body)}`}
       title="email-body-preview"
       style={{
         border: "none",

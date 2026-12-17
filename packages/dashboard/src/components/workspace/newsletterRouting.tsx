@@ -12,6 +12,7 @@ import {
 import { ClickTrackingSettings } from "./clickTracking";
 import { HeldMailboxSettings } from "./heldMailboxes";
 import Link from "./navigation";
+import NewsletterDefaultSender from "./newsletterDefaultSender";
 import RoutingEditor from "./routingEditor";
 import RoutingEligibility from "./routingEligibility";
 
@@ -74,6 +75,11 @@ export default function NewsletterRouting({
         </Button>
       </Stack>
       {error && <Alert severity="error">{error}</Alert>}
+      <NewsletterDefaultSender
+        workspaceId={workspaceId}
+        apiBase={apiBase}
+        newsletterId={newsletterId}
+      />
       <RoutingEditor
         workspaceId={workspaceId}
         apiBase={apiBase}

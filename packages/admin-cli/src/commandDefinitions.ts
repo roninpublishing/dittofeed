@@ -45,6 +45,7 @@ import logger from "backend-lib/src/logger";
 import { publicDrizzleMigrate } from "backend-lib/src/migrate";
 import { onboardUser } from "backend-lib/src/onboarding";
 import { findManySegmentResourcesSafe } from "backend-lib/src/segments";
+import { emailTemplateFiles } from "backend-lib/src/templateFiles";
 import connectWorkflowClient from "backend-lib/src/temporal/connectWorkflowClient";
 import { transferResources } from "backend-lib/src/transferResources";
 import {
@@ -825,32 +826,7 @@ export function createCommands(yargs: Argv): Argv {
               let files: { path: string; contents: string }[];
               switch (definition.type) {
                 case ChannelType.Email: {
-                  const bodyContents: string =
-                    "EmailContentsType" in definition &&
-                    typeof definition.body === "string"
-                      ? definition.body
-                      : JSON.stringify(definition.body);
-
-                  files = [
-                    {
-                      path: path.join(templateDir, "body.liquid.html"),
-                      contents: bodyContents,
-                    },
-                    {
-                      path: path.join(templateDir, "subject.liquid.html"),
-                      contents: definition.subject,
-                    },
-                    {
-                      path: path.join(templateDir, "from.liquid.html"),
-                      contents: definition.from,
-                    },
-                  ];
-                  if (definition.replyTo) {
-                    files.push({
-                      path: path.join(templateDir, "reply-to.liquid.html"),
-                      contents: definition.replyTo,
-                    });
-                  }
+                  files = emailTemplateFiles({ templateDir, definition });
                   break;
                 }
                 default: {

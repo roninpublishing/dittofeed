@@ -1,4 +1,5 @@
 import { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
+import { separateBroadcastTemplate } from "backend-lib/src/broadcastDuplicate";
 import {
   archiveBroadcast,
   getBroadcastsV2,
@@ -18,6 +19,7 @@ import { db } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
 import { isGmailAuthorized } from "backend-lib/src/gmail";
 import logger from "backend-lib/src/logger";
+import { duplicateBroadcast } from "backend-lib/src/resources";
 import {
   BaseMessageResponse,
   BroadcastResource,
@@ -40,6 +42,14 @@ import {
 } from "backend-lib/src/types";
 import { and, eq } from "drizzle-orm";
 import { FastifyInstance } from "fastify";
+import {
+  DuplicateBroadcastError,
+  DuplicateBroadcastErrorTypeEnum,
+  DuplicateBroadcastRequest,
+  DuplicateBroadcastResponse,
+  SeparateBroadcastTemplateRequest,
+  SeparateBroadcastTemplateResponse,
+} from "isomorphic-lib/src/broadcastWorkflow";
 import { v5 as uuidv5 } from "uuid";
 
 import { getOccupantFromRequest } from "../buildApp/requestContext";
@@ -67,6 +77,60 @@ export default async function broadcastsController(
         return reply.status(404).send({ message: "Broadcast not found" });
       }
       return reply.status(200).send({ message: "Broadcast archived" });
+    },
+  );
+  fastify.withTypeProvider<TypeBoxTypeProvider>().post(
+    "/duplicate",
+    {
+      schema: {
+        description:
+          "Duplicate a broadcast as a draft with its own email, inline segment and a schedule shifted to the next future week.",
+        tags: ["Broadcasts"],
+        body: DuplicateBroadcastRequest,
+        response: {
+          200: DuplicateBroadcastResponse,
+          400: DuplicateBroadcastError,
+          404: DuplicateBroadcastError,
+        },
+      },
+    },
+    async (request, reply) => {
+      const result = await duplicateBroadcast(request.body);
+      if (result.isErr()) {
+        const status =
+          result.error.type === DuplicateBroadcastErrorTypeEnum.NotFound
+            ? 404
+            : 400;
+        return reply.status(status).send(result.error);
+      }
+      return reply.status(200).send(result.value);
+    },
+  );
+  fastify.withTypeProvider<TypeBoxTypeProvider>().post(
+    "/separate-template",
+    {
+      schema: {
+        description:
+          "Replace a draft broadcast's shared named template with its own inline copy.",
+        tags: ["Broadcasts"],
+        body: SeparateBroadcastTemplateRequest,
+        response: {
+          200: SeparateBroadcastTemplateResponse,
+          400: DuplicateBroadcastError,
+          404: DuplicateBroadcastError,
+        },
+      },
+    },
+    async (request, reply) => {
+      const result = await separateBroadcastTemplate(request.body);
+      if (result.isErr()) {
+        const status =
+          result.error.type === DuplicateBroadcastErrorTypeEnum.NotFound
+            ? 404
+            : 400;
+        return reply.status(status).send(result.error);
+      }
+      return reply.status(200).send(result.value);
     },
   );
   fastify.withTypeProvider<TypeBoxTypeProvider>().get(

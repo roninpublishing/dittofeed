@@ -174,23 +174,6 @@ export const defaultEmailBody = `<!DOCTYPE html>
       -webkit-text-size-adjust: 100%;
     "
   >
-    <span
-      class="preheader"
-      style="
-        color: transparent;
-        display: none;
-        height: 0;
-        max-height: 0;
-        max-width: 0;
-        opacity: 0;
-        overflow: hidden;
-        mso-hide: all;
-        visibility: hidden;
-        width: 0;
-      "
-      >This is preheader text. Some clients will show this text as a
-      preview.</span
-    >
     <table
       role="presentation"
       border="0"
@@ -584,4 +567,38 @@ export function getEmailContentsType(
   definition: EmailTemplateResource,
 ): EmailContentsType {
   return definition.emailContentsType ?? EmailContentsType.Code;
+}
+
+const PREHEADER_PADDING = "&zwnj;&nbsp;".repeat(100);
+
+function escapePreheaderText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function buildPreheaderHtml(previewText: string): string {
+  return `<span class="preheader" style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;visibility:hidden;color:transparent;height:0;width:0;">${escapePreheaderText(previewText)}${PREHEADER_PADDING}</span>`;
+}
+
+export function insertPreheader({
+  html,
+  previewText,
+}: {
+  html: string;
+  previewText?: string | null;
+}): string {
+  const trimmed = previewText?.trim();
+  if (!trimmed) {
+    return html;
+  }
+  const preheader = buildPreheaderHtml(trimmed);
+  const bodyTag = /<body\b[^>]*>/i.exec(html);
+  if (!bodyTag) {
+    return `${preheader}${html}`;
+  }
+  const end = bodyTag.index + bodyTag[0].length;
+  return `${html.slice(0, end)}${preheader}${html.slice(end)}`;
 }

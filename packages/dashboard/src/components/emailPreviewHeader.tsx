@@ -7,9 +7,15 @@ interface EmailPreviewHeaderProps {
   email: string | undefined;
   from: string | undefined | null;
   subject: string | undefined | null;
+  previewText?: string | null;
 }
 
-function EmailPreviewHeader({ email, from, subject }: EmailPreviewHeaderProps) {
+function EmailPreviewHeader({
+  email,
+  from,
+  subject,
+  previewText,
+}: EmailPreviewHeaderProps) {
   const theme = useTheme();
   const disabledStyles = getDisabledInputStyles(theme);
 
@@ -57,6 +63,21 @@ function EmailPreviewHeader({ email, from, subject }: EmailPreviewHeaderProps) {
         sx={disabledStyles}
         value={subject ?? ""}
       />
+      {previewText ? (
+        <TextField
+          label="Preview text"
+          variant="filled"
+          disabled
+          InputProps={{
+            sx: {
+              fontSize: ".75rem",
+              borderTopLeftRadius: 0,
+            },
+          }}
+          sx={disabledStyles}
+          value={previewText}
+        />
+      ) : null}
     </>
   );
 }

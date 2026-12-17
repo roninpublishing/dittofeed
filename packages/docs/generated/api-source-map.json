@@ -4,241 +4,247 @@
   "registrations": [
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 48,
+      "line": 49,
       "controller": "analysisController",
       "prefix": "/analysis"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 49,
+      "line": 50,
       "controller": "contentController",
       "prefix": "/content"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 50,
+      "line": 51,
       "controller": "eventsController",
       "prefix": "/events"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 51,
+      "line": 52,
       "controller": "journeysController",
       "prefix": "/journeys"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 52,
+      "line": 53,
       "controller": "secretsController",
       "prefix": "/secrets"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 53,
+      "line": 54,
       "controller": "segmentsController",
       "prefix": "/segments"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 54,
+      "line": 55,
       "controller": "settingsController",
       "prefix": "/settings"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 55,
+      "line": 56,
       "controller": "integrationsController",
       "prefix": "/integrations"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 58,
+      "line": 59,
       "controller": "permissionsController",
       "prefix": "/permissions"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 59,
+      "line": 60,
       "controller": "subscriptionGroupsController",
       "prefix": "/subscription-groups"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 62,
+      "line": 63,
       "controller": "subscriptionManagementTemplateController",
       "prefix": "/subscription-management-template"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 65,
+      "line": 66,
       "controller": "userPropertiesController",
       "prefix": "/user-properties"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 66,
+      "line": 67,
       "controller": "userPropertyIndexController",
       "prefix": "/user-property-indices"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 69,
+      "line": 70,
       "controller": "broadcastsController",
       "prefix": "/broadcasts"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 70,
+      "line": 71,
       "controller": "deliveriesController",
       "prefix": "/deliveries"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 71,
+      "line": 72,
       "controller": "apiKeyController",
       "prefix": "/admin-keys"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 72,
+      "line": 73,
       "controller": "usersController",
       "prefix": "/users"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 73,
+      "line": 74,
       "controller": "groupsController",
       "prefix": "/groups"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 74,
+      "line": 75,
       "controller": "resourcesController",
       "prefix": "/resources"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 75,
+      "line": 76,
       "controller": "computedPropertiesController",
       "prefix": "/computed-properties"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 78,
+      "line": 79,
       "controller": "publicationsController",
       "prefix": "/publications"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 79,
+      "line": 80,
       "controller": "componentConfigurationsController",
       "prefix": "/component-configurations"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 89,
+      "line": 90,
       "controller": "indexController",
       "prefix": "/api"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 91,
+      "line": 92,
       "controller": "webhooksController",
       "prefix": "/api/webhooks"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 94,
+      "line": 95,
       "controller": "async (f: DittofeedFastifyInstance) => { if (opts?.registerAuthentication) { logger().info(\"registering authentication\"); await opts.registerAuthentication(f); ",
       "prefix": "/api"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 100,
+      "line": 101,
       "controller": "requestContext",
       "prefix": null
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 110,
+      "line": 111,
       "controller": "async (f: FastifyInstance) => { await Promise.all([ f.register(subscriptionManagementController, { prefix: \"/subscription-management\", }), f.register(publicApps",
       "prefix": "/api/public"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 113,
+      "line": 114,
       "controller": "subscriptionManagementController",
       "prefix": "/subscription-management"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 116,
+      "line": 117,
       "controller": "publicAppsController",
       "prefix": "/apps"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 117,
+      "line": 118,
       "controller": "webhooksController",
       "prefix": "/webhooks"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 118,
+      "line": 119,
       "controller": "viewInBrowserController",
       "prefix": "/view-in-browser"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 119,
+      "line": 120,
       "controller": "openTrackingController",
       "prefix": null
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
       "line": 121,
+      "controller": "dnsOauthController",
+      "prefix": null
+    },
+    {
+      "file": "packages/api/src/buildApp/router.ts",
+      "line": 123,
       "controller": "authController",
       "prefix": "/single-tenant"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 129,
+      "line": 131,
       "controller": "async (f: FastifyInstance) => { await f.register(adminAuth); await registerProductControllers(f, true); await f.register(publicAppsController, { prefix: \"/apps\"",
       "prefix": "/api/admin"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 131,
+      "line": 133,
       "controller": "adminAuth",
       "prefix": null
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 134,
+      "line": 136,
       "controller": "publicAppsController",
       "prefix": "/apps"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 135,
+      "line": 137,
       "controller": "operationsController",
       "prefix": null
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 136,
+      "line": 138,
       "controller": "accountController",
       "prefix": "/account"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 141,
+      "line": 143,
       "controller": "async (f: FastifyInstance) => Promise.all([f.register(debugController, { prefix: \"/debug\" })])",
       "prefix": "/internal-api"
     },
     {
       "file": "packages/api/src/buildApp/router.ts",
-      "line": 143,
+      "line": 145,
       "controller": "debugController",
       "prefix": "/debug"
     }
@@ -398,7 +404,7 @@
     },
     {
       "file": "packages/api/src/controllers/broadcastsController.ts",
-      "line": 52,
+      "line": 62,
       "method": "PUT",
       "localPath": "/archive",
       "pathExpression": "\"/archive\"",
@@ -406,7 +412,23 @@
     },
     {
       "file": "packages/api/src/controllers/broadcastsController.ts",
-      "line": 72,
+      "line": 82,
+      "method": "POST",
+      "localPath": "/duplicate",
+      "pathExpression": "\"/duplicate\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/broadcastsController.ts",
+      "line": 109,
+      "method": "POST",
+      "localPath": "/separate-template",
+      "pathExpression": "\"/separate-template\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/broadcastsController.ts",
+      "line": 136,
       "method": "GET",
       "localPath": "/",
       "pathExpression": "\"/\"",
@@ -414,7 +436,7 @@
     },
     {
       "file": "packages/api/src/controllers/broadcastsController.ts",
-      "line": 89,
+      "line": 153,
       "method": "PUT",
       "localPath": "/v2",
       "pathExpression": "\"/v2\"",
@@ -422,7 +444,7 @@
     },
     {
       "file": "packages/api/src/controllers/broadcastsController.ts",
-      "line": 110,
+      "line": 174,
       "method": "PUT",
       "localPath": "/",
       "pathExpression": "\"/\"",
@@ -430,7 +452,7 @@
     },
     {
       "file": "packages/api/src/controllers/broadcastsController.ts",
-      "line": 140,
+      "line": 209,
       "method": "PUT",
       "localPath": "/trigger",
       "pathExpression": "\"/trigger\"",
@@ -438,7 +460,7 @@
     },
     {
       "file": "packages/api/src/controllers/broadcastsController.ts",
-      "line": 162,
+      "line": 231,
       "method": "PUT",
       "localPath": "/recompute-segment",
       "pathExpression": "\"/recompute-segment\"",
@@ -446,7 +468,7 @@
     },
     {
       "file": "packages/api/src/controllers/broadcastsController.ts",
-      "line": 186,
+      "line": 255,
       "method": "POST",
       "localPath": "/start",
       "pathExpression": "\"/start\"",
@@ -454,7 +476,7 @@
     },
     {
       "file": "packages/api/src/controllers/broadcastsController.ts",
-      "line": 212,
+      "line": 281,
       "method": "POST",
       "localPath": "/pause",
       "pathExpression": "\"/pause\"",
@@ -462,7 +484,7 @@
     },
     {
       "file": "packages/api/src/controllers/broadcastsController.ts",
-      "line": 234,
+      "line": 303,
       "method": "POST",
       "localPath": "/resume",
       "pathExpression": "\"/resume\"",
@@ -470,7 +492,7 @@
     },
     {
       "file": "packages/api/src/controllers/broadcastsController.ts",
-      "line": 256,
+      "line": 325,
       "method": "POST",
       "localPath": "/cancel",
       "pathExpression": "\"/cancel\"",
@@ -478,7 +500,7 @@
     },
     {
       "file": "packages/api/src/controllers/broadcastsController.ts",
-      "line": 278,
+      "line": 347,
       "method": "GET",
       "localPath": "/gmail-authorization",
       "pathExpression": "\"/gmail-authorization\"",
@@ -486,7 +508,7 @@
     },
     {
       "file": "packages/api/src/controllers/broadcastsController.ts",
-      "line": 308,
+      "line": 377,
       "method": "POST",
       "localPath": "/execute",
       "pathExpression": "\"/execute\"",
@@ -566,7 +588,7 @@
     },
     {
       "file": "packages/api/src/controllers/contentController.ts",
-      "line": 326,
+      "line": 342,
       "method": "POST",
       "localPath": "/templates/test",
       "pathExpression": "\"/templates/test\"",
@@ -574,7 +596,7 @@
     },
     {
       "file": "packages/api/src/controllers/contentController.ts",
-      "line": 494,
+      "line": 510,
       "method": "DELETE",
       "localPath": "/templates",
       "pathExpression": "\"/templates\"",
@@ -582,7 +604,7 @@
     },
     {
       "file": "packages/api/src/controllers/contentController.ts",
-      "line": 527,
+      "line": 543,
       "method": "DELETE",
       "localPath": "/templates/v2",
       "pathExpression": "\"/templates/v2\"",
@@ -590,7 +612,7 @@
     },
     {
       "file": "packages/api/src/controllers/contentController.ts",
-      "line": 553,
+      "line": 569,
       "method": "POST",
       "localPath": "/templates/batch-send",
       "pathExpression": "\"/templates/batch-send\"",
@@ -669,6 +691,14 @@
       "boundary": "source declaration; registration/auth mode determines reachability"
     },
     {
+      "file": "packages/api/src/controllers/dnsOauthController.ts",
+      "line": 15,
+      "method": "GET",
+      "localPath": "/dns/cloudflare/oauth/callback",
+      "pathExpression": "\"/dns/cloudflare/oauth/callback\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
       "file": "packages/api/src/controllers/eventsController.ts",
       "line": 23,
       "method": "GET",
@@ -726,7 +756,7 @@
     },
     {
       "file": "packages/api/src/controllers/integrationsController.ts",
-      "line": 11,
+      "line": 14,
       "method": "PUT",
       "localPath": "/",
       "pathExpression": "\"/\"",
@@ -886,7 +916,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 223,
+      "line": 243,
       "method": "GET",
       "localPath": "/context",
       "pathExpression": "\"/context\"",
@@ -894,7 +924,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 247,
+      "line": 267,
       "method": "GET",
       "localPath": "/tracking-domains",
       "pathExpression": "\"/tracking-domains\"",
@@ -902,7 +932,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 265,
+      "line": 285,
       "method": "PUT",
       "localPath": "/tracking-domains",
       "pathExpression": "\"/tracking-domains\"",
@@ -910,7 +940,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 284,
+      "line": 304,
       "method": "POST",
       "localPath": "/tracking-domains/provision",
       "pathExpression": "\"/tracking-domains/provision\"",
@@ -918,7 +948,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 303,
+      "line": 323,
       "method": "POST",
       "localPath": "/tracking-domains/verify",
       "pathExpression": "\"/tracking-domains/verify\"",
@@ -926,7 +956,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 322,
+      "line": 342,
       "method": "POST",
       "localPath": "/publisher",
       "pathExpression": "\"/publisher\"",
@@ -934,7 +964,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 345,
+      "line": 365,
       "method": "GET",
       "localPath": "/",
       "pathExpression": "\"/\"",
@@ -942,7 +972,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 360,
+      "line": 380,
       "method": "POST",
       "localPath": "/",
       "pathExpression": "\"/\"",
@@ -950,7 +980,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 379,
+      "line": 399,
       "method": "POST",
       "localPath": "/adopt",
       "pathExpression": "\"/adopt\"",
@@ -958,7 +988,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 404,
+      "line": 424,
       "method": "PATCH",
       "localPath": "/",
       "pathExpression": "\"/\"",
@@ -966,7 +996,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 437,
+      "line": 457,
       "method": "GET",
       "localPath": "/overview",
       "pathExpression": "\"/overview\"",
@@ -974,7 +1004,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 452,
+      "line": 472,
       "method": "POST",
       "localPath": "/contacts/search",
       "pathExpression": "\"/contacts/search\"",
@@ -982,7 +1012,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 471,
+      "line": 491,
       "method": "POST",
       "localPath": "/contacts/operations",
       "pathExpression": "\"/contacts/operations\"",
@@ -990,7 +1020,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 490,
+      "line": 510,
       "method": "GET",
       "localPath": "/sending-options",
       "pathExpression": "\"/sending-options\"",
@@ -998,7 +1028,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 505,
+      "line": 525,
       "method": "GET",
       "localPath": "/infrastructure",
       "pathExpression": "\"/infrastructure\"",
@@ -1006,7 +1036,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 520,
+      "line": 540,
       "method": "PUT",
       "localPath": "/infrastructure/accounts",
       "pathExpression": "\"/infrastructure/accounts\"",
@@ -1014,7 +1044,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 539,
+      "line": 559,
       "method": "POST",
       "localPath": "/infrastructure/accounts/inspect",
       "pathExpression": "\"/infrastructure/accounts/inspect\"",
@@ -1022,7 +1052,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 558,
+      "line": 578,
       "method": "POST",
       "localPath": "/infrastructure/connections/inspect",
       "pathExpression": "\"/infrastructure/connections/inspect\"",
@@ -1030,7 +1060,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 577,
+      "line": 597,
       "method": "POST",
       "localPath": "/infrastructure/domains",
       "pathExpression": "\"/infrastructure/domains\"",
@@ -1038,7 +1068,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 596,
+      "line": 616,
       "method": "POST",
       "localPath": "/infrastructure/senders",
       "pathExpression": "\"/infrastructure/senders\"",
@@ -1046,7 +1076,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 615,
+      "line": 635,
       "method": "POST",
       "localPath": "/infrastructure/webhooks",
       "pathExpression": "\"/infrastructure/webhooks\"",
@@ -1054,7 +1084,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 634,
+      "line": 654,
       "method": "PUT",
       "localPath": "/infrastructure/ips",
       "pathExpression": "\"/infrastructure/ips\"",
@@ -1062,7 +1092,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 653,
+      "line": 673,
       "method": "PUT",
       "localPath": "/infrastructure/pools",
       "pathExpression": "\"/infrastructure/pools\"",
@@ -1070,7 +1100,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 672,
+      "line": 692,
       "method": "PUT",
       "localPath": "/infrastructure/pool-bindings",
       "pathExpression": "\"/infrastructure/pool-bindings\"",
@@ -1078,7 +1108,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 691,
+      "line": 711,
       "method": "POST",
       "localPath": "/infrastructure/pool-bindings/reconcile",
       "pathExpression": "\"/infrastructure/pool-bindings/reconcile\"",
@@ -1086,16 +1116,8 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 710,
-      "method": "GET",
-      "localPath": "/infrastructure/routing",
-      "pathExpression": "\"/infrastructure/routing\"",
-      "boundary": "source declaration; registration/auth mode determines reachability"
-    },
-    {
-      "file": "packages/api/src/controllers/publicationsController.ts",
       "line": 730,
-      "method": "PUT",
+      "method": "GET",
       "localPath": "/infrastructure/routing",
       "pathExpression": "\"/infrastructure/routing\"",
       "boundary": "source declaration; registration/auth mode determines reachability"
@@ -1103,6 +1125,14 @@
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
       "line": 750,
+      "method": "PUT",
+      "localPath": "/infrastructure/routing",
+      "pathExpression": "\"/infrastructure/routing\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/publicationsController.ts",
+      "line": 770,
       "method": "POST",
       "localPath": "/infrastructure/routing/preview",
       "pathExpression": "\"/infrastructure/routing/preview\"",
@@ -1110,7 +1140,23 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 770,
+      "line": 790,
+      "method": "GET",
+      "localPath": "/infrastructure/default-sender",
+      "pathExpression": "\"/infrastructure/default-sender\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/publicationsController.ts",
+      "line": 809,
+      "method": "PUT",
+      "localPath": "/infrastructure/default-sender",
+      "pathExpression": "\"/infrastructure/default-sender\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/publicationsController.ts",
+      "line": 828,
       "method": "PUT",
       "localPath": "/infrastructure/routing/fairness",
       "pathExpression": "\"/infrastructure/routing/fairness\"",
@@ -1118,7 +1164,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 793,
+      "line": 851,
       "method": "GET",
       "localPath": "/infrastructure/fleet",
       "pathExpression": "\"/infrastructure/fleet\"",
@@ -1126,7 +1172,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 808,
+      "line": 866,
       "method": "GET",
       "localPath": "/infrastructure/domains/matrix",
       "pathExpression": "\"/infrastructure/domains/matrix\"",
@@ -1134,7 +1180,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 823,
+      "line": 881,
       "method": "GET",
       "localPath": "/infrastructure/routing/eligibility",
       "pathExpression": "\"/infrastructure/routing/eligibility\"",
@@ -1142,7 +1188,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 842,
+      "line": 900,
       "method": "PUT",
       "localPath": "/infrastructure/accounts/state",
       "pathExpression": "\"/infrastructure/accounts/state\"",
@@ -1150,7 +1196,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 862,
+      "line": 920,
       "method": "PUT",
       "localPath": "/infrastructure/fleet/state",
       "pathExpression": "\"/infrastructure/fleet/state\"",
@@ -1158,7 +1204,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 882,
+      "line": 940,
       "method": "GET",
       "localPath": "/infrastructure/capacity/scopes",
       "pathExpression": "\"/infrastructure/capacity/scopes\"",
@@ -1166,7 +1212,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 899,
+      "line": 957,
       "method": "PUT",
       "localPath": "/infrastructure/capacity/scopes",
       "pathExpression": "\"/infrastructure/capacity/scopes\"",
@@ -1174,7 +1220,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 919,
+      "line": 977,
       "method": "DELETE",
       "localPath": "/infrastructure/capacity/scopes",
       "pathExpression": "\"/infrastructure/capacity/scopes\"",
@@ -1182,7 +1228,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 943,
+      "line": 1001,
       "method": "GET",
       "localPath": "/infrastructure/accounts/settings",
       "pathExpression": "\"/infrastructure/accounts/settings\"",
@@ -1190,7 +1236,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 967,
+      "line": 1025,
       "method": "POST",
       "localPath": "/infrastructure/accounts/settings/plan",
       "pathExpression": "\"/infrastructure/accounts/settings/plan\"",
@@ -1198,7 +1244,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 990,
+      "line": 1048,
       "method": "PUT",
       "localPath": "/infrastructure/accounts/settings",
       "pathExpression": "\"/infrastructure/accounts/settings\"",
@@ -1206,7 +1252,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1014,
+      "line": 1072,
       "method": "PUT",
       "localPath": "/infrastructure/accounts/provider-writes",
       "pathExpression": "\"/infrastructure/accounts/provider-writes\"",
@@ -1214,7 +1260,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1039,
+      "line": 1097,
       "method": "POST",
       "localPath": "/infrastructure/accounts/webhook-mode/plan",
       "pathExpression": "\"/infrastructure/accounts/webhook-mode/plan\"",
@@ -1222,7 +1268,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1062,
+      "line": 1120,
       "method": "PUT",
       "localPath": "/infrastructure/accounts/webhook-mode",
       "pathExpression": "\"/infrastructure/accounts/webhook-mode\"",
@@ -1230,7 +1276,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1088,
+      "line": 1146,
       "method": "GET",
       "localPath": "/infrastructure/publisher-settings",
       "pathExpression": "\"/infrastructure/publisher-settings\"",
@@ -1238,7 +1284,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1107,
+      "line": 1165,
       "method": "PUT",
       "localPath": "/infrastructure/publisher-settings",
       "pathExpression": "\"/infrastructure/publisher-settings\"",
@@ -1246,7 +1292,79 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1127,
+      "line": 1185,
+      "method": "GET",
+      "localPath": "/infrastructure/dns/connections",
+      "pathExpression": "\"/infrastructure/dns/connections\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/publicationsController.ts",
+      "line": 1209,
+      "method": "POST",
+      "localPath": "/infrastructure/dns/connections",
+      "pathExpression": "\"/infrastructure/dns/connections\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/publicationsController.ts",
+      "line": 1233,
+      "method": "PUT",
+      "localPath": "/infrastructure/dns/connections",
+      "pathExpression": "\"/infrastructure/dns/connections\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/publicationsController.ts",
+      "line": 1257,
+      "method": "POST",
+      "localPath": "/infrastructure/dns/connections/test",
+      "pathExpression": "\"/infrastructure/dns/connections/test\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/publicationsController.ts",
+      "line": 1280,
+      "method": "POST",
+      "localPath": "/infrastructure/dns/connections/disconnect",
+      "pathExpression": "\"/infrastructure/dns/connections/disconnect\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/publicationsController.ts",
+      "line": 1304,
+      "method": "POST",
+      "localPath": "/infrastructure/dns/oauth/start",
+      "pathExpression": "\"/infrastructure/dns/oauth/start\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/publicationsController.ts",
+      "line": 1332,
+      "method": "POST",
+      "localPath": "/infrastructure/dns/plan",
+      "pathExpression": "\"/infrastructure/dns/plan\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/publicationsController.ts",
+      "line": 1355,
+      "method": "PUT",
+      "localPath": "/infrastructure/dns",
+      "pathExpression": "\"/infrastructure/dns\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/publicationsController.ts",
+      "line": 1379,
+      "method": "GET",
+      "localPath": "/infrastructure/dns/records",
+      "pathExpression": "\"/infrastructure/dns/records\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/publicationsController.ts",
+      "line": 1398,
       "method": "POST",
       "localPath": "/infrastructure/ip-reassignment",
       "pathExpression": "\"/infrastructure/ip-reassignment\"",
@@ -1254,7 +1372,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1146,
+      "line": 1417,
       "method": "GET",
       "localPath": "/suppressions",
       "pathExpression": "\"/suppressions\"",
@@ -1262,7 +1380,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1162,
+      "line": 1433,
       "method": "POST",
       "localPath": "/suppressions/search",
       "pathExpression": "\"/suppressions/search\"",
@@ -1270,7 +1388,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1178,
+      "line": 1449,
       "method": "PUT",
       "localPath": "/suppressions",
       "pathExpression": "\"/suppressions\"",
@@ -1278,7 +1396,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1197,
+      "line": 1468,
       "method": "POST",
       "localPath": "/suppressions/deactivate",
       "pathExpression": "\"/suppressions/deactivate\"",
@@ -1286,7 +1404,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1216,
+      "line": 1487,
       "method": "GET",
       "localPath": "/held-mailboxes",
       "pathExpression": "\"/held-mailboxes\"",
@@ -1294,7 +1412,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1232,
+      "line": 1503,
       "method": "POST",
       "localPath": "/held-mailboxes/release",
       "pathExpression": "\"/held-mailboxes/release\"",
@@ -1302,7 +1420,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1252,
+      "line": 1523,
       "method": "POST",
       "localPath": "/held-mailboxes/suppress",
       "pathExpression": "\"/held-mailboxes/suppress\"",
@@ -1310,7 +1428,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1272,
+      "line": 1543,
       "method": "GET",
       "localPath": "/held-mailboxes/settings",
       "pathExpression": "\"/held-mailboxes/settings\"",
@@ -1318,7 +1436,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1287,
+      "line": 1558,
       "method": "PUT",
       "localPath": "/held-mailboxes/settings",
       "pathExpression": "\"/held-mailboxes/settings\"",
@@ -1326,7 +1444,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1307,
+      "line": 1578,
       "method": "GET",
       "localPath": "/click-tracking/settings",
       "pathExpression": "\"/click-tracking/settings\"",
@@ -1334,7 +1452,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1322,
+      "line": 1593,
       "method": "PUT",
       "localPath": "/click-tracking/settings",
       "pathExpression": "\"/click-tracking/settings\"",
@@ -1342,7 +1460,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1342,
+      "line": 1613,
       "method": "GET",
       "localPath": "/history",
       "pathExpression": "\"/history\"",
@@ -1350,7 +1468,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1361,
+      "line": 1632,
       "method": "GET",
       "localPath": "/automations",
       "pathExpression": "\"/automations\"",
@@ -1358,7 +1476,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1376,
+      "line": 1647,
       "method": "GET",
       "localPath": "/automations/options",
       "pathExpression": "\"/automations/options\"",
@@ -1366,7 +1484,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1393,
+      "line": 1664,
       "method": "PUT",
       "localPath": "/automations",
       "pathExpression": "\"/automations\"",
@@ -1374,7 +1492,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1412,
+      "line": 1683,
       "method": "DELETE",
       "localPath": "/automations",
       "pathExpression": "\"/automations\"",
@@ -1382,7 +1500,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1431,
+      "line": 1702,
       "method": "GET",
       "localPath": "/automations/actions",
       "pathExpression": "\"/automations/actions\"",
@@ -1390,7 +1508,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1454,
+      "line": 1725,
       "method": "GET",
       "localPath": "/sends",
       "pathExpression": "\"/sends\"",
@@ -1398,7 +1516,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1473,
+      "line": 1744,
       "method": "GET",
       "localPath": "/delivery-summary",
       "pathExpression": "\"/delivery-summary\"",
@@ -1406,7 +1524,7 @@
     },
     {
       "file": "packages/api/src/controllers/publicationsController.ts",
-      "line": 1488,
+      "line": 1759,
       "method": "GET",
       "localPath": "/delivery-health",
       "pathExpression": "\"/delivery-health\"",
@@ -1454,7 +1572,7 @@
     },
     {
       "file": "packages/api/src/controllers/segmentsController.ts",
-      "line": 65,
+      "line": 66,
       "method": "GET",
       "localPath": "/",
       "pathExpression": "\"/\"",
@@ -1462,7 +1580,7 @@
     },
     {
       "file": "packages/api/src/controllers/segmentsController.ts",
-      "line": 97,
+      "line": 98,
       "method": "POST",
       "localPath": "/manual-segment/update",
       "pathExpression": "\"/manual-segment/update\"",
@@ -1470,7 +1588,7 @@
     },
     {
       "file": "packages/api/src/controllers/segmentsController.ts",
-      "line": 115,
+      "line": 116,
       "method": "POST",
       "localPath": "/manual-segment/clear",
       "pathExpression": "\"/manual-segment/clear\"",
@@ -1478,7 +1596,7 @@
     },
     {
       "file": "packages/api/src/controllers/segmentsController.ts",
-      "line": 133,
+      "line": 134,
       "method": "GET",
       "localPath": "/manual-segment/status",
       "pathExpression": "\"/manual-segment/status\"",
@@ -1486,7 +1604,7 @@
     },
     {
       "file": "packages/api/src/controllers/segmentsController.ts",
-      "line": 154,
+      "line": 155,
       "method": "PUT",
       "localPath": "/",
       "pathExpression": "\"/\"",
@@ -1494,7 +1612,7 @@
     },
     {
       "file": "packages/api/src/controllers/segmentsController.ts",
-      "line": 176,
+      "line": 177,
       "method": "PATCH",
       "localPath": "/status",
       "pathExpression": "\"/status\"",
@@ -1502,7 +1620,7 @@
     },
     {
       "file": "packages/api/src/controllers/segmentsController.ts",
-      "line": 212,
+      "line": 213,
       "method": "DELETE",
       "localPath": "/",
       "pathExpression": "\"/\"",
@@ -1510,7 +1628,7 @@
     },
     {
       "file": "packages/api/src/controllers/segmentsController.ts",
-      "line": 234,
+      "line": 235,
       "method": "DELETE",
       "localPath": "/v2",
       "pathExpression": "\"/v2\"",
@@ -1518,7 +1636,7 @@
     },
     {
       "file": "packages/api/src/controllers/segmentsController.ts",
-      "line": 256,
+      "line": 257,
       "method": "GET",
       "localPath": "/download",
       "pathExpression": "\"/download\"",
@@ -1526,7 +1644,7 @@
     },
     {
       "file": "packages/api/src/controllers/segmentsController.ts",
-      "line": 284,
+      "line": 285,
       "method": "POST",
       "localPath": "/upload-csv",
       "pathExpression": "\"/upload-csv\"",
@@ -1534,7 +1652,7 @@
     },
     {
       "file": "packages/api/src/controllers/settingsController.ts",
-      "line": 26,
+      "line": 34,
       "method": "PUT",
       "localPath": "/email-providers",
       "pathExpression": "\"/email-providers\"",
@@ -1542,7 +1660,7 @@
     },
     {
       "file": "packages/api/src/controllers/settingsController.ts",
-      "line": 45,
+      "line": 53,
       "method": "PUT",
       "localPath": "/email-providers/default",
       "pathExpression": "\"/email-providers/default\"",
@@ -1550,7 +1668,23 @@
     },
     {
       "file": "packages/api/src/controllers/settingsController.ts",
-      "line": 96,
+      "line": 104,
+      "method": "GET",
+      "localPath": "/default-sender",
+      "pathExpression": "\"/default-sender\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/settingsController.ts",
+      "line": 124,
+      "method": "PUT",
+      "localPath": "/default-sender",
+      "pathExpression": "\"/default-sender\"",
+      "boundary": "source declaration; registration/auth mode determines reachability"
+    },
+    {
+      "file": "packages/api/src/controllers/settingsController.ts",
+      "line": 155,
       "method": "PUT",
       "localPath": "/write-keys",
       "pathExpression": "\"/write-keys\"",
@@ -1558,7 +1692,7 @@
     },
     {
       "file": "packages/api/src/controllers/settingsController.ts",
-      "line": 119,
+      "line": 178,
       "method": "GET",
       "localPath": "/write-keys",
       "pathExpression": "\"/write-keys\"",
@@ -1566,7 +1700,7 @@
     },
     {
       "file": "packages/api/src/controllers/settingsController.ts",
-      "line": 139,
+      "line": 198,
       "method": "DELETE",
       "localPath": "/write-keys",
       "pathExpression": "\"/write-keys\"",
@@ -1630,7 +1764,7 @@
     },
     {
       "file": "packages/api/src/controllers/subscriptionGroupsController.ts",
-      "line": 171,
+      "line": 176,
       "method": "GET",
       "localPath": "/",
       "pathExpression": "\"/\"",
@@ -1638,7 +1772,7 @@
     },
     {
       "file": "packages/api/src/controllers/subscriptionManagementController.ts",
-      "line": 31,
+      "line": 103,
       "method": "PUT",
       "localPath": "/user-subscriptions",
       "pathExpression": "\"/user-subscriptions\"",
@@ -1646,7 +1780,7 @@
     },
     {
       "file": "packages/api/src/controllers/subscriptionManagementController.ts",
-      "line": 79,
+      "line": 151,
       "method": "GET",
       "localPath": "/page",
       "pathExpression": "\"/page\"",
@@ -1654,7 +1788,7 @@
     },
     {
       "file": "packages/api/src/controllers/subscriptionManagementController.ts",
-      "line": 249,
+      "line": 302,
       "method": "POST",
       "localPath": "/page",
       "pathExpression": "\"/page\"",
@@ -1790,7 +1924,7 @@
     },
     {
       "file": "packages/api/src/controllers/webhooksController.ts",
-      "line": 51,
+      "line": 40,
       "method": "POST",
       "localPath": "/sendgrid",
       "pathExpression": "\"/sendgrid\"",
@@ -1798,7 +1932,7 @@
     },
     {
       "file": "packages/api/src/controllers/webhooksController.ts",
-      "line": 87,
+      "line": 76,
       "method": "POST",
       "localPath": "/sendgrid/connections/:connectionId",
       "pathExpression": "\"/sendgrid/connections/:connectionId\"",
@@ -1806,7 +1940,7 @@
     },
     {
       "file": "packages/api/src/controllers/webhooksController.ts",
-      "line": 128,
+      "line": 117,
       "method": "POST",
       "localPath": "/telnyx/connections/:connectionId",
       "pathExpression": "\"/telnyx/connections/:connectionId\"",
@@ -1814,15 +1948,7 @@
     },
     {
       "file": "packages/api/src/controllers/webhooksController.ts",
-      "line": 170,
-      "method": "POST",
-      "localPath": "/amazon-ses",
-      "pathExpression": "\"/amazon-ses\"",
-      "boundary": "source declaration; registration/auth mode determines reachability"
-    },
-    {
-      "file": "packages/api/src/controllers/webhooksController.ts",
-      "line": 232,
+      "line": 159,
       "method": "POST",
       "localPath": "/telnyx",
       "pathExpression": "\"/telnyx\"",

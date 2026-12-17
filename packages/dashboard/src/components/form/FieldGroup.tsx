@@ -1,4 +1,4 @@
-import { Stack, Typography } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import { styled } from "@mui/material/styles";
 import React from "react";
 
@@ -20,9 +20,18 @@ function FieldGroup({ name, fields, children }: FieldGroupProps) {
         {name}
       </FieldGroupName>
       <Stack spacing={2} flex={1} minWidth={0}>
-        {fields.map((field) => (
-          <Field key={field.id} {...field} />
-        ))}
+        {fields.map((field, index) =>
+          index > 0 &&
+          (field.type === "text" || field.type === "secret") &&
+          field.fieldProps.label ? (
+            // label clearance
+            <Box key={field.id} pt={3}>
+              <Field {...field} />
+            </Box>
+          ) : (
+            <Field key={field.id} {...field} />
+          ),
+        )}
         {children}
       </Stack>
     </Stack>

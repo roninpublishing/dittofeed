@@ -7,6 +7,8 @@ import PauseIcon from "@mui/icons-material/Pause";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import { LoadingButton } from "@mui/lab";
 import {
+  Alert,
+  Snackbar,
   SxProps,
   Theme,
   Tooltip,
@@ -22,6 +24,7 @@ import StepButton from "@mui/material/StepButton";
 import Stepper from "@mui/material/Stepper";
 import {
   BroadcastStepKey,
+  BroadcastStepKeys,
   ChannelType,
   CompletionStatus,
 } from "isomorphic-lib/src/types";
@@ -39,12 +42,14 @@ import { GreyButton, greyButtonStyle } from "../greyButtonStyle";
 import { InlineDrawer } from "../inlineDrawer";
 import { RecomputedRecentlyIcon } from "../recomputedRecently";
 import UsersTableV2 from "../usersTableV2";
+import { describeStartBroadcastError } from "./broadcastErrors";
 import {
   BroadcastState,
   BroadcastStateUpdater,
   BroadcastStep,
   useBroadcastSteps,
 } from "./broadcastsShared";
+import SharedTemplateNotice from "./sharedTemplateNotice";
 
 const PREVIEW_HEIGHT = "440px";
 
@@ -110,6 +115,10 @@ function PreviewContent({ id }: { id: string }) {
             ? [broadcast.subscriptionGroupId]
             : undefined
         }
+        negativeSegmentFilter={broadcast?.config.excludeSegmentIds}
+        negativeSubscriptionGroupFilter={
+          broadcast?.config.excludeSubscriptionGroupIds
+        }
       />
     </Box>
   );
@@ -125,6 +134,7 @@ function StatusButton({ broadcastId }: { broadcastId: string }) {
     useResumeBroadcastMutation();
   const { mutate: cancelBroadcast, isPending: isCancelling } =
     useCancelBroadcastMutation();
+  const [startError, setStartError] = useState<string | null>(null);
 
   const isLoading = isStarting || isPausing || isResuming || isCancelling;
 
@@ -147,7 +157,14 @@ function StatusButton({ broadcastId }: { broadcastId: string }) {
     switch (broadcast.status) {
       case "Draft":
         if (canStart) {
-          startBroadcast({ broadcastId });
+          setStartError(null);
+          startBroadcast(
+            { broadcastId },
+            {
+              onError: (error) =>
+                setStartError(describeStartBroadcastError(error)),
+            },
+          );
         }
         break;
       case "Running":
@@ -229,22 +246,34 @@ function StatusButton({ broadcastId }: { broadcastId: string }) {
   };
 
   return (
-    <LoadingButton
-      variant="contained"
-      onClick={handleClick}
-      disabled={isDisabled}
-      loading={isLoading}
-      size="small"
-      startIcon={getIcon()}
-      sx={{
-        ...greyButtonStyle,
-        textTransform: "none",
-        whiteSpace: "nowrap",
-        px: 1,
-      }}
-    >
-      {getButtonText()}
-    </LoadingButton>
+    <>
+      <LoadingButton
+        variant="contained"
+        onClick={handleClick}
+        disabled={isDisabled}
+        loading={isLoading}
+        size="small"
+        startIcon={getIcon()}
+        sx={{
+          ...greyButtonStyle,
+          textTransform: "none",
+          whiteSpace: "nowrap",
+          px: 1,
+        }}
+      >
+        {getButtonText()}
+      </LoadingButton>
+      <Snackbar
+        open={startError !== null}
+        autoHideDuration={10000}
+        onClose={() => setStartError(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        <Alert severity="error" onClose={() => setStartError(null)}>
+          {startError}
+        </Alert>
+      </Snackbar>
+    </>
   );
 }
 
@@ -259,6 +288,7 @@ export default function BroadcastLayout({
   const useMobileStepper = useMediaQuery("(max-width:1200px)");
   const { workspace } = useAppStorePick(["workspace"]);
   const [previewOpen, setPreviewOpen] = useState(true);
+  const [contentKey, setContentKey] = useState(0);
   const { data: broadcast } = useBroadcastQuery(state.id);
   const { mutate: updateBroadcast } = useBroadcastMutation(state.id);
   const updateStep = useCallback(
@@ -341,13 +371,13 @@ export default function BroadcastLayout({
         <Stack
           direction="row"
           justifyContent="space-between"
-          sx={{ width: "100%", gap: 1 }}
+          alignItems="center"
+          sx={{ width: "100%", columnGap: 2, rowGap: 1, flexWrap: "wrap" }}
         >
           <Stack
             direction="row"
-            spacing={2}
             alignItems="center"
-            sx={{ flex: 1, minWidth: 0, overflow: "hidden" }}
+            sx={{ display: "contents" }}
           >
             {useMobileStepper ? (
               <Stack
@@ -471,7 +501,7 @@ export default function BroadcastLayout({
                     display: "inline-flex",
                     alignItems: "center",
                     minWidth: 0,
-                    flex: 1,
+                    flex: "1 1 160px",
                   }}
                 >
                   <EditableTitle
@@ -501,7 +531,7 @@ export default function BroadcastLayout({
             direction="row"
             spacing={1}
             alignItems="center"
-            sx={{ flexShrink: 0 }}
+            sx={{ flexShrink: 0, ml: "auto" }}
           >
             <StatusButton broadcastId={state.id} />
             {!state.configuration?.hideDrawer && (
@@ -518,7 +548,14 @@ export default function BroadcastLayout({
             )}
           </Stack>
         </Stack>
+        {state.step === BroadcastStepKeys.CONTENT && isDraft && (
+          <SharedTemplateNotice
+            broadcastId={state.id}
+            onSeparated={() => setContentKey((key) => key + 1)}
+          />
+        )}
         <Box
+          key={contentKey}
           sx={{
             pt: 3,
             pb: 1,

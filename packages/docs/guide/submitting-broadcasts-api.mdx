@@ -10,3 +10,37 @@ For convience, you can construct a broadcast in the UI, and then export the broa
 <Frame>
 ![Copying a CURL request](/images/copy-execute-broadcast-curl.png)
 </Frame>
+
+## Duplicating a broadcast
+
+Duplicate a broadcast from the broadcast list actions menu, or call `POST /api/broadcasts/duplicate` with `broadcastId` and an optional `name`. The copy is always a Draft and is independent of the original:
+
+- An email written inside the broadcast (inline template) is cloned into a new inline template owned by the copy. Editing the copy never changes the original.
+- A named template stays shared with every broadcast that uses it. The copy shows "Uses template X (shared)" with a "Make a separate copy" action, or call `POST /api/broadcasts/separate-template` with the broadcast id, to turn it into an inline template for that broadcast only. Only Draft broadcasts can change template this way.
+- An inline segment is cloned. A named segment stays shared.
+- The subscription group, excluded groups and segments, rate limit, batch size, error handling and ESP selection are copied as-is.
+- The schedule and its timezone are copied and moved forward by whole weeks until the time is in the future, keeping the wall-clock time in that timezone. Last week's Tuesday 1 PM Eastern becomes next Tuesday 1 PM Eastern. The copy stores `config.scheduleCopiedFrom` with the source name and shows "Schedule copied from X, check the date" until the scheduled time or timezone changes, the schedule is switched to immediate, or the note is dismissed. A schedule that is already in the future is copied unchanged.
+
+The New Broadcast dialog has a "Start from" field. Choose Blank for an empty broadcast, or search and choose a previous broadcast, newest first, to create it as a duplicate with the name you enter.
+
+## Recipients and exclusions
+
+A broadcast sends to users in its subscription group (and its segment, if one is set). In the Recipients step, "Exclude subscription groups" and "Exclude segments" remove users from that set. Exclusions are evaluated at send time with the same membership rules as the include filters:
+
+- A user is removed if they are currently in any excluded subscription group (for an opt-in group, subscribed; for an opt-out group, not explicitly unsubscribed) or in any excluded segment.
+- A user explicitly marked outside an excluded segment, or with no assignment for it, is not removed.
+- With nothing excluded, the selection is unchanged.
+
+The step summarizes the rule, for example "Newsletter - Email, in segment Engaged in the last 90 days, excluding Do not send".
+
+Over the API, set `config.excludeSubscriptionGroupIds` and `config.excludeSegmentIds` (arrays of ids) on `PUT /api/broadcasts/v2`. Each id must belong to the same workspace, and an excluded group or segment cannot equal the broadcast's own `subscriptionGroupId` or `segmentId`; otherwise the request fails with a `ConstraintViolation`. `config` replaces the stored config as a whole, so send the existing exclusions along with any other config change. Confirmed (triggered) broadcasts cannot change them.
+
+"Engaged in the last N days" (default 90) in the Recipients step creates, or reuses when an identical one exists, a named segment where Last opened or Last clicked is within N days, and selects it as the broadcast's segment. These are observed opens and clicks, not verified human engagement: privacy proxies and scanners can count.
+
+## Scheduling
+
+In the Configuration step, switching Schedule Status to Scheduled fills in tomorrow at 8:00 AM and your browser's timezone. Search the timezone by common name or abbreviation (Eastern, ET, EST, New York, Pacific, London); the stored value is the IANA id, for example `America/New_York`.
+
+A scheduled broadcast sends once, at the chosen date and time in the chosen timezone. Each recipient is sent at the same moment; per-recipient local time is not offered in the dashboard.
+
+The broadcast list shows the scheduled time with its timezone abbreviation. If starting or scheduling fails, for example `esp_selection_required` ("Choose an ESP account before scheduling"), the API error is shown in the Configuration step and next to the Start button.

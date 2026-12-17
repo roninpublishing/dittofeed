@@ -4,6 +4,7 @@ import { GetServerSideProps } from "next";
 import DashboardContent from "../../components/dashboardContent";
 import TemplatesTable from "../../components/messages/templatesTable";
 import { addInitialStateToProps } from "../../lib/addInitialStateToProps";
+import { getDefaultSenderState } from "../../lib/messaging";
 import { requestContext } from "../../lib/requestContext";
 import { PropsWithInitialState } from "../../lib/types";
 
@@ -13,6 +14,7 @@ export const getServerSideProps: GetServerSideProps<PropsWithInitialState> =
       props: addInitialStateToProps({
         dfContext,
         props: {},
+        serverInitialState: await getDefaultSenderState(dfContext.workspace.id),
       }),
     };
   });

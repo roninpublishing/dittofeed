@@ -56,6 +56,9 @@ describe("Google browser authorization boundaries", () => {
       expect(
         requiredGoogleApiRole(method, "/api/settings/email-providers"),
       ).toBe(RoleEnum.WorkspaceManager);
+      expect(
+        requiredGoogleApiRole(method, "/api/settings/default-sender"),
+      ).toBe(RoleEnum.WorkspaceManager);
       expect(requiredGoogleApiRole(method, "/api/secrets/")).toBe(
         RoleEnum.WorkspaceManager,
       );
@@ -70,6 +73,15 @@ describe("Google browser authorization boundaries", () => {
       ).toBe(RoleEnum.WorkspaceManager);
     },
   );
+
+  it("requires a workspace manager to change a newsletter default sender", () => {
+    expect(
+      requiredGoogleApiRole(
+        "PUT",
+        "/api/publications/infrastructure/default-sender",
+      ),
+    ).toBe(RoleEnum.WorkspaceManager);
+  });
 
   it("allows read-only POST searches without granting draft mutations", () => {
     expect(requiredGoogleApiRole("POST", "/api/users?workspaceId=x")).toBe(

@@ -3,6 +3,11 @@ import { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import { getOrCreateWriteKey, getWriteKeys } from "backend-lib/src/auth";
 import { db, upsert } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
+import {
+  DefaultSenderError,
+  getDefaultSender,
+  setDefaultSender,
+} from "backend-lib/src/defaultSender";
 import { upsertEmailProvider } from "backend-lib/src/messaging/email";
 import { and, eq, inArray, notInArray } from "drizzle-orm";
 import { FastifyInstance } from "fastify";
@@ -10,11 +15,14 @@ import { schemaValidate } from "isomorphic-lib/src/resultHandling/schemaValidati
 import {
   BadRequestResponse,
   DefaultEmailProviderResource,
+  DefaultSenderResource,
   DeleteWriteKeyResource,
   EmptyResponse,
+  GetDefaultSenderRequest,
   ListWriteKeyRequest,
   ListWriteKeyResource,
   UpsertDefaultEmailProviderRequest,
+  UpsertDefaultSenderRequest,
   UpsertEmailProviderRequest,
   UpsertWriteKeyResource,
   WorkspaceWideEmailProviders,
@@ -90,6 +98,57 @@ export default async function settingsController(fastify: FastifyInstance) {
       });
 
       return reply.status(201).send();
+    },
+  );
+
+  fastify.withTypeProvider<TypeBoxTypeProvider>().get(
+    "/default-sender",
+    {
+      schema: {
+        description:
+          "Get the default sender (From) that prefills new email templates.",
+        tags: ["Settings"],
+        querystring: GetDefaultSenderRequest,
+        response: {
+          200: DefaultSenderResource,
+        },
+      },
+    },
+    async (request, reply) => {
+      const { workspaceId } = request.query;
+      const sender = await getDefaultSender(workspaceId);
+      return reply.status(200).send({ workspaceId, sender });
+    },
+  );
+
+  fastify.withTypeProvider<TypeBoxTypeProvider>().put(
+    "/default-sender",
+    {
+      schema: {
+        description:
+          "Set or clear the default sender (From). Accepts Name <address> or a plain address and needs no email provider.",
+        tags: ["Settings"],
+        body: UpsertDefaultSenderRequest,
+        response: {
+          200: DefaultSenderResource,
+          400: BadRequestResponse,
+        },
+      },
+    },
+    async (request, reply) => {
+      const { workspaceId, sender } = request.body;
+      try {
+        const saved = await setDefaultSender({ workspaceId, sender });
+        return await reply.status(200).send({ workspaceId, sender: saved });
+      } catch (e) {
+        if (e instanceof DefaultSenderError) {
+          return reply.status(400).send({
+            message:
+              "Invalid payload. Use Name <address> or a plain email address.",
+          });
+        }
+        throw e;
+      }
     },
   );
 

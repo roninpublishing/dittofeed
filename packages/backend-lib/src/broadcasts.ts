@@ -40,12 +40,12 @@ import {
 import { db, insert, PostgresError, queryResult } from "./db";
 import {
   broadcast as dbBroadcast,
-  defaultEmailProvider as dbDefaultEmailProvider,
   journey as dbJourney,
   messageTemplate as dbMessageTemplate,
   segment as dbSegment,
   subscriptionGroup as dbSubscriptionGroup,
 } from "./db/schema";
+import { getDefaultSender } from "./defaultSender";
 import { confirmJourneyEmailSelections, toJourneyResource } from "./journeys";
 import logger from "./logger";
 import { enrichMessageTemplate } from "./messaging";
@@ -189,13 +189,10 @@ export async function upsertBroadcast({
   if (mDefinition) {
     messageTemplateDefinition = mDefinition;
   } else {
-    const defaultEmailProvider =
-      await db().query.defaultEmailProvider.findFirst({
-        where: eq(dbDefaultEmailProvider.workspaceId, workspaceId),
-      });
+    const defaultSender = await getDefaultSender(workspaceId);
     messageTemplateDefinition = defaultEmailDefinition({
       emailContentsType: EmailContentsType.LowCode,
-      emailProvider: defaultEmailProvider ?? undefined,
+      emailProvider: { fromAddress: defaultSender },
     });
   }
   logger().info(
@@ -475,6 +472,77 @@ export function broadcastV2ToResource(
   };
 }
 
+export const BROADCAST_EXCLUSION_MESSAGES = {
+  missing:
+    "An excluded subscription group or segment does not exist in this workspace",
+  sameGroup:
+    "An excluded subscription group cannot be the broadcast's subscription group",
+  sameSegment: "An excluded segment cannot be the broadcast's segment",
+} as const;
+
+export function findBroadcastExclusionError({
+  subscriptionGroupId,
+  segmentId,
+  excludeSubscriptionGroupIds,
+  excludeSegmentIds,
+  knownSubscriptionGroupIds,
+  knownSegmentIds,
+}: {
+  subscriptionGroupId?: string | null;
+  segmentId?: string | null;
+  excludeSubscriptionGroupIds: string[];
+  excludeSegmentIds: string[];
+  knownSubscriptionGroupIds: string[];
+  knownSegmentIds: string[];
+}): string | null {
+  const knownGroups = new Set(knownSubscriptionGroupIds);
+  const knownSegments = new Set(knownSegmentIds);
+  if (
+    excludeSubscriptionGroupIds.some((id) => !knownGroups.has(id)) ||
+    excludeSegmentIds.some((id) => !knownSegments.has(id))
+  ) {
+    return BROADCAST_EXCLUSION_MESSAGES.missing;
+  }
+  if (
+    subscriptionGroupId &&
+    excludeSubscriptionGroupIds.includes(subscriptionGroupId)
+  ) {
+    return BROADCAST_EXCLUSION_MESSAGES.sameGroup;
+  }
+  if (segmentId && excludeSegmentIds.includes(segmentId)) {
+    return BROADCAST_EXCLUSION_MESSAGES.sameSegment;
+  }
+  return null;
+}
+
+export function clearScheduleCopyNote({
+  existing,
+  config,
+  scheduledAt,
+}: {
+  existing: Pick<BroadcastResourceV2, "config" | "scheduledAt"> | undefined;
+  config: BroadcastV2Config | undefined;
+  scheduledAt: string | null | undefined;
+}): BroadcastV2Config | undefined {
+  if (!existing) {
+    return config;
+  }
+  const effective = config ?? existing.config;
+  if (!effective.scheduleCopiedFrom) {
+    return config;
+  }
+  const scheduleChanged =
+    scheduledAt === null ||
+    (scheduledAt !== undefined && scheduledAt !== existing.scheduledAt) ||
+    (config !== undefined &&
+      config.defaultTimezone !== existing.config.defaultTimezone);
+  if (!scheduleChanged) {
+    return config;
+  }
+  const { scheduleCopiedFrom: _cleared, ...rest } = effective;
+  return rest;
+}
+
 export async function upsertBroadcastV2({
   workspaceId,
   id,
@@ -549,6 +617,64 @@ export async function upsertBroadcastV2({
             "The segment, message template, or subscription group does not exist",
         });
       }
+
+      // exclusion validation
+      const excludeSubscriptionGroupIds =
+        (config ?? existing?.config)?.excludeSubscriptionGroupIds ?? [];
+      const excludeSegmentIds =
+        (config ?? existing?.config)?.excludeSegmentIds ?? [];
+      if (
+        (excludeSubscriptionGroupIds.length > 0 ||
+          excludeSegmentIds.length > 0) &&
+        (config !== undefined ||
+          segmentId !== undefined ||
+          subscriptionGroupId !== undefined)
+      ) {
+        const [knownGroups, knownSegments] = await Promise.all([
+          excludeSubscriptionGroupIds.length > 0
+            ? tx
+                .select({ id: dbSubscriptionGroup.id })
+                .from(dbSubscriptionGroup)
+                .where(
+                  and(
+                    eq(dbSubscriptionGroup.workspaceId, workspaceId),
+                    inArray(
+                      dbSubscriptionGroup.id,
+                      excludeSubscriptionGroupIds,
+                    ),
+                  ),
+                )
+            : [],
+          excludeSegmentIds.length > 0
+            ? tx
+                .select({ id: dbSegment.id })
+                .from(dbSegment)
+                .where(
+                  and(
+                    eq(dbSegment.workspaceId, workspaceId),
+                    inArray(dbSegment.id, excludeSegmentIds),
+                  ),
+                )
+            : [],
+        ]);
+        const exclusionError = findBroadcastExclusionError({
+          subscriptionGroupId:
+            subscriptionGroupId !== undefined
+              ? subscriptionGroupId
+              : existing?.subscriptionGroupId,
+          segmentId: segmentId !== undefined ? segmentId : existing?.segmentId,
+          excludeSubscriptionGroupIds,
+          excludeSegmentIds,
+          knownSubscriptionGroupIds: knownGroups.map((row) => row.id),
+          knownSegmentIds: knownSegments.map((row) => row.id),
+        });
+        if (exclusionError) {
+          return err({
+            type: UpsertBroadcastV2ErrorTypeEnum.ConstraintViolation,
+            message: exclusionError,
+          });
+        }
+      }
       const messageTemplateDefinition = messageTemplate
         ? unwrap(enrichMessageTemplate(messageTemplate)).definition
         : null;
@@ -595,7 +721,7 @@ export async function upsertBroadcastV2({
               segmentId,
               messageTemplateId,
               subscriptionGroupId,
-              config,
+              config: clearScheduleCopyNote({ existing, config, scheduledAt }),
               scheduledAt,
             })
             .where(
@@ -686,6 +812,15 @@ export async function upsertBroadcastV2({
               ),
               orderBy: [asc(dbSubscriptionGroup.createdAt)],
             });
+        }
+        if (
+          defaultSubscriptionGroup &&
+          excludeSubscriptionGroupIds.includes(defaultSubscriptionGroup.id)
+        ) {
+          return err({
+            type: UpsertBroadcastV2ErrorTypeEnum.ConstraintViolation,
+            message: BROADCAST_EXCLUSION_MESSAGES.sameGroup,
+          });
         }
 
         const insertedConfig: BroadcastV2Config = config ?? {

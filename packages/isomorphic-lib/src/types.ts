@@ -1586,6 +1586,12 @@ export type EmailContentsType = Static<typeof EmailContentsTypeEnum>;
 export const BaseEmailContents = Type.Object({
   from: Type.String(),
   subject: Type.String(),
+  previewText: Type.Optional(
+    Type.String({
+      description:
+        "Preview text (preheader) shown after the subject in inboxes. Supports liquid.",
+    }),
+  ),
   replyTo: Type.Optional(Type.String()),
   cc: Type.Optional(Type.String()),
   bcc: Type.Optional(Type.String()),
@@ -2038,6 +2044,25 @@ export const UpsertDefaultEmailProviderRequest = Type.Union([
 
 export type UpsertDefaultEmailProviderRequest = Static<
   typeof UpsertDefaultEmailProviderRequest
+>;
+
+export const GetDefaultSenderRequest = Type.Object({
+  workspaceId: Type.String(),
+});
+
+export type GetDefaultSenderRequest = Static<typeof GetDefaultSenderRequest>;
+
+export const DefaultSenderResource = Type.Object({
+  workspaceId: Type.String(),
+  sender: Nullable(Type.String()),
+});
+
+export type DefaultSenderResource = Static<typeof DefaultSenderResource>;
+
+export const UpsertDefaultSenderRequest = DefaultSenderResource;
+
+export type UpsertDefaultSenderRequest = Static<
+  typeof UpsertDefaultSenderRequest
 >;
 
 export const JourneyResourceStatusEnum = {
@@ -4850,6 +4875,7 @@ export const FeatureNamesEnum = {
   DisplayJourneyPercentages: "DisplayJourneyPercentages",
   WhiteLabel: "WhiteLabel",
   ComputePropertiesGlobal: "ComputePropertiesGlobal",
+  DefaultSender: "DefaultSender",
 } as const;
 
 export const FeatureName = Type.KeyOf(Type.Const(FeatureNamesEnum));
@@ -4888,10 +4914,20 @@ export type DisplayJourneyPercentagesFeatureConfig = Static<
   typeof DisplayJourneyPercentagesFeatureConfig
 >;
 
+export const DefaultSenderFeatureConfig = Type.Object({
+  type: Type.Literal(FeatureNamesEnum.DefaultSender),
+  sender: Type.String(),
+});
+
+export type DefaultSenderFeatureConfig = Static<
+  typeof DefaultSenderFeatureConfig
+>;
+
 export const FeatureConfig = Type.Union([
   WhiteLabelFeatureConfig,
   ComputePropertiesGlobalFeatureConfig,
   DisplayJourneyPercentagesFeatureConfig,
+  DefaultSenderFeatureConfig,
 ]);
 
 export type FeatureConfig = Static<typeof FeatureConfig>;
@@ -4906,6 +4942,7 @@ export const FeatureConfigByType = {
   [FeatureNamesEnum.WhiteLabel]: WhiteLabelFeatureConfig,
   [FeatureNamesEnum.DisplayJourneyPercentages]:
     DisplayJourneyPercentagesFeatureConfig,
+  [FeatureNamesEnum.DefaultSender]: DefaultSenderFeatureConfig,
 } as const;
 
 export const ManualSegmentUploadCsvHeaders = Type.Object({
@@ -5744,6 +5781,9 @@ export const BroadcastV2Config = Type.Object({
   useIndividualTimezone: Type.Optional(Type.Boolean()),
   errorHandling: Type.Optional(BroadcastErrorHandling),
   batchSize: Type.Optional(Type.Number()),
+  excludeSubscriptionGroupIds: Type.Optional(Type.Array(Type.String())),
+  excludeSegmentIds: Type.Optional(Type.Array(Type.String())),
+  scheduleCopiedFrom: Type.Optional(Type.String()),
   message: Type.Union([
     // Defined separately to allow workspace member specific providers.
     BroadcastEmailMessageVariant,

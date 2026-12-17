@@ -14,6 +14,7 @@ import {
   sendingPoolBinding,
   sendingPoolIp,
 } from "./db/publisherSchema";
+import { getDefaultSender, setDefaultSender } from "./defaultSender";
 import {
   decryptNewsletterSecret,
   encryptNewsletterSecret,
@@ -1849,6 +1850,30 @@ export async function selectionResources(
     pool,
     ips: [ip],
     providerPoolName: pool.providerPoolName,
+  };
+}
+export async function getNewsletterDefaultSender(input: {
+  publisherId: string;
+  newsletterId: string;
+}) {
+  await requireNewsletter(input.publisherId, input.newsletterId);
+  return {
+    newsletterId: input.newsletterId,
+    sender: await getDefaultSender(input.newsletterId),
+  };
+}
+export async function upsertNewsletterDefaultSender(input: {
+  publisherId: string;
+  newsletterId: string;
+  sender: string | null;
+}) {
+  await requireNewsletter(input.publisherId, input.newsletterId);
+  return {
+    newsletterId: input.newsletterId,
+    sender: await setDefaultSender({
+      workspaceId: input.newsletterId,
+      sender: input.sender,
+    }),
   };
 }
 export async function getNewsletterSendingOptions(newsletterId: string) {

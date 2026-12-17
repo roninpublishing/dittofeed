@@ -186,6 +186,8 @@ export const ConfigureTelnyxAccountRequest = Type.Object({
 export const ConfigureEspAccountRequest = Type.Union([ConfigureSendgridAccountRequest, ConfigureTelnyxAccountRequest]);
 export const ConnectionOperationRequest = Type.Object({ workspaceId: Id, connectionId: Id }, { additionalProperties: false });
 export const InspectSendgridAccountRequest = Type.Object({ workspaceId: Id, accountId: Id }, { additionalProperties: false });
+export const NewsletterDefaultSenderQuery = Type.Object({ workspaceId: Id, newsletterId: Id }, { additionalProperties: false });
+export const NewsletterDefaultSenderRequest = Type.Object({ workspaceId: Id, newsletterId: Id, sender: Type.Union([Type.String({ maxLength: 320 }), Type.Null()]) }, { additionalProperties: false });
 // routing contracts
 export const RoutingLane = Type.Union([
   Type.Object({ mode: Type.Literal("automatic"), poolId: Type.Optional(Type.Never()), ipId: Type.Optional(Type.Never()) }, { additionalProperties: false }),

@@ -486,6 +486,8 @@ export function generateSubscriptionHash({
   return hash;
 }
 
+const PREVIEW_SUBSCRIPTION_HASH = "preview";
+
 export function generateSubscriptionChangeUrl({
   workspaceId,
   subscriptionSecret,
@@ -507,13 +509,16 @@ export function generateSubscriptionChangeUrl({
   isPreview?: boolean;
   showAllChannels?: boolean;
 }): string {
-  const hash = generateSubscriptionHash({
-    workspaceId,
-    userId,
-    identifierKey,
-    identifier,
-    subscriptionSecret,
-  });
+  // preview links carry no live signature
+  const hash = isPreview
+    ? PREVIEW_SUBSCRIPTION_HASH
+    : generateSubscriptionHash({
+        workspaceId,
+        userId,
+        identifierKey,
+        identifier,
+        subscriptionSecret,
+      });
 
   const params: SubscriptionParams = {
     w: workspaceId,

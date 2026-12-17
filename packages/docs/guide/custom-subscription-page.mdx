@@ -39,11 +39,13 @@ The endpoint returns a complete HTML page (`Content-Type: text/html`) with:
 
 ### Subscription Changes
 
-A GET request never changes consent, including the unsubscribe link in the `List-Unsubscribe` header. When `s` and `sub` are present, the page shows a button that submits the change. Consent changes only when that button, the preference form, or an RFC 8058 one-click POST is submitted.
+A GET request never changes consent, including the unsubscribe link in the `List-Unsubscribe` header. When `s` and `sub` are present, the page shows a button that submits the change. Consent changes only when that button, the preference form, or an RFC 8058 one-click POST is submitted. The one-click POST accepts `List-Unsubscribe=One-Click` either URL-encoded or as a single `multipart/form-data` field; a multipart body with a file, any other or repeated field, or another value is rejected.
 
 The Cancel button of the default template is a plain link, so it works without JavaScript. It opens the same page with `cancelled=true` and the signed parameters, which shows "No changes made" and whether the contact is still subscribed. It never changes consent.
 
-In the dashboard settings preview (`isPreview=true`), a form POST answers with a static "Preview only" page that says changes are not saved. It requires no session, redirects nowhere, reads no data and writes nothing. The preview Cancel link answers the same way without data.
+In the dashboard settings preview (`isPreview=true`), a form POST answers with a static "Preview only" page that says changes are not saved. It requires no session, redirects nowhere, reads no data and writes nothing. The preview Cancel link answers the same way without data. Any `isPreview` parameter, whatever its value, makes a POST write nothing; a one-click POST with it is rejected.
+
+Links rendered in a preview or a test send carry `h=preview` instead of a signature, so removing or changing `isPreview` does not turn them into working links. Previews and test sends also carry no `List-Unsubscribe` or `List-Unsubscribe-Post` headers, generated or from the template.
 
 ### Page Security
 

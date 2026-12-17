@@ -34,6 +34,37 @@ const OneClickUnsubscribeRequest = Type.Object({
   "List-Unsubscribe": Type.Literal("One-Click"),
 });
 
+// RFC 8058 multipart body: exactly one List-Unsubscribe field, no files
+async function readOneClickMultipart(
+  request: FastifyRequest,
+): Promise<string | null> {
+  let value: string | null = null;
+  try {
+    for await (const part of request.parts({
+      limits: { files: 0, fields: 1, parts: 1, fieldSize: 64 },
+    })) {
+      if (
+        value !== null ||
+        part.type !== "field" ||
+        part.fieldname !== "List-Unsubscribe" ||
+        part.fieldnameTruncated ||
+        part.valueTruncated ||
+        typeof part.value !== "string"
+      ) {
+        return null;
+      }
+      value = part.value;
+    }
+  } catch {
+    return null;
+  }
+  return value;
+}
+
+function hasPreviewFlag(values: unknown): boolean {
+  return typeof values === "object" && values !== null && "isPreview" in values;
+}
+
 async function canPreviewWorkspace(
   request: FastifyRequest,
   workspaceId: string,
@@ -290,11 +321,30 @@ export default async function subscriptionManagementController(
           }),
         },
       },
+      // multipart one-click
+      preValidation: async (request, reply) => {
+        if (!request.isMultipart()) {
+          return;
+        }
+        const value = await readOneClickMultipart(request);
+        if (value !== "One-Click") {
+          return reply.status(400).send({
+            message: "Invalid unsubscribe request",
+          });
+        }
+        request.body = { "List-Unsubscribe": value };
+      },
     },
     async (request, reply) => {
       const { body } = request;
       // One-click unsubscribe
       if (!("w" in body)) {
+        // preview links never write
+        if (hasPreviewFlag(request.query)) {
+          return reply.status(400).send({
+            message: "Preview only",
+          });
+        }
         const params = schemaValidate(request.query, SubscriptionParams);
         if (params.isErr() || !params.value.s || params.value.sub !== "0") {
           return reply.status(400).send({
@@ -356,13 +406,10 @@ export default async function subscriptionManagementController(
         h: hash,
         i: identifier,
         ik: identifierKey,
-        isPreview: isPreviewParam,
       } = typedBody;
 
-      const isPreview = isPreviewParam === "true";
-
-      // preview notice
-      if (isPreview) {
+      // preview notice, any flag value
+      if (hasPreviewFlag(typedBody) || hasPreviewFlag(request.query)) {
         return reply
           .type("text/html")
           .send(

@@ -28,10 +28,19 @@ import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import { TYPE_REFS } from "isomorphic-lib/src/typeRefs";
 import { err, ok } from "neverthrow";
 
+import multipart from "../buildApp/multipart";
 import subscriptionManagementController from "./subscriptionManagementController";
 
 const ONE_CLICK_BODY = "List-Unsubscribe=One-Click";
 const FORM = "application/x-www-form-urlencoded";
+const BOUNDARY = "df-one-click";
+const MULTIPART = `multipart/form-data; boundary=${BOUNDARY}`;
+
+function multipartBody(parts: string[]) {
+  return `${parts.map((part) => `--${BOUNDARY}\r\n${part}\r\n`).join("")}--${BOUNDARY}--\r\n`;
+}
+const ONE_CLICK_PART =
+  'Content-Disposition: form-data; name="List-Unsubscribe"\r\n\r\nOne-Click';
 
 describe("subscriptionManagementController POST /page", () => {
   let app: FastifyInstance;
@@ -102,6 +111,7 @@ describe("subscriptionManagementController POST /page", () => {
       cookie: { path: "/" },
     });
     TYPE_REFS.forEach((schema) => app.addSchema(schema));
+    await app.register(multipart);
     await app.register(subscriptionManagementController);
     await app.ready();
   });
@@ -192,6 +202,60 @@ describe("subscriptionManagementController POST /page", () => {
         url: `/page${url.search}`,
         headers: { "content-type": FORM },
         payload: ONE_CLICK_BODY,
+      });
+      expect(response.statusCode).toBe(400);
+      expect(await currentAction()).toBeNull();
+    });
+
+    it("accepts the RFC 8058 multipart body", async () => {
+      const response = await app.inject({
+        method: "POST",
+        url: unsubscribeUrl(),
+        headers: { "content-type": MULTIPART },
+        payload: multipartBody([ONE_CLICK_PART]),
+      });
+      expect(response.statusCode).toBe(204);
+      expect(await currentAction()).toBe(SubscriptionChange.Unsubscribe);
+    });
+
+    it("rejects a multipart body with a bad signature without changing consent", async () => {
+      const url = new URL(`http://localhost${unsubscribeUrl()}`);
+      url.searchParams.set("h", "0".repeat(64));
+      const response = await app.inject({
+        method: "POST",
+        url: `/page${url.search}`,
+        headers: { "content-type": MULTIPART },
+        payload: multipartBody([ONE_CLICK_PART]),
+      });
+      expect(response.statusCode).toBe(401);
+      expect(await currentAction()).toBeNull();
+    });
+
+    it.each([
+      [
+        "a file",
+        [
+          'Content-Disposition: form-data; name="List-Unsubscribe"; filename="a.txt"\r\nContent-Type: text/plain\r\n\r\nOne-Click',
+        ],
+      ],
+      ["a duplicate field", [ONE_CLICK_PART, ONE_CLICK_PART]],
+      [
+        "another field",
+        ['Content-Disposition: form-data; name="w"\r\n\r\nx'],
+      ],
+      [
+        "a wrong value",
+        [
+          'Content-Disposition: form-data; name="List-Unsubscribe"\r\n\r\nYes',
+        ],
+      ],
+      ["no field", []],
+    ])("rejects a multipart body with %s", async (_name, parts) => {
+      const response = await app.inject({
+        method: "POST",
+        url: unsubscribeUrl(),
+        headers: { "content-type": MULTIPART },
+        payload: multipartBody(parts),
       });
       expect(response.statusCode).toBe(400);
       expect(await currentAction()).toBeNull();
@@ -604,6 +668,62 @@ describe("subscriptionManagementController POST /page", () => {
       expect(response.body).not.toContain(workspace.name);
       expect(response.body).not.toContain(subscriptionGroup.name);
       expect(spy).not.toHaveBeenCalled();
+    });
+
+    describe("links rendered in a preview for a real contact", () => {
+      function realPreviewParams() {
+        return new URL(
+          generateSubscriptionChangeUrl({
+            workspaceId: workspace.id,
+            userId,
+            subscriptionSecret,
+            identifier: "max@example.com",
+            identifierKey: "email",
+            changedSubscription: subscriptionGroup.id,
+            subscriptionChange: SubscriptionChange.Unsubscribe,
+            isPreview: true,
+          }),
+        ).searchParams;
+      }
+
+      it.each([
+        ["present", "true"],
+        ["altered", "false"],
+        ["removed", null],
+      ])(
+        "never change consent with the flag %s",
+        async (_name, flag) => {
+          const params = realPreviewParams();
+          if (flag === null) {
+            params.delete("isPreview");
+          } else {
+            params.set("isPreview", flag);
+          }
+          const oneClick = await app.inject({
+            method: "POST",
+            url: `/page?${params.toString()}`,
+            headers: { "content-type": FORM },
+            payload: ONE_CLICK_BODY,
+          });
+          expect([400, 401]).toContain(oneClick.statusCode);
+          const form = await app.inject({
+            method: "POST",
+            url: "/page",
+            headers: { "content-type": FORM },
+            payload: new URLSearchParams({
+              w: workspace.id,
+              h: params.get("h") ?? "",
+              i: "max@example.com",
+              ik: "email",
+              s: subscriptionGroup.id,
+              sub: "0",
+              ...(flag === null ? {} : { isPreview: flag }),
+            }).toString(),
+          });
+          expect(form.headers.location).toBeUndefined();
+          expect(await currentAction()).toBeNull();
+        },
+      );
     });
   });
 });

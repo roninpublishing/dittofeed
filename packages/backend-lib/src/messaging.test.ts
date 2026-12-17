@@ -297,6 +297,68 @@ describe("messaging", () => {
       expect(url.searchParams.get("s")).toBe(custom.id);
     });
 
+    it("issues no live signature or unsubscribe headers in a preview of a real contact", async () => {
+      const userId = randomUUID();
+      const withHeaders = unwrap(
+        await insert({
+          table: dbMessageTemplate,
+          values: {
+            id: randomUUID(),
+            workspaceId: workspace.id,
+            name: `preview-${randomUUID()}`,
+            definition: {
+              type: ChannelType.Email,
+              from: "support@company.com",
+              subject: "Preview",
+              body: '<a href="{% unsubscribe_url %}">u</a><a href="{% subscription_management_url %}">m</a>',
+              headers: [
+                { name: "List-Unsubscribe", value: "<{% unsubscribe_url %}>" },
+                {
+                  name: "List-Unsubscribe-Post",
+                  value: "List-Unsubscribe=One-Click",
+                },
+                { name: "X-Preview", value: "1" },
+              ],
+            } satisfies EmailTemplateResource,
+            updatedAt: new Date(),
+            createdAt: new Date(),
+          },
+        }),
+      );
+      const render = (isPreview: boolean) =>
+        sendEmail({
+          workspaceId: workspace.id,
+          templateId: withHeaders.id,
+          userId,
+          useDraft: false,
+          isPreview,
+          userPropertyAssignments: { ...assignments, id: userId },
+          messageTags: { messageId: randomUUID() },
+          providerOverride: EmailProviderType.SendGrid,
+        });
+      const hashes = (html: string) =>
+        [...html.matchAll(/href="([^"]+)"/g)].map((match) =>
+          new URL(match[1]!.replace(/&amp;/g, "&")).searchParams.get("h"),
+        );
+
+      expect((await render(true)).isOk()).toBe(true);
+      const preview = queue.mock.lastCall?.[0];
+      expect(preview?.mailData.headers).toEqual({ "X-Preview": "1" });
+      expect(hashes(preview?.mailData.html as string)).toEqual([
+        "preview",
+        "preview",
+      ]);
+
+      expect((await render(false)).isOk()).toBe(true);
+      const live = queue.mock.lastCall?.[0];
+      expect(live?.mailData.headers?.["List-Unsubscribe-Post"]).toBe(
+        "List-Unsubscribe=One-Click",
+      );
+      const liveHashes = hashes(live?.mailData.html as string);
+      expect(liveHashes).toHaveLength(2);
+      liveHashes.forEach((hash) => expect(hash).toMatch(/^[0-9a-f]{64}$/));
+    });
+
     describe("always send", () => {
       async function unsubscribedUser() {
         const userId = randomUUID();

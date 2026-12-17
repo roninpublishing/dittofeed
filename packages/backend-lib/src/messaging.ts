@@ -880,20 +880,22 @@ export async function sendEmail({
         },
       });
     }
-    customHeaders = alwaysSend
-      ? Object.fromEntries(
-          Object.entries(renderedCustomHeaders.value).filter(
-            ([name]) => !/^list-unsubscribe(-post)?$/i.test(name),
-          ),
-        )
-      : renderedCustomHeaders.value;
+    // no unsubscribe headers for always send or previews
+    customHeaders =
+      alwaysSend || isPreview
+        ? Object.fromEntries(
+            Object.entries(renderedCustomHeaders.value).filter(
+              ([name]) => !/^list-unsubscribe(-post)?$/i.test(name),
+            ),
+          )
+        : renderedCustomHeaders.value;
   }
 
   const unsubscribeHeadersResult: Result<
     UnsubscribeHeaders,
     MessageTemplateRenderError
   > | null =
-    subscriptionGroupDetails && subscriptionGroupSecret
+    subscriptionGroupDetails && subscriptionGroupSecret && !isPreview
       ? constructUnsubscribeHeaders({
           to,
           from,

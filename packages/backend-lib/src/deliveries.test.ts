@@ -1,7 +1,9 @@
 import { randomUUID } from "crypto";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import { pick, times } from "remeda";
+import { v5 as uuidv5 } from "uuid";
 
+import { getChartData, getJourneyEditorStats, getSummarizedData } from "./analysis";
 import { submitBatch } from "./apps/batch";
 import {
   getDeliveryBody,
@@ -3123,6 +3125,100 @@ describe("deliveries", () => {
         // Should return the most recent one (event2 with messageId)
         expect(result).toEqual(expectedVariant2);
       });
+    });
+  });
+
+  describe("send identity across sent, delivered and opened", () => {
+    const variant = {
+      type: ChannelType.Email, from: "sender@example.com",
+      to: "reader@example.com", subject: "Identity", body: "body",
+      provider: { type: EmailProviderType.SendGrid },
+    };
+    let userId: string;
+    let journeyId: string;
+    let nodeId: string;
+    let templateId: string;
+    let logicalId: string;
+    let startDate: string;
+    let endDate: string;
+
+    beforeEach(() => {
+      userId = randomUUID();
+      journeyId = randomUUID();
+      nodeId = randomUUID();
+      templateId = randomUUID();
+      logicalId = randomUUID();
+      const now = Date.now();
+      startDate = new Date(now - 3_600_000).toISOString();
+      endDate = new Date(now + 3_600_000).toISOString();
+    });
+
+    function outcomes(): BatchItem[] {
+      const properties = { journeyId, nodeId, templateId, messageId: logicalId };
+      return [
+        { type: EventType.Track, event: InternalEventType.EmailDelivered, userId, messageId: randomUUID(), timestamp: new Date(Date.now() + 1000).toISOString(), properties },
+        { type: EventType.Track, event: InternalEventType.EmailOpened, userId, messageId: randomUUID(), timestamp: new Date(Date.now() + 2000).toISOString(), properties },
+      ];
+    }
+
+    async function expectOpenedSend(sentMessageId: string) {
+      const search = await searchDeliveries({ workspaceId });
+      expect(search.items).toHaveLength(1);
+      expect(search.items[0]).toMatchObject({
+        originMessageId: logicalId, status: InternalEventType.EmailOpened, openCount: 1,
+      });
+      expect(await searchDeliveriesCount({ workspaceId })).toBe(1);
+      const opened = await searchDeliveries({ workspaceId, statuses: [InternalEventType.EmailOpened] });
+      expect(opened.items).toHaveLength(1);
+      const sentOnly = await searchDeliveries({ workspaceId, statuses: [InternalEventType.MessageSent] });
+      expect(sentOnly.items).toHaveLength(0);
+      const { summary } = await getSummarizedData({ workspaceId, startDate, endDate, filters: { channel: ChannelType.Email } });
+      expect(summary).toEqual({ sent: 1, deliveries: 1, opens: 1, clicks: 0, bounces: 0 });
+      const chart = await getChartData({ workspaceId, startDate, endDate, groupBy: "messageState" });
+      const totals = new Map<string, number>();
+      for (const point of chart.data) {
+        totals.set(point.groupKey ?? "", (totals.get(point.groupKey ?? "") ?? 0) + Number(point.count));
+      }
+      expect(Object.fromEntries(totals)).toEqual({ sent: 1, delivered: 1, opened: 1 });
+      const { nodeStats } = await getJourneyEditorStats({ workspaceId, journeyId, startDate, endDate });
+      expect(nodeStats[nodeId]).toEqual({ sent: 1, delivered: 1, opened: 1, clicked: 0, bounced: 0 });
+      await expect(getDeliveryBody({ workspaceId, userId, messageId: logicalId })).resolves.toEqual(variant);
+      await expect(getDeliveryBody({ workspaceId, userId, messageId: sentMessageId })).resolves.toEqual(variant);
+    }
+
+    it("joins outcomes carrying the logical id to a newsletter accepted-send event", async () => {
+      const sendId = randomUUID();
+      const acceptedId = uuidv5(`newsletter-accepted:${sendId}`, workspaceId);
+      await submitBatch({ workspaceId, data: { batch: [
+        {
+          type: EventType.Track, event: InternalEventType.MessageQueued, userId,
+          messageId: logicalId, timestamp: new Date().toISOString(),
+          properties: { journeyId, nodeId, templateId },
+        },
+        {
+          type: EventType.Track, event: InternalEventType.MessageSent, userId,
+          messageId: acceptedId, timestamp: new Date().toISOString(),
+          properties: {
+            workspaceId, journeyId, nodeId, templateId, userId,
+            messageId: logicalId, channel: ChannelType.Email,
+            variant, newsletterSendId: sendId,
+          },
+        },
+        ...outcomes(),
+      ] } });
+      await expectOpenedSend(acceptedId);
+    });
+
+    it("keeps non-newsletter sent events on their own id", async () => {
+      await submitBatch({ workspaceId, data: { batch: [
+        {
+          type: EventType.Track, event: InternalEventType.MessageSent, userId,
+          messageId: logicalId, timestamp: new Date().toISOString(),
+          properties: { workspaceId, journeyId, nodeId, templateId, variant },
+        },
+        ...outcomes(),
+      ] } });
+      await expectOpenedSend(logicalId);
     });
   });
 });

@@ -1,13 +1,7 @@
 import { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
-import { SpanStatusCode } from "@opentelemetry/api";
 import { Type } from "@sinclair/typebox";
 import { db } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
-import {
-  confirmSubscription,
-  handleSesNotification,
-  validSNSSignature,
-} from "backend-lib/src/destinations/amazonses";
 import { handleSendgridEvents } from "backend-lib/src/destinations/sendgrid";
 import logger from "backend-lib/src/logger";
 import {
@@ -19,12 +13,7 @@ import {
   NewsletterDeliveryError,
   receiveNewsletterWebhook,
 } from "backend-lib/src/newsletterDelivery";
-import { withSpan } from "backend-lib/src/openTelemetry";
-import {
-  AmazonSNSEvent,
-  AmazonSNSEventTypes,
-  SendgridEvent,
-} from "backend-lib/src/types";
+import { SendgridEvent } from "backend-lib/src/types";
 import { and, eq } from "drizzle-orm";
 import { FastifyInstance } from "fastify";
 import { fastifyRawBody } from "fastify-raw-body";
@@ -126,64 +115,44 @@ export default async function webhookController(fastify: FastifyInstance) {
   );
 
   fastify.withTypeProvider<TypeBoxTypeProvider>().post(
-    "/amazon-ses",
+    "/telnyx/connections/:connectionId",
     {
+      config: { rawBody: true },
+      bodyLimit: 1_000_000,
       schema: {
-        description: "Used to consume amazonses notification events.",
+        operationId: "receiveNewsletterTelnyxWebhook",
+        description:
+          "Durably receive a raw, Ed25519-signed Telnyx callback for a newsletter sending connection.",
         tags: ["Webhooks"],
-        body: AmazonSNSEvent,
-      },
-      // Force JSON parsing the request body as SNS send requests with text/plain content-type.
-      onRequest: (req, _, done) => {
-        // eslint-disable-next-line no-param-reassign
-        req.headers["content-type"] = "application/json";
-        done();
+        params: Type.Object({ connectionId: Type.String({ format: "uuid" }) }),
+        headers: Type.Object({
+          "telnyx-signature-ed25519": Type.String(),
+          "telnyx-timestamp": Type.String(),
+        }),
+        body: Type.Record(Type.String(), Type.Unknown()),
       },
     },
     async (request, reply) => {
-      return withSpan({ name: "amazon-ses-webhook" }, async (span) => {
-        logger().debug("Received AmazonSES event.");
-
-        const { body } = request;
-        // Validate the signature
-        const valid = await validSNSSignature(body);
-
-        if (valid.isErr()) {
-          logger().error("Invalid signature for AmazonSES webhook.");
-          return reply.status(401).send({ message: "Invalid signature" });
-        }
-
-        span.setAttribute("type", body.Type);
-        switch (body.Type) {
-          // Amazon will send a confirmation Type event we must use to enable (subscribe to) the webhook.
-          // UnsubscribeConfirmation type events occur when our application requests disabling
-          // the webhook. Since we never do this, we respond by re-confirming the subscription.
-          case AmazonSNSEventTypes.SubscriptionConfirmation:
-          case AmazonSNSEventTypes.UnsubscribeConfirmation:
-            /* eslint-disable-next-line no-case-declarations */
-            const confirmed = await confirmSubscription(body);
-            if (confirmed.isErr()) {
-              logger().error("Unable to confirm AmazonSNS subscription.");
-              return reply.status(401).send({});
-            }
-            logger().debug("AmazonSES Subscription confirmed");
-            break;
-          case AmazonSNSEventTypes.Notification: {
-            const result = await handleSesNotification(body);
-            if (result.isErr()) {
-              logger().error("Error handling AmazonSES notification.");
-              span.setStatus({
-                code: SpanStatusCode.ERROR,
-                message: "Error handling AmazonSES notification.",
-              });
-              return reply.status(500).send();
-            }
-            break;
-          }
-        }
-
-        return reply.status(200).send();
-      });
+      if (!Buffer.isBuffer(request.rawBody))
+        return reply
+          .status(400)
+          .send({ message: "Raw callback body required" });
+      try {
+        await receiveNewsletterWebhook({
+          connectionId: request.params.connectionId,
+          rawBody: request.rawBody,
+          signature: request.headers["telnyx-signature-ed25519"],
+          timestamp: request.headers["telnyx-timestamp"],
+          provider: "Telnyx",
+        });
+        return reply.status(202).send();
+      } catch (error) {
+        return reply
+          .status(
+            error instanceof NewsletterDeliveryError ? error.statusCode : 503,
+          )
+          .send({ message: "Callback could not be received" });
+      }
     },
   );
 

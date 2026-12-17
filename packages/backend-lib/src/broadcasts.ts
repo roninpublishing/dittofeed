@@ -696,6 +696,21 @@ export async function upsertBroadcastV2({
             "The message template, subscription group, and broadcast config must all be the same channel type",
         });
       }
+      // always send conflict
+      const effectiveMessage = (config ?? existing?.config)?.message;
+      const effectiveAlwaysSend =
+        effectiveMessage?.type === ChannelType.Email &&
+        effectiveMessage.alwaysSend === true;
+      const effectiveSubscriptionGroupId =
+        subscriptionGroupId === undefined
+          ? existing?.subscriptionGroupId
+          : subscriptionGroupId;
+      if (effectiveAlwaysSend && effectiveSubscriptionGroupId) {
+        return err({
+          type: UpsertBroadcastV2ErrorTypeEnum.ConstraintViolation,
+          message: "An always send broadcast cannot have a subscription group",
+        });
+      }
       let broadcast: Broadcast;
       if (existing) {
         const updateResult = await queryResult(
@@ -788,7 +803,7 @@ export async function upsertBroadcastV2({
         }
 
         let defaultSubscriptionGroup: SubscriptionGroup | undefined;
-        if (!subscriptionGroupId) {
+        if (!subscriptionGroupId && !effectiveAlwaysSend) {
           defaultSubscriptionGroup =
             await db().query.subscriptionGroup.findFirst({
               where: and(

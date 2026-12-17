@@ -622,6 +622,69 @@ describe("journeys", () => {
       });
     });
 
+    describe("always send message nodes", () => {
+      function definitionWith(
+        node: Partial<MessageNode> & { variant?: MessageNode["variant"] },
+      ): JourneyDefinition {
+        return {
+          entryNode: {
+            type: JourneyNodeType.SegmentEntryNode,
+            segment: randomUUID(),
+            child: "message",
+          },
+          exitNode: { type: JourneyNodeType.ExitNode },
+          nodes: [
+            {
+              id: "message",
+              type: JourneyNodeType.MessageNode,
+              child: JourneyNodeType.ExitNode,
+              variant: { type: ChannelType.Email, templateId: randomUUID() },
+              ...node,
+            },
+          ],
+        };
+      }
+
+      it("keeps the flag on an email node without a subscription group", async () => {
+        const result = await upsertJourney({
+          workspaceId,
+          name: randomUUID(),
+          definition: definitionWith({ alwaysSend: true }),
+        });
+        const saved = unwrap(result);
+        const node = saved.definition?.nodes[0];
+        expect(
+          node?.type === JourneyNodeType.MessageNode && node.alwaysSend,
+        ).toBe(true);
+      });
+
+      const conflicts: [string, Partial<MessageNode>][] = [
+        ["a subscription group", { subscriptionGroupId: randomUUID() }],
+        [
+          "a webhook channel",
+          {
+            variant: {
+              type: ChannelType.Webhook,
+              templateId: randomUUID(),
+            },
+          },
+        ],
+      ];
+      it.each(conflicts)(
+        "rejects always send with %s",
+        async (_label, extra) => {
+          const result = await upsertJourney({
+            workspaceId,
+            name: randomUUID(),
+            definition: definitionWith({ alwaysSend: true, ...extra }),
+          });
+          expect(result.isErr() && result.error.type).toBe(
+            JourneyUpsertValidationErrorType.ConstraintViolation,
+          );
+        },
+      );
+    });
+
     describe.skip("when a journey is started after being paused", () => {
       it("re-triggers user workflows for journeys that can be re-entered and run multiple times", async () => {
         // assert that journey without conditions is not triggered

@@ -1,9 +1,9 @@
 import { MailDataRequired } from "@sendgrid/mail";
 import { createHash, randomUUID } from "crypto";
-import { isIP } from "net";
 import {
   and,
   count,
+  desc,
   eq,
   inArray,
   isNull,
@@ -12,6 +12,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { SourceType } from "isomorphic-lib/src/constants";
+import { CLICK_TRACKING_MODES, ClickTrackingMode } from "isomorphic-lib/src/publications";
 import { err, ok } from "neverthrow";
 import addressparser from "nodemailer/lib/addressparser";
 import { v5 as uuidv5 } from "uuid";
@@ -25,24 +26,37 @@ import {
   newsletter,
   publisherSendgridAccount,
   sendingConnection,
-  sendingIp,
   publisherSuppression,
   newsletterSend,
-  sendingIpBudget,
+  newsletterSendAttempt,
   newsletterSuppression,
   newsletterWebhookReceipt,
   newsletterErasure,
 } from "./db/publisherSchema";
-import { verifyTimestampedSignature } from "./crypto";
-import { sendMail, sendgridEventToDF } from "./destinations/sendgrid";
+import logger from "./logger";
+import { InvalidCallbackError } from "./sendingAdapters/inboundError";
+import { newsletterMailboxHash } from "./sendingAdapters/mailbox";
 import {
   NewsletterInfrastructureError,
-  resolveNewsletterSelection,
   requireAccount,
   verifyPinnedNewsletterSelection,
 } from "./newsletterInfrastructure";
+import { breakerFromJson } from "./routing/breaker";
+import {
+  applyDomainLifecycle,
+  recordOutcomeHealth,
+  recordVerificationFault,
+  releaseProbes,
+} from "./routing/health";
+import { effectiveFairness, listDueSendIds } from "./routing/fairness";
+import {
+  requireRoutable,
+  resolveSendProvider,
+  selectClaimRoute,
+} from "./routing/select";
 import { decrypt, encrypt } from "./secrets";
 import { OPEN_TRACKING_PIXEL_PATH, prepareEmailOpenTracking } from "./messaging/openTracking";
+import { recordPublisherAudit } from "./publisherAudit";
 import { DEVELOPMENT_PIXEL_ERASURE_LOCK, eraseDevelopmentPixelEvents } from "./messaging/developmentOpenTracking";
 import {
   newsletterContactHash,
@@ -59,30 +73,41 @@ import {
   BadWorkspaceConfigurationType,
   ChannelType,
   EspSelection,
-  EmailProviderType,
   EventType,
   InternalEventType,
   MessageTags,
-  MessageSuccess,
-  SendgridEvent,
   SubscriptionChange,
 } from "./types";
+import {
+  isSandboxAccount,
+  replayableProviders,
+  sendingAdapterFor,
+} from "./sendingAdapters/registry";
+import { releaseCharges, reserveCapacity, windowStart } from "./sendingAdapters/capacity";
+import {
+  acceptedTemplate,
+  acceptedVariant,
+  isEnvelopeV2,
+  neutralMessage,
+  normalizeEnvelope,
+} from "./sendingAdapters/envelope";
+import { attemptOutcome, submitOutcomeUpdate } from "./sendingAdapters/outcome";
+import { sendgridAdapter } from "./sendingAdapters/sendgrid";
+import {
+  AcceptedMessage,
+  EnvelopeV2,
+  InboundClassification,
+  NeutralMessage,
+  SendingAdapter,
+  SendingProviderKind,
+  StoredEnvelope,
+  SubmitOutcome,
+  WebhookSignatureInput,
+} from "./sendingAdapters/types";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Send = typeof newsletterSend.$inferSelect;
-type AcceptedMessage = Extract<
-  MessageSuccess,
-  { type: InternalEventType.MessageSent }
->;
-type Envelope = {
-  mailData: MailDataRequired;
-  success: AcceptedMessage;
-  tags: Record<string, string>;
-  recipients: string[];
-  subscriptionGroupId?: string;
-  providerPoolName?: string;
-  region: "global" | "eu";
-};
+type Envelope = StoredEnvelope;
 type SuppressionReason =
   | "complaint"
   | "publisher_optout"
@@ -102,11 +127,7 @@ export interface NewsletterEmailContext {
   publisherId: string;
 }
 
-export function newsletterMailboxHash(mailbox: string): string {
-  return createHash("sha256")
-    .update(mailbox.trim().toLowerCase())
-    .digest("hex");
-}
+export { newsletterMailboxHash };
 function unpack<T>(value: NonNullable<Send["encryptedPayload"]>): T {
   const text = decrypt(value);
   if (!text) throw new NewsletterDeliveryError();
@@ -137,6 +158,19 @@ function requireSingleRecipient(mailData: MailDataRequired, recipients: readonly
   if (typeof mailData.html !== "string")
     throw new NewsletterDeliveryError("Email requires an HTML body for open tracking");
 }
+function requireNeutralSingleRecipient(mailData: NeutralMessage, recipients: readonly string[]): void {
+  if (Object.keys(mailData.headers ?? {}).some((key) => /^(to|cc|bcc)$/i.test(key)) ||
+      recipients.length !== 1 ||
+      singleMailbox(mailData.to).toLowerCase() !== singleMailbox(recipients[0]).toLowerCase())
+    throw new NewsletterDeliveryError("Email requires one recipient without CC, BCC or provider personalizations");
+  if (typeof mailData.html !== "string")
+    throw new NewsletterDeliveryError("Email requires an HTML body for open tracking");
+}
+function requireStoredSingleRecipient(envelope: Envelope): void {
+  if (isEnvelopeV2(envelope))
+    requireNeutralSingleRecipient(envelope.mailData, envelope.recipients);
+  else requireSingleRecipient(envelope.mailData, envelope.recipients);
+}
 function openTrackingReady(row: Send, envelope: Envelope): boolean {
   const settings = config();
   if (!settings.enableOpenTracking || !settings.secretKey ||
@@ -144,7 +178,7 @@ function openTrackingReady(row: Send, envelope: Envelope): boolean {
       !row.openTrackingTokenHash || !row.encryptedOpenTrackingToken || !row.openTrackingOrigin)
     return false;
   try {
-    requireSingleRecipient(envelope.mailData, envelope.recipients);
+    requireStoredSingleRecipient(envelope);
     const plaintext = decrypt(row.encryptedOpenTrackingToken);
     if (!plaintext) return false;
     const token = JSON.parse(plaintext) as { id?: unknown; token?: unknown };
@@ -304,140 +338,7 @@ export async function deactivatePublisherSuppression(input: {
   });
 }
 
-export function newsletterCapacityLimits(
-  ip: Pick<
-    typeof sendingIp.$inferSelect,
-    "hourlyLimit" | "dailyLimit" | "warmupStartedAt" | "warmupSchedule"
-  >,
-  now: Date,
-) {
-  let hourly = ip.hourlyLimit;
-  let daily = ip.dailyLimit;
-  if (ip.warmupStartedAt) {
-    const days = Math.floor(
-      (now.getTime() - ip.warmupStartedAt.getTime()) / 86_400_000,
-    );
-    let current: (typeof ip.warmupSchedule)[number] | undefined;
-    for (const step of ip.warmupSchedule) {
-      if (
-        step.afterDays <= days &&
-        (!current || step.afterDays >= current.afterDays)
-      )
-        current = step;
-    }
-    if (!current) return { hourly: 0, daily: 0 };
-    hourly = Math.min(hourly, current.hourlyLimit);
-    daily = Math.min(daily, current.dailyLimit);
-  }
-  return { hourly: Math.max(0, hourly), daily: Math.max(0, daily) };
-}
-function windowStart(now: Date, seconds: number) {
-  return new Date(
-    Math.floor(now.getTime() / (seconds * 1000)) * seconds * 1000,
-  );
-}
-
-/**
- * A provider may choose any candidate. Charge the entire message to every
- * physical budget, never a divided/summed approximation of pool capacity.
- */
-async function reserveCapacity(tx: Tx, row: Send, now: Date): Promise<boolean> {
-  if (!row.candidateIpIds.length || row.recipientCount <= 0) return false;
-  const candidates = await tx
-    .select()
-    .from(sendingIp)
-    .where(
-      and(
-        inArray(sendingIp.id, row.candidateIpIds),
-        eq(sendingIp.accountId, row.accountId),
-        eq(sendingIp.publisherId, row.publisherId),
-      ),
-    );
-  if (candidates.length !== new Set(row.candidateIpIds).size) return false;
-  const canonicalIds = [...new Set(candidates.map((ip) => ip.canonicalIpId))].sort();
-  // All accounts/publishers lock the same roots in the same order.
-  for (const id of canonicalIds) {
-    const [root] = await tx
-      .select()
-      .from(sendingIp)
-      .where(eq(sendingIp.id, id))
-      .for("update");
-    if (!root || root.canonicalIpId !== id) return false;
-  }
-  const verified = await tx
-    .select({ ip: sendingIp })
-    .from(sendingIp)
-    .innerJoin(
-      publisherSendgridAccount,
-      and(
-        eq(publisherSendgridAccount.id, sendingIp.accountId),
-        eq(publisherSendgridAccount.publisherId, sendingIp.publisherId),
-        eq(publisherSendgridAccount.revision, sendingIp.verifiedAccountRevision),
-      ),
-    )
-    .where(and(
-      inArray(sendingIp.canonicalIpId, canonicalIds),
-      isNotNull(sendingIp.providerVerifiedAt),
-    ));
-  const peers = verified.map(({ ip }) => ip);
-  // A local claim of an address is not evidence of provider ownership. Draft
-  // aliases cannot constrain other accounts, nor authorize their own sends.
-  if (candidates.some((ip) => !peers.some((peer) => peer.id === ip.id))) return false;
-  const reservations: { ipId: string; start: Date; seconds: number }[] = [];
-  for (const ipId of canonicalIds) {
-    const physical = peers.filter((ip) => ip.canonicalIpId === ipId);
-    if (!physical.length || physical.some((ip) => ip.status !== "active"))
-      return false;
-    const limits = physical.map((ip) => newsletterCapacityLimits(ip, now));
-    const windows = [
-      { seconds: 3600, limit: Math.min(...limits.map((limit) => limit.hourly)) },
-      { seconds: 86400, limit: Math.min(...limits.map((limit) => limit.daily)) },
-    ];
-    for (const w of windows) {
-      const start = windowStart(now, w.seconds);
-      // A non-accepting retry retains every existing same-window reservation.
-      if (
-        row.reservedAt &&
-        windowStart(row.reservedAt, w.seconds).getTime() === start.getTime()
-      )
-        continue;
-      const [budget] = await tx
-        .select()
-        .from(sendingIpBudget)
-        .where(
-          and(
-            eq(sendingIpBudget.ipId, ipId),
-            eq(sendingIpBudget.windowStart, start),
-            eq(sendingIpBudget.windowSeconds, w.seconds),
-          ),
-        )
-        .limit(1);
-      if ((budget?.reserved ?? 0) + row.recipientCount > w.limit) return false;
-      reservations.push({ ipId, start, seconds: w.seconds });
-    }
-  }
-  // Write only after ALL candidates/windows pass: deferral consumes nothing.
-  for (const reservation of reservations)
-    await tx
-      .insert(sendingIpBudget)
-      .values({
-        ipId: reservation.ipId,
-        windowStart: reservation.start,
-        windowSeconds: reservation.seconds,
-        reserved: row.recipientCount,
-      })
-      .onConflictDoUpdate({
-        target: [
-          sendingIpBudget.ipId,
-          sendingIpBudget.windowStart,
-          sendingIpBudget.windowSeconds,
-        ],
-        set: {
-          reserved: sql`${sendingIpBudget.reserved} + ${row.recipientCount}`,
-        },
-      });
-  return true;
-}
+export { newsletterCapacityLimits } from "./sendingAdapters/capacity";
 
 async function isSuppressed(
   tx: Tx,
@@ -473,6 +374,8 @@ async function isSuppressed(
     )
     .limit(1);
   if (block) return true;
+  // always send
+  if (isEnvelopeV2(envelope) && envelope.alwaysSend === true) return false;
   const [localBlock] = await tx
     .select()
     .from(newsletterSuppression)
@@ -501,6 +404,82 @@ async function isSuppressed(
     .limit(1);
   return !!localBlock;
 }
+// negative receipt fence
+const NEGATIVE_RECEIPT_DEFERRAL = "Pending negative consent receipt";
+const NEGATIVE_RECEIPT_ALERT_ATTEMPTS = 8;
+
+// held receipts
+const UNMATCHED_FENCE_HOURS = 1;
+const RECEIPT_FAILURE_HOURS = 24;
+export const HELD_MAILBOX_AUTOMATIC_ACTOR = "automatic";
+
+function holdingReceipt() {
+  return and(
+    eq(newsletterWebhookReceipt.negative, true),
+    isNull(newsletterWebhookReceipt.processedAt),
+    isNull(newsletterWebhookReceipt.resolvedAt),
+    or(
+      isNotNull(newsletterWebhookReceipt.failedAt),
+      isNotNull(newsletterWebhookReceipt.sendId),
+      sql`${newsletterWebhookReceipt.receivedAt} > now() - ${sql.raw(String(UNMATCHED_FENCE_HOURS))} * interval '1 hour'`,
+    ),
+  );
+}
+
+async function pendingNegativeReceipt(tx: Tx, row: Send, envelope: Envelope) {
+  const [receipt] = await tx
+    .select({
+      id: newsletterWebhookReceipt.id,
+      attempts: newsletterWebhookReceipt.attempts,
+      receivedAt: newsletterWebhookReceipt.receivedAt,
+    })
+    .from(newsletterWebhookReceipt)
+    .innerJoin(
+      sendingConnection,
+      eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+    )
+    .where(
+      and(
+        eq(sendingConnection.publisherId, row.publisherId),
+        holdingReceipt(),
+        inArray(
+          newsletterWebhookReceipt.mailboxHash,
+          envelope.recipients.map(newsletterMailboxHash),
+        ),
+      ),
+    )
+    .orderBy(newsletterWebhookReceipt.receivedAt)
+    .limit(1);
+  return receipt;
+}
+
+async function deferForNegativeReceipt(
+  tx: Tx,
+  sendId: string,
+  receipt: { id: string; attempts: number; receivedAt: Date },
+): Promise<void> {
+  const now = new Date();
+  logger().warn(
+    {
+      sendId,
+      receiptId: receipt.id,
+      attempts: receipt.attempts,
+      ageSeconds: Math.round((now.getTime() - receipt.receivedAt.getTime()) / 1000),
+      stuck: receipt.attempts >= NEGATIVE_RECEIPT_ALERT_ATTEMPTS,
+    },
+    "Newsletter send deferred by pending negative consent receipt",
+  );
+  await tx
+    .update(newsletterSend)
+    .set({
+      state: "queued",
+      error: NEGATIVE_RECEIPT_DEFERRAL,
+      nextAttemptAt: new Date(now.getTime() + 60_000),
+      updatedAt: now,
+    })
+    .where(eq(newsletterSend.id, sendId));
+}
+
 async function eligible(
   row: Send,
   envelope: Envelope,
@@ -511,8 +490,10 @@ async function eligible(
     .innerJoin(workspace, eq(workspace.id, newsletter.workspaceId))
     .where(eq(newsletter.workspaceId, row.workspaceId))
     .limit(1);
-  if (!child || child.workspace.status !== "Active") return "cancelled";
-  if (child.newsletter.status !== "active") return "paused";
+  if (!child || child.workspace.status === "Tombstoned") return "cancelled";
+  // pause handling
+  let paused =
+    child.workspace.status !== "Active" || child.newsletter.status !== "active";
   if (envelope.tags.broadcastId) {
     const [campaign] = await db()
       .select()
@@ -531,7 +512,7 @@ async function eligible(
       campaign.statusV2 === "Failed"
     )
       return "cancelled";
-    if (campaign.statusV2 === "Paused") return "paused";
+    if (campaign.statusV2 === "Paused") paused = true;
   }
   if (envelope.tags.journeyId) {
     const [flow] = await db()
@@ -545,7 +526,7 @@ async function eligible(
       )
       .limit(1);
     if (!flow || flow.status === "NotStarted") return "cancelled";
-    if (flow.status === "Paused") return "paused";
+    if (flow.status === "Paused") paused = true;
   }
   if (envelope.subscriptionGroupId) {
     const groups = await getSubscriptionGroupsWithAssignments({
@@ -559,7 +540,7 @@ async function eligible(
     )
       return "cancelled";
   }
-  return "ready";
+  return paused ? "paused" : "ready";
 }
 
 export interface NewsletterEmailInput {
@@ -573,6 +554,7 @@ export interface NewsletterEmailInput {
   success: AcceptedMessage;
   tags?: MessageTags;
   subscriptionGroupId?: string;
+  alwaysSend?: boolean;
   espSelection?: EspSelection | null;
 }
 
@@ -632,45 +614,39 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
         throw new NewsletterDeliveryError("Newsletter not found", 404);
       if (input.espSelection === null)
         throw new NewsletterDeliveryError("esp_selection_required");
-      const resolved = await resolveNewsletterSelection({
-        publisherId: input.publisherId,
-        newsletterId: input.workspaceId,
-        selection: input.espSelection,
-      });
-      const { account, connection, selection, ips, pool, providerPoolName } = resolved;
-      if (!connection.encryptedApiKey)
-        throw new NewsletterDeliveryError("ESP credential unavailable");
+      // static routability
       const from = (typeof input.mailData.from === "string"
         ? input.mailData.from
         : input.mailData.from.email).trim().toLowerCase();
+      await requireRoutable({
+        publisherId: input.publisherId,
+        newsletterId: input.workspaceId,
+        pin: input.espSelection,
+        from,
+      });
       const senderDomain = from.slice(from.lastIndexOf("@") + 1).replace(/\.$/, "");
-      if (
-        !connection.senderEmails.some((e) => e.toLowerCase() === from) &&
-        !connection.senderDomains.some(
-          (d) => d.toLowerCase() === from.split("@")[1],
-        )
-      )
-        throw new NewsletterDeliveryError(
-          "Sender is not authorized for this connection",
-        );
       const sendId = randomUUID();
       const tracking = await prepareEmailOpenTracking({
         sendId,
         workspaceId: input.workspaceId,
         html: input.mailData.html as string,
       }, tx);
-      // The caller cannot smuggle an IP pool into automatic selection.
-      const { ipPoolName: _callerPool, ...renderedMailData } = input.mailData;
-      const mailData: MailDataRequired = {
-        ...renderedMailData,
-        html: tracking.html,
-        ...(providerPoolName ? { ipPoolName: providerPoolName } : {}),
-        customArgs: { ...input.mailData.customArgs, newsletterSendId: sendId },
-        headers: { ...input.mailData.headers, "X-Message-ID": sendId },
-      };
-      const envelope: Envelope = {
-        mailData,
-        success: input.success,
+      // click tracking mode
+      const clickTracking =
+        publication.clickTracking ??
+        (
+          await tx
+            .select({ clickTracking: publisher.clickTracking })
+            .from(publisher)
+            .where(eq(publisher.workspaceId, input.publisherId))
+            .limit(1)
+        )[0]?.clickTracking ??
+        null;
+      const envelope: EnvelopeV2 = {
+        version: 2,
+        newsletterSendId: sendId,
+        mailData: { ...neutralMessage(input.mailData), html: tracking.html },
+        success: acceptedTemplate(input.success),
         tags: {
           ...input.mailData.customArgs,
           ...input.tags,
@@ -679,12 +655,13 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
           messageId: input.logicalMessageId,
         },
         recipients: [mailbox],
-        subscriptionGroupId:
-          input.subscriptionGroupId ??
-          publication.subscriptionGroupId ??
-          undefined,
-        providerPoolName,
-        region: account.region,
+        subscriptionGroupId: input.alwaysSend
+          ? undefined
+          : input.subscriptionGroupId ??
+            publication.subscriptionGroupId ??
+            undefined,
+        ...(input.alwaysSend === true ? { alwaysSend: true as const } : {}),
+        ...(clickTracking ? { clickTracking } : {}),
       };
       const payload = JSON.stringify(envelope);
       const [created] = await tx
@@ -693,14 +670,9 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
           id: sendId,
           publisherId: input.publisherId,
           workspaceId: input.workspaceId,
-          accountId: account.id,
-          accountRevision: account.revision,
-          selection,
-          connectionId: connection.id,
-          connectionRevision: connection.revision,
-          candidateIpIds: ips.map((ip) => ip.id).sort(),
-          ipId: selection.mode === "ip" ? selection.ipId : null,
-          poolId: pool?.id ?? null,
+          routingOverride: input.espSelection
+            ? { pin: input.espSelection }
+            : null,
           logicalMessageId: input.logicalMessageId,
           userId: input.userId,
           broadcastId: input.tags?.broadcastId,
@@ -709,7 +681,6 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
           senderDomain,
           encryptedRecipient: encrypt(JSON.stringify([mailbox])),
           encryptedPayload: encrypt(payload),
-          encryptedCredential: connection.encryptedApiKey,
           openTrackingTokenHash: tracking.openTrackingTokenHash,
           encryptedOpenTrackingToken: tracking.encryptedOpenTrackingToken,
           openTrackingOrigin: tracking.openTrackingOrigin,
@@ -755,15 +726,14 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
         state: row.state === "unknown" ? "unknown" : "queued",
         nextAttemptAt: row.nextAttemptAt.toISOString(),
       });
+    const provider = await resolveSendProvider(row);
+    if (!provider) throw new NewsletterDeliveryError();
+    const adapter = sendingAdapterFor(provider);
     return err({
       type: InternalEventType.MessageFailure,
       variant: {
         type: ChannelType.Email,
-        provider: {
-          type: EmailProviderType.SendGrid,
-          status: 409,
-          body: row.error ?? "Newsletter send suppressed",
-        },
+        provider: adapter.failure(409, row.error ?? "Newsletter send suppressed"),
       },
     });
   } catch (cause) {
@@ -778,6 +748,58 @@ export async function sendNewsletterEmail(input: NewsletterEmailInput): Promise<
       },
     });
   }
+}
+
+type Attempt = typeof newsletterSendAttempt.$inferSelect;
+
+// route mirror
+const ROUTE_CLEARED = {
+  accountId: null,
+  accountRevision: null,
+  selection: null,
+  candidateIpIds: null,
+  connectionId: null,
+  connectionRevision: null,
+  ipId: null,
+  poolId: null,
+  encryptedCredential: null,
+} as const;
+
+function envelopeFrom(envelope: Envelope): string {
+  const { from } = envelope.mailData;
+  return typeof from === "string" ? from : from.email;
+}
+
+async function deferClaim(
+  tx: Tx,
+  id: string,
+  now: Date,
+  error: string,
+  nextAttemptAt: Date = new Date(now.getTime() + 60_000),
+): Promise<void> {
+  await tx
+    .update(newsletterSend)
+    .set({ nextAttemptAt, updatedAt: now, error })
+    .where(eq(newsletterSend.id, id));
+}
+
+// attempt release
+async function releaseAttempt(
+  tx: Tx,
+  row: Send,
+  attempt: Attempt,
+  patch: Partial<Send>,
+): Promise<void> {
+  await releaseProbes(tx, row.id);
+  await releaseCharges(tx, attempt.reservation);
+  await tx
+    .update(newsletterSendAttempt)
+    .set({ state: "released", endedAt: new Date() })
+    .where(eq(newsletterSendAttempt.id, attempt.id));
+  await tx
+    .update(newsletterSend)
+    .set({ ...patch, ...ROUTE_CLEARED })
+    .where(eq(newsletterSend.id, row.id));
 }
 
 /** Durable claim commits BEFORE the network request. Abandoned claims are unknown. */
@@ -805,16 +827,8 @@ async function attemptNewsletterSend(id: string): Promise<void> {
         ),
       )
       .for("update", { skipLocked: true });
-    if (!row || !row.encryptedPayload || !row.encryptedCredential) return false;
+    if (!row || !row.encryptedPayload) return false;
     const envelope = unpack<Envelope>(row.encryptedPayload);
-    if (!openTrackingReady(row, envelope)) {
-      await tx.update(newsletterSend).set({
-        error: "Open tracking unavailable",
-        nextAttemptAt: new Date(Date.now() + 60_000),
-        updatedAt: new Date(),
-      }).where(eq(newsletterSend.id, id));
-      return false;
-    }
     const now = new Date();
     const status = await eligible(row, envelope);
     if (
@@ -832,83 +846,90 @@ async function attemptNewsletterSend(id: string): Promise<void> {
         .where(eq(newsletterSend.id, id));
       return false;
     }
-    const [account] = await tx
-      .select()
-      .from(publisherSendgridAccount)
-      .where(and(
-        eq(publisherSendgridAccount.id, row.accountId),
-        eq(publisherSendgridAccount.publisherId, row.publisherId),
-      ))
-      .limit(1);
-    const [connection] = await tx
-      .select()
-      .from(sendingConnection)
-      .where(eq(sendingConnection.id, row.connectionId))
-      .limit(1);
-    if (
-      status !== "ready" ||
-      !account?.allowRealSends ||
-      !account.allTrafficControlled ||
-      connection?.status !== "ready" ||
-      connection.accountId !== row.accountId ||
-      connection.publisherId !== row.publisherId
-    ) {
+    const fence = await pendingNegativeReceipt(tx, row, envelope);
+    if (fence) {
+      await deferForNegativeReceipt(tx, row.id, fence);
+      return false;
+    }
+    if (!openTrackingReady(row, envelope)) {
+      await tx.update(newsletterSend).set({
+        error: "Open tracking unavailable",
+        nextAttemptAt: new Date(Date.now() + 60_000),
+        updatedAt: new Date(),
+      }).where(eq(newsletterSend.id, id));
+      return false;
+    }
+    // pause handling
+    if (status !== "ready") {
+      await deferClaim(tx, id, now, "Release gate closed or paused");
+      return false;
+    }
+    // claim-time route
+    const fairness = await effectiveFairness(row.publisherId, row.workspaceId);
+    const routed = await selectClaimRoute({
+      tx,
+      row,
+      from: envelopeFrom(envelope),
+      now,
+      envelope: normalizeEnvelope(envelope, row.id),
+      share:
+        fairness.enabled && fairness.share < 100
+          ? { newsletterId: row.workspaceId, percent: fairness.share }
+          : null,
+    });
+    if (routed.kind === "expired") {
       await tx
         .update(newsletterSend)
-        .set({
-          nextAttemptAt: new Date(now.getTime() + 60_000),
-          updatedAt: now,
-          error: "Release gate closed or paused",
-        })
+        .set({ state: "suppressed", error: "Expired", updatedAt: new Date() })
         .where(eq(newsletterSend.id, id));
       return false;
     }
-    try {
-      await verifyPinnedNewsletterSelection({
-        publisherId: row.publisherId,
-        accountId: row.accountId,
-        accountRevision: row.accountRevision,
-        connectionId: row.connectionId,
-        connectionRevision: row.connectionRevision,
-        selection: row.selection,
-        candidateIpIds: row.candidateIpIds,
-        providerPoolName: envelope.providerPoolName,
-      });
-    } catch {
-      await tx
-        .update(newsletterSend)
-        .set({
-          nextAttemptAt: new Date(now.getTime() + 60_000),
-          error: "Pinned ESP selection not verified",
-          updatedAt: now,
-        })
-        .where(eq(newsletterSend.id, id));
+    if (routed.kind === "deferred") {
+      await deferClaim(tx, id, now, routed.error, routed.nextAttemptAt);
       return false;
     }
-    if (!(await reserveCapacity(tx, row, now))) {
-      await tx
-        .update(newsletterSend)
-        .set({
-          nextAttemptAt: new Date(now.getTime() + 60_000),
-          updatedAt: now,
-          error: "Capacity deferred",
-        })
-        .where(eq(newsletterSend.id, id));
-      return false;
-    }
+    const { resolved: route, charges, carried, admittedAt } = routed;
+    const { account, connection } = route;
+    const candidateIpIds = route.ips.map((ip) => ip.id).sort();
+    await tx.insert(newsletterSendAttempt).values({
+      sendId: row.id,
+      attemptNo: row.attempts + 1,
+      accountId: account.id,
+      connectionId: connection.id,
+      accountRevision: account.revision,
+      connectionRevision: connection.revision,
+      provider: account.provider,
+      lane: route.selection,
+      candidateIpIds,
+      providerPoolName: route.providerPoolName ?? null,
+      state: "submitting",
+      reservation: [...carried, ...charges],
+      routeDecision: routed.routeDecision,
+      startedAt: admittedAt,
+    });
     await tx
       .update(newsletterSend)
       .set({
         state: "submitting",
-        reservedAt: now,
+        accountId: account.id,
+        accountRevision: account.revision,
+        selection: route.selection,
+        candidateIpIds,
+        connectionId: connection.id,
+        connectionRevision: connection.revision,
+        ipId: route.selection.mode === "ip" ? route.selection.ipId : null,
+        poolId: route.pool?.id ?? null,
+        encryptedCredential: connection.encryptedApiKey,
+        reservedAt: admittedAt,
         attempts: row.attempts + 1,
         error: null,
-        updatedAt: now,
+        updatedAt: admittedAt,
       })
       .where(eq(newsletterSend.id, id));
     return true;
   });
   if (!claimed) return;
+  const captured: { write?: ProviderSuppressionWrite } = {};
   await db().transaction(async (tx) => {
     await barrier(tx, candidate.workspaceId);
     await publisherBarrier(tx, candidate.publisherId, true);
@@ -922,15 +943,34 @@ async function attemptNewsletterSend(id: string): Promise<void> {
         and(eq(newsletterSend.id, id), eq(newsletterSend.state, "submitting")),
       )
       .for("update");
-    if (!row || !row.encryptedPayload || !row.encryptedCredential) return;
+    if (
+      !row ||
+      !row.encryptedPayload ||
+      !row.encryptedCredential ||
+      !row.accountId ||
+      !row.connectionId
+    )
+      return;
+    const [attempt] = await tx
+      .select()
+      .from(newsletterSendAttempt)
+      .where(
+        and(
+          eq(newsletterSendAttempt.sendId, id),
+          eq(newsletterSendAttempt.attemptNo, row.attempts),
+          eq(newsletterSendAttempt.state, "submitting"),
+        ),
+      )
+      .limit(1);
+    if (!attempt) return;
     const envelope = unpack<Envelope>(row.encryptedPayload);
     if (!openTrackingReady(row, envelope)) {
-      await tx.update(newsletterSend).set({
+      await releaseAttempt(tx, row, attempt, {
         state: "queued",
         error: "Open tracking unavailable",
         nextAttemptAt: new Date(Date.now() + 60_000),
         updatedAt: new Date(),
-      }).where(eq(newsletterSend.id, id));
+      });
       return;
     }
     const [account] = await tx
@@ -949,112 +989,512 @@ async function attemptNewsletterSend(id: string): Promise<void> {
     if (
       !account?.allowRealSends ||
       !account.allTrafficControlled ||
+      isSandboxAccount(account) ||
       connection?.status !== "ready" ||
       connection.accountId !== row.accountId ||
       connection.publisherId !== row.publisherId
     ) {
-      await tx
-        .update(newsletterSend)
-        .set({
-          state: "queued",
-          error: "Release gate closed or paused",
-          nextAttemptAt: new Date(Date.now() + 60_000),
-          updatedAt: new Date(),
-        })
-        .where(eq(newsletterSend.id, id));
+      await releaseAttempt(tx, row, attempt, {
+        state: "queued",
+        error: "Release gate closed or paused",
+        nextAttemptAt: new Date(Date.now() + 60_000),
+        updatedAt: new Date(),
+      });
       return;
     }
-    if (
-      (await isSuppressed(tx, row, envelope)) ||
-      (await eligible(row, envelope)) !== "ready"
-    ) {
-      await tx
-        .update(newsletterSend)
-        .set({
-          state: "suppressed",
-          error: "Ineligible or suppressed",
-          updatedAt: new Date(),
-        })
-        .where(eq(newsletterSend.id, id));
+    const submitStatus = await eligible(row, envelope);
+    if (submitStatus === "cancelled" || (await isSuppressed(tx, row, envelope))) {
+      await releaseAttempt(tx, row, attempt, {
+        state: "suppressed",
+        error: "Ineligible or suppressed",
+        updatedAt: new Date(),
+      });
       return;
     }
-    // Recheck at the actual submission boundary; a queued retry never resolves
-    // defaults or substitutes a changed provider inventory.
+    const submitFence = await pendingNegativeReceipt(tx, row, envelope);
+    if (submitFence) {
+      await releaseAttempt(tx, row, attempt, { state: "queued" });
+      await deferForNegativeReceipt(tx, row.id, submitFence);
+      return;
+    }
+    if (submitStatus === "paused") {
+      await releaseAttempt(tx, row, attempt, {
+        state: "queued",
+        error: "Release gate closed or paused",
+        nextAttemptAt: new Date(Date.now() + 60_000),
+        updatedAt: new Date(),
+      });
+      return;
+    }
+    // Recheck at the actual submission boundary against the claimed attempt.
     try {
       await verifyPinnedNewsletterSelection({
         publisherId: row.publisherId,
-        accountId: row.accountId,
-        accountRevision: row.accountRevision,
-        connectionId: row.connectionId,
-        connectionRevision: row.connectionRevision,
-        selection: row.selection,
-        candidateIpIds: row.candidateIpIds,
-        providerPoolName: envelope.providerPoolName,
+        accountId: attempt.accountId,
+        accountRevision: attempt.accountRevision,
+        connectionId: attempt.connectionId,
+        connectionRevision: attempt.connectionRevision,
+        selection: attempt.lane,
+        candidateIpIds: attempt.candidateIpIds,
+        providerPoolName: attempt.providerPoolName ?? undefined,
       });
-    } catch {
-      await tx
-        .update(newsletterSend)
-        .set({
-          state: "queued",
-          error: "Pinned ESP selection not verified",
-          nextAttemptAt: new Date(Date.now() + 60_000),
-          updatedAt: new Date(),
-        })
-        .where(eq(newsletterSend.id, id));
+    } catch (error) {
+      await recordVerificationFault(tx, {
+        accountId: attempt.accountId,
+        sendId: id,
+        code:
+          error instanceof NewsletterInfrastructureError
+            ? error.code
+            : "verification_failed",
+        settings: breakerFromJson(attempt.routeDecision?.breaker),
+        now: new Date(),
+      });
+      await releaseAttempt(tx, row, attempt, {
+        state: "queued",
+        error: "Pinned ESP selection not verified",
+        nextAttemptAt: new Date(Date.now() + 60_000),
+        updatedAt: new Date(),
+      });
       return;
     }
+    // admission window
+    const submitAt = new Date();
+    if (row.expiresAt <= submitAt) {
+      await releaseAttempt(tx, row, attempt, {
+        state: "suppressed",
+        error: "Expired",
+        updatedAt: submitAt,
+      });
+      return;
+    }
+    if (
+      !row.reservedAt ||
+      [3600, 86400].some(
+        (seconds) =>
+          windowStart(row.reservedAt!, seconds).getTime() !==
+          windowStart(submitAt, seconds).getTime(),
+      )
+    ) {
+      await releaseAttempt(tx, row, attempt, {
+        state: "queued",
+        error: "Capacity window advanced",
+        nextAttemptAt: submitAt,
+        updatedAt: submitAt,
+      });
+      return;
+    }
+    let outcome: SubmitOutcome;
     try {
       const key = decrypt(row.encryptedCredential);
       if (!key) throw new NewsletterDeliveryError();
-      const response = await sendMail({
-        apiKey: key,
-        mailData: envelope.mailData,
-        region: envelope.region,
+      const adapter = sendingAdapterFor(account.provider);
+      outcome = await adapter.submit({
+        credential: key,
+        request: adapter.buildRequest(normalizeEnvelope(envelope, row.id), {
+          sendId: row.id,
+          lane: attempt.providerPoolName
+            ? { providerPoolName: attempt.providerPoolName }
+            : {},
+          region: account.region,
+          attemptId: attempt.id,
+          sandbox: isSandboxAccount(account),
+        }),
       });
-      if (response.isOk()) {
-        const accepted = response.value?.statusCode === 202;
-        const providerId = response.value?.headers["x-message-id"];
-        await tx
-          .update(newsletterSend)
-          .set({
-            state: accepted ? "accepted" : "unknown",
-            providerMessageId:
-              typeof providerId === "string"
-                ? providerIdentity(providerId)
-                : null,
-            error: accepted ? null : "Unexpected provider response",
-            updatedAt: new Date(),
-          })
-          .where(eq(newsletterSend.id, id));
-      } else {
-        const code = response.error.code;
-        // Only explicit, non-accepting rate-limit responses can be retried.
-        await tx
-          .update(newsletterSend)
-          .set({
-            state:
-              code === 429
-                ? "queued"
-                : code >= 400 && code < 500 && code !== 408
-                  ? "rejected"
-                  : "unknown",
-            nextAttemptAt: new Date(Date.now() + 60_000),
-            error: `Provider status ${code}`,
-            updatedAt: new Date(),
-          })
-          .where(eq(newsletterSend.id, id));
+    } catch {
+      outcome = { kind: "unknown", reason: "uncertain" };
+    }
+    const [recipient] = envelope.recipients;
+    if (
+      outcome.kind === "rejected_message" &&
+      outcome.suppressed?.length &&
+      recipient
+    )
+      captured.write = {
+        send: row,
+        mailbox: recipient,
+        reasons: outcome.suppressed.map((item) => item.reason),
+      };
+    // attempt outcome
+    const endedAt = new Date();
+    const breaker = breakerFromJson(attempt.routeDecision?.breaker);
+    const recorded = attemptOutcome(outcome, endedAt, breaker);
+    await recordOutcomeHealth(tx, {
+      accountId: attempt.accountId,
+      sendId: id,
+      senderDomain: row.senderDomain,
+      outcome,
+      settings: breaker,
+      now: endedAt,
+    });
+    if (recorded.release) await releaseCharges(tx, attempt.reservation);
+    await tx
+      .update(newsletterSendAttempt)
+      .set({
+        state: recorded.state,
+        failoverClass: recorded.failoverClass,
+        providerStatus: recorded.providerStatus,
+        providerCode: recorded.providerCode,
+        providerMessageId: recorded.providerMessageId,
+        deferUntil: recorded.deferUntil,
+        endedAt,
+      })
+      .where(eq(newsletterSendAttempt.id, attempt.id));
+    await tx
+      .update(newsletterSend)
+      .set({
+        ...submitOutcomeUpdate(outcome, endedAt),
+        ...(recorded.requeue ? ROUTE_CLEARED : {}),
+      })
+      .where(eq(newsletterSend.id, id));
+  });
+  // eslint-disable-next-line @typescript-eslint/no-use-before-define
+  if (captured.write) await recordProviderSuppression(captured.write);
+}
+
+interface ProviderSuppressionWrite {
+  send: Send;
+  mailbox: string;
+  reasons: string[];
+}
+
+// suppression reported by the provider for the only recipient
+async function recordProviderSuppression(
+  input: ProviderSuppressionWrite,
+): Promise<void> {
+  const { send, mailbox } = input;
+  if (send.erasedAt) return;
+  try {
+    for (const reason of new Set(input.reasons)) {
+      let publisherReason: SuppressionReason | null = null;
+      if (reason === "hard_bounce" || reason === "invalid")
+        publisherReason = "invalid_mailbox";
+      if (reason === "spam_complaint") publisherReason = "complaint";
+      if (publisherReason)
+        // eslint-disable-next-line no-await-in-loop
+        await upsertPublisherSuppression({
+          publisherId: send.publisherId,
+          email: mailbox,
+          reason: publisherReason,
+          sourceNewsletterId: send.workspaceId,
+          sourceEventId: `provider-suppressed:${send.id}`,
+        });
+      else if (reason === "unsubscribe" || reason === "manual_block")
+        // eslint-disable-next-line no-await-in-loop
+        await db().transaction(async (tx) => {
+          await barrier(tx, send.workspaceId);
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtextextended(${`newsletter-optout:${send.workspaceId}`}, 0))`,
+          );
+          const consent = {
+            newsletterId: send.workspaceId,
+            sourceEventId: uuidv5(
+              `provider-suppressed:${send.id}`,
+              send.workspaceId,
+            ),
+            occurredAt: new Date(),
+            active: true,
+          };
+          await upsertNewsletterConsent(tx, {
+            ...consent,
+            kind: "mailbox",
+            identityHash: newsletterMailboxHash(mailbox),
+          });
+          await upsertNewsletterConsent(tx, {
+            ...consent,
+            kind: "contact",
+            identityHash: newsletterContactHash(send.workspaceId, send.userId),
+          });
+        });
+    }
+  } catch (error) {
+    logger().error(
+      {
+        sendId: send.id,
+        errorName: error instanceof Error ? error.name : typeof error,
+      },
+      "Provider suppression write failed",
+    );
+  }
+}
+
+// same-truck recovery windows
+const REPLAY_WINDOW_MS = 24 * 3_600_000 - 60_000;
+const RECONCILE_WINDOW_MS = 72 * 3_600_000;
+
+// unknown sends the provider can answer for
+async function listRecoverableSendIds(limit: number): Promise<string[]> {
+  const providers = replayableProviders();
+  if (!providers.length) return [];
+  const rows = await db()
+    .select({ id: newsletterSend.id })
+    .from(newsletterSend)
+    .innerJoin(
+      newsletterSendAttempt,
+      and(
+        eq(newsletterSendAttempt.sendId, newsletterSend.id),
+        eq(newsletterSendAttempt.attemptNo, newsletterSend.attempts),
+      ),
+    )
+    .where(
+      and(
+        eq(newsletterSend.state, "unknown"),
+        isNull(newsletterSend.erasedAt),
+        sql`${newsletterSend.nextAttemptAt} <= now()`,
+        eq(newsletterSendAttempt.state, "unknown"),
+        inArray(newsletterSendAttempt.provider, providers),
+        sql`${newsletterSendAttempt.startedAt} > now() - ${sql.raw(String(RECONCILE_WINDOW_MS / 3_600_000))} * interval '1 hour'`,
+      ),
+    )
+    .orderBy(newsletterSend.nextAttemptAt)
+    .limit(limit);
+  return rows.map((row) => row.id);
+}
+
+// replay on the same truck and attempt id, or look the message up
+async function recoverUnknownSend(id: string): Promise<void> {
+  const [candidate] = await db()
+    .select()
+    .from(newsletterSend)
+    .where(eq(newsletterSend.id, id))
+    .limit(1);
+  if (!candidate || candidate.state !== "unknown") return;
+  const claimed = await db().transaction(async (tx) => {
+    await barrier(tx, candidate.workspaceId);
+    await publisherBarrier(tx, candidate.publisherId, true);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock_shared(hashtextextended(${`newsletter-optout:${candidate.workspaceId}`}, 0))`,
+    );
+    const [row] = await tx
+      .select()
+      .from(newsletterSend)
+      .where(
+        and(
+          eq(newsletterSend.id, id),
+          eq(newsletterSend.state, "unknown"),
+          isNull(newsletterSend.erasedAt),
+          sql`${newsletterSend.nextAttemptAt} <= now()`,
+        ),
+      )
+      .for("update", { skipLocked: true });
+    if (
+      !row?.encryptedPayload ||
+      !row.accountId ||
+      !row.connectionId ||
+      !row.encryptedCredential
+    )
+      return null;
+    const [attempt] = await tx
+      .select()
+      .from(newsletterSendAttempt)
+      .where(
+        and(
+          eq(newsletterSendAttempt.sendId, id),
+          eq(newsletterSendAttempt.attemptNo, row.attempts),
+          eq(newsletterSendAttempt.state, "unknown"),
+        ),
+      )
+      .limit(1);
+    if (!attempt) return null;
+    const [account] = await tx
+      .select()
+      .from(publisherSendgridAccount)
+      .where(
+        and(
+          eq(publisherSendgridAccount.id, row.accountId),
+          eq(publisherSendgridAccount.publisherId, row.publisherId),
+        ),
+      )
+      .limit(1);
+    const [connection] = await tx
+      .select()
+      .from(sendingConnection)
+      .where(eq(sendingConnection.id, row.connectionId))
+      .limit(1);
+    // never another truck than the attempt's
+    if (
+      !account ||
+      account.provider !== attempt.provider ||
+      account.id !== attempt.accountId ||
+      sendingAdapterFor(account.provider).capabilities.idempotency !==
+        "key_24h" ||
+      account.operatorState === "retired" ||
+      !account.allowRealSends ||
+      !account.allTrafficControlled ||
+      isSandboxAccount(account) ||
+      connection?.status !== "ready" ||
+      connection.accountId !== row.accountId
+    )
+      return null;
+    const age = Date.now() - attempt.startedAt.getTime();
+    const envelope = unpack<Envelope>(row.encryptedPayload);
+    let replay =
+      age < REPLAY_WINDOW_MS && attempt.providerCode !== "idempotency_conflict";
+    if (
+      replay &&
+      ((await eligible(row, envelope)) !== "ready" ||
+        (await isSuppressed(tx, row, envelope)) ||
+        (await pendingNegativeReceipt(tx, row, envelope)) ||
+        !openTrackingReady(row, envelope))
+    )
+      replay = false;
+    const now = new Date();
+    await tx
+      .update(newsletterSend)
+      .set({ state: "submitting", updatedAt: now })
+      .where(eq(newsletterSend.id, id));
+    await tx
+      .update(newsletterSendAttempt)
+      .set({ state: "submitting" })
+      .where(eq(newsletterSendAttempt.id, attempt.id));
+    return { replay };
+  });
+  if (!claimed) return;
+  const captured: { write?: ProviderSuppressionWrite } = {};
+  await db().transaction(async (tx) => {
+    await barrier(tx, candidate.workspaceId);
+    await publisherBarrier(tx, candidate.publisherId, true);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock_shared(hashtextextended(${`newsletter-optout:${candidate.workspaceId}`}, 0))`,
+    );
+    const [row] = await tx
+      .select()
+      .from(newsletterSend)
+      .where(
+        and(eq(newsletterSend.id, id), eq(newsletterSend.state, "submitting")),
+      )
+      .for("update");
+    if (!row?.encryptedPayload || !row.encryptedCredential || !row.accountId)
+      return;
+    const [attempt] = await tx
+      .select()
+      .from(newsletterSendAttempt)
+      .where(
+        and(
+          eq(newsletterSendAttempt.sendId, id),
+          eq(newsletterSendAttempt.attemptNo, row.attempts),
+          eq(newsletterSendAttempt.state, "submitting"),
+        ),
+      )
+      .limit(1);
+    const [account] = await tx
+      .select()
+      .from(publisherSendgridAccount)
+      .where(eq(publisherSendgridAccount.id, row.accountId))
+      .limit(1);
+    if (!attempt || !account || account.id !== attempt.accountId) return;
+    const envelope = unpack<Envelope>(row.encryptedPayload);
+    const adapter = sendingAdapterFor(account.provider);
+    let outcome: SubmitOutcome | undefined;
+    let providerCode: string | null = null;
+    try {
+      const key = decrypt(row.encryptedCredential);
+      if (!key) throw new NewsletterDeliveryError();
+      const found = await adapter.reconcile?.({
+        credential: key,
+        attemptId: attempt.id,
+        sendId: row.id,
+      });
+      if (found?.kind === "accepted") {
+        outcome = {
+          kind: "accepted",
+          providerMessageId: found.providerMessageId,
+        };
+        providerCode = "reconciled";
+      } else if (claimed.replay) {
+        outcome = await adapter.submit({
+          credential: key,
+          request: adapter.buildRequest(normalizeEnvelope(envelope, row.id), {
+            sendId: row.id,
+            lane: {},
+            region: account.region,
+            attemptId: attempt.id,
+            sandbox: false,
+          }),
+        });
       }
     } catch {
+      outcome = { kind: "unknown", reason: "uncertain" };
+    }
+    const endedAt = new Date();
+    const breaker = breakerFromJson(attempt.routeDecision?.breaker);
+    const waitMs = outcome ? 60_000 : 600_000;
+    const recorded = outcome ? attemptOutcome(outcome, endedAt, breaker) : null;
+    if (outcome)
+      await recordOutcomeHealth(tx, {
+        accountId: attempt.accountId,
+        sendId: id,
+        senderDomain: row.senderDomain,
+        outcome,
+        settings: breaker,
+        now: endedAt,
+      });
+    // accepted or ended by the provider
+    if (
+      outcome &&
+      recorded &&
+      (outcome.kind === "accepted" || outcome.kind === "rejected_message")
+    ) {
+      if (recorded.release) await releaseCharges(tx, attempt.reservation);
+      await tx
+        .update(newsletterSendAttempt)
+        .set({
+          state: recorded.state,
+          failoverClass: recorded.failoverClass,
+          providerStatus: recorded.providerStatus,
+          providerCode: providerCode ?? recorded.providerCode,
+          providerMessageId: recorded.providerMessageId,
+          endedAt,
+        })
+        .where(eq(newsletterSendAttempt.id, attempt.id));
       await tx
         .update(newsletterSend)
-        .set({
-          state: "unknown",
-          error: "Acceptance uncertain; automatic retry disabled",
-          updatedAt: new Date(),
-        })
+        .set(submitOutcomeUpdate(outcome, endedAt))
         .where(eq(newsletterSend.id, id));
+      const [recipient] = envelope.recipients;
+      if (
+        outcome.kind === "rejected_message" &&
+        outcome.suppressed?.length &&
+        recipient
+      )
+        captured.write = {
+          send: row,
+          mailbox: recipient,
+          reasons: outcome.suppressed.map((item) => item.reason),
+        };
+      return;
     }
+    // still unknown on the same truck and attempt
+    const refused =
+      outcome?.kind === "refused_truck" ||
+      outcome?.kind === "refused_scope" ||
+      outcome?.kind === "rate_limited";
+    const reason =
+      outcome?.kind === "unknown" ? outcome.reason : outcome?.kind ?? "lookup";
+    await tx
+      .update(newsletterSendAttempt)
+      .set({
+        state: "unknown",
+        providerCode: reason,
+        deferUntil: refused ? recorded?.deferUntil ?? null : null,
+        endedAt,
+      })
+      .where(eq(newsletterSendAttempt.id, attempt.id));
+    await tx
+      .update(newsletterSend)
+      .set({
+        state: "unknown",
+        nextAttemptAt:
+          refused && recorded?.deferUntil
+            ? recorded.deferUntil
+            : new Date(endedAt.getTime() + waitMs),
+        error: refused
+          ? `Replay deferred: provider status ${String(recorded?.providerStatus)}`
+          : "Acceptance uncertain; replaying on the same attempt",
+        updatedAt: endedAt,
+      })
+      .where(eq(newsletterSend.id, id));
   });
+  if (captured.write) await recordProviderSuppression(captured.write);
 }
 
 export async function getNewsletterSendStatus(input: {
@@ -1177,6 +1617,28 @@ export async function listNewsletterSends(input: {
     .limit(Math.min(input.limit ?? 100, 500))
     .offset(input.offset ?? 0);
 }
+async function countHoldingReceipts(
+  publisherId: string,
+  accountId: string | undefined,
+  failedOnly: boolean,
+): Promise<number> {
+  const [result] = await db()
+    .select({ count: count() })
+    .from(newsletterWebhookReceipt)
+    .innerJoin(
+      sendingConnection,
+      eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+    )
+    .where(
+      and(
+        eq(sendingConnection.publisherId, publisherId),
+        accountId ? eq(sendingConnection.accountId, accountId) : undefined,
+        holdingReceipt(),
+        failedOnly ? isNotNull(newsletterWebhookReceipt.failedAt) : undefined,
+      ),
+    );
+  return result?.count ?? 0;
+}
 export async function getNewsletterDeliveryHealth(publisherId: string, accountId?: string) {
   if (accountId) {
     const [account] = await db().select({ id: publisherSendgridAccount.id })
@@ -1208,38 +1670,95 @@ export async function getNewsletterDeliveryHealth(publisherId: string, accountId
         eq(sendingConnection.publisherId, publisherId),
         accountId ? eq(sendingConnection.accountId, accountId) : undefined,
         isNull(newsletterWebhookReceipt.processedAt),
+        isNull(newsletterWebhookReceipt.failedAt),
       ),
     );
-  return { states, pendingReceipts: receipts[0]?.count ?? 0 };
+  const [negativeReceipts] = await db()
+    .select({ count: count() })
+    .from(newsletterWebhookReceipt)
+    .innerJoin(
+      sendingConnection,
+      eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+    )
+    .where(
+      and(
+        eq(sendingConnection.publisherId, publisherId),
+        accountId ? eq(sendingConnection.accountId, accountId) : undefined,
+        holdingReceipt(),
+        isNull(newsletterWebhookReceipt.failedAt),
+      ),
+    );
+  const [negativeDeferred] = await db()
+    .select({ count: count() })
+    .from(newsletterSend)
+    .where(
+      and(
+        eq(newsletterSend.publisherId, publisherId),
+        accountId ? eq(newsletterSend.accountId, accountId) : undefined,
+        eq(newsletterSend.state, "queued"),
+        eq(newsletterSend.error, NEGATIVE_RECEIPT_DEFERRAL),
+      ),
+    );
+  return {
+    states,
+    pendingReceipts: receipts[0]?.count ?? 0,
+    pendingNegativeReceipts: negativeReceipts?.count ?? 0,
+    negativeReceiptDeferred: negativeDeferred?.count ?? 0,
+    failedReceipts: await countHoldingReceipts(publisherId, accountId, true),
+    heldMailboxes: await countHoldingReceipts(publisherId, accountId, false),
+  };
 }
 
 export async function drainNewsletterSends(): Promise<void> {
   // A crash between a committed claim and recorded response cannot authorize a
   // resend. Keep its consumed budget and expose it for operator reconciliation.
-  await db()
-    .update(newsletterSend)
-    .set({
-      state: "unknown",
-      error: "Abandoned submission; acceptance uncertain",
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(newsletterSend.state, "submitting"),
-        sql`${newsletterSend.updatedAt} < now() - interval '10 minutes'`,
-      ),
-    );
-  const rows = await db()
-    .select({ id: newsletterSend.id })
-    .from(newsletterSend)
-    .where(
-      and(
-        eq(newsletterSend.state, "queued"),
-        sql`${newsletterSend.nextAttemptAt} <= now()`,
-      ),
-    )
-    .orderBy(newsletterSend.nextAttemptAt)
-    .limit(50);
+  await db().transaction(async (tx) => {
+    const abandoned = await tx
+      .update(newsletterSend)
+      .set({
+        state: "unknown",
+        error: "Abandoned submission; acceptance uncertain",
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(newsletterSend.state, "submitting"),
+          sql`${newsletterSend.updatedAt} < now() - interval '10 minutes'`,
+        ),
+      )
+      .returning({ id: newsletterSend.id });
+    if (!abandoned.length) return;
+    await tx
+      .update(newsletterSendAttempt)
+      .set({
+        state: "unknown",
+        failoverClass: "unknown",
+        providerCode: "abandoned",
+        endedAt: new Date(),
+      })
+      .where(
+        and(
+          inArray(newsletterSendAttempt.sendId, abandoned.map((row) => row.id)),
+          inArray(newsletterSendAttempt.state, ["reserved", "submitting"]),
+        ),
+      );
+  });
+  // same-truck recovery of unknown sends
+  for (const recoverableId of await listRecoverableSendIds(25)) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      await recoverUnknownSend(recoverableId);
+    } catch (error) {
+      logger().error(
+        {
+          sendId: recoverableId,
+          errorName: error instanceof Error ? error.name : typeof error,
+        },
+        "Unknown send recovery failed",
+      );
+    }
+  }
+  const rows = (await listDueSendIds(50)).map((id) => ({ id }));
   for (const row of rows) await attemptNewsletterSend(row.id);
   await projectNewsletterAcceptedSends();
 }
@@ -1269,8 +1788,15 @@ async function projectNewsletterAcceptedSends(): Promise<void> {
           ),
         )
         .for("update", { skipLocked: true });
-      if (!row?.encryptedPayload) return;
+      if (!row?.encryptedPayload || !row.accountId) return;
       const envelope = unpack<Envelope>(row.encryptedPayload);
+      const [owner] = await tx
+        .select({ provider: publisherSendgridAccount.provider })
+        .from(publisherSendgridAccount)
+        .where(eq(publisherSendgridAccount.id, row.accountId))
+        .limit(1);
+      if (!owner) return;
+      const adapter = sendingAdapterFor(owner.provider);
       await submitBatch(
         {
           workspaceId: row.workspaceId,
@@ -1287,7 +1813,10 @@ async function projectNewsletterAcceptedSends(): Promise<void> {
                 timestamp: row.updatedAt.toISOString(),
                 properties: {
                   ...envelope.tags,
-                  variant: envelope.success.variant,
+                  variant: acceptedVariant(
+                    envelope.success,
+                    adapter.acceptedProvider(row.providerMessageId),
+                  ),
                   newsletterSendId: row.id,
                   sendingIpId: row.ipId,
                   sendingPoolId: row.poolId,
@@ -1312,114 +1841,25 @@ async function projectNewsletterAcceptedSends(): Promise<void> {
   }
 }
 
-export function verifyNewsletterWebhookSignature(input: {
-  rawBody: Buffer;
-  signature: string;
-  timestamp: string;
-  keys: { key: string; validUntil?: string }[];
-  now?: number;
-}): boolean {
-  const now = input.now ?? Date.now();
-  if (
-    !/^\d+$/.test(input.timestamp) ||
-    Math.abs(now - Number(input.timestamp) * 1000) > 300_000
-  )
-    return false;
-  return input.keys.some((entry) => {
-    if (
-      entry.validUntil &&
-      (!Number.isFinite(Date.parse(entry.validUntil)) ||
-        Date.parse(entry.validUntil) < now)
-    )
-      return false;
-    const publicKey = entry.key.includes("BEGIN PUBLIC KEY")
-      ? entry.key
-      : `-----BEGIN PUBLIC KEY-----\n${entry.key}\n-----END PUBLIC KEY-----`;
-    try {
-      return verifyTimestampedSignature({
-        signature: input.signature,
-        timestamp: input.timestamp,
-        payload: input.rawBody,
-        publicKey,
-      });
-    } catch {
-      return false;
-    }
-  });
+export function verifyNewsletterWebhookSignature(
+  input: WebhookSignatureInput,
+): boolean {
+  return sendgridAdapter.inbound.verify(input);
 }
 
-type CallbackEvent = Record<string, unknown> & {
-  email: string;
-  event: string;
-  timestamp: number;
-  sg_event_id?: string;
-  sg_message_id?: string;
-};
-function eventIdentity(event: CallbackEvent): string {
-  return (
-    event.sg_event_id ||
-    createHash("sha256")
-      .update(
-        JSON.stringify([
-          event.event,
-          event.sg_message_id ?? null,
-          event["smtp-id"] ?? null,
-          event.email.toLowerCase(),
-          event.timestamp,
-          event.url ?? null,
-        ]),
-      )
-      .digest("hex")
-  );
-}
-function observedSendingIp(event: CallbackEvent): string | undefined {
-  // Engagement events carry the reader/proxy IP, not the outbound mail IP.
-  return ["processed", "delivered", "deferred", "bounce", "dropped"].includes(event.event) &&
-    typeof event.ip === "string" && isIP(event.ip)
-    ? event.ip
-    : undefined;
-}
-function providerIdentity(value: string): string {
-  return value.split(".")[0] ?? value;
-}
-function callbackSendIdentity(event: CallbackEvent) {
-  const sendId =
-    typeof event.newsletterSendId === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      event.newsletterSendId,
-    )
-      ? event.newsletterSendId
-      : null;
-  const smtpValue =
-    typeof event["smtp-id"] === "string"
-      ? event["smtp-id"].replace(/[<>]/g, "")
-      : "";
-  const smtp =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      smtpValue,
-    )
-      ? smtpValue
-      : null;
-  return or(
-    sendId ? eq(newsletterSend.id, sendId) : undefined,
-    smtp ? eq(newsletterSend.id, smtp) : undefined,
-    smtpValue ? eq(newsletterSend.providerSmtpId, smtpValue) : undefined,
-    event.sg_message_id
-      ? eq(
-          newsletterSend.providerMessageId,
-          providerIdentity(event.sg_message_id),
-        )
-      : undefined,
-  );
-}
+export { newsletterSuppressionReason } from "./sendingAdapters/sendgridInbound";
+
+type Payload = Record<string, unknown>;
 
 async function correlate(
   tx: Pick<Tx, "select">,
   connectionId: string,
-  event: CallbackEvent,
+  adapter: SendingAdapter,
+  payload: Payload,
 ): Promise<Send | undefined> {
-  const identity = callbackSendIdentity(event);
-  if (!identity) return undefined;
+  const identity = adapter.inbound.correlation(payload);
+  const { mailbox } = adapter.inbound.classify(payload);
+  if (!identity || !mailbox) return undefined;
   const [match] = await tx
     .select({ send: newsletterSend })
     .from(newsletterSend)
@@ -1435,17 +1875,10 @@ async function correlate(
   const row = match?.send;
   if (!row || row.erasedAt || !row.encryptedRecipient || row.attempts === 0)
     return undefined;
-  if (
-    row.providerMessageId &&
-    event.sg_message_id &&
-    providerIdentity(row.providerMessageId) !==
-      providerIdentity(event.sg_message_id)
-  )
-    return undefined;
+  if (adapter.inbound.mismatch(row, payload)) return undefined;
   const recipients = unpack<string[]>(row.encryptedRecipient);
   return recipients.some(
-    (email) =>
-      newsletterMailboxHash(email) === newsletterMailboxHash(event.email),
+    (email) => newsletterMailboxHash(email) === newsletterMailboxHash(mailbox),
   )
     ? row
     : undefined;
@@ -1457,65 +1890,57 @@ export async function receiveNewsletterWebhook(input: {
   rawBody: Buffer;
   signature: string;
   timestamp: string;
+  provider?: SendingProviderKind;
 }): Promise<void> {
-  const [connection] = await db()
-    .select()
+  const provider = input.provider ?? "SendGrid";
+  const [found] = await db()
+    .select({
+      connection: sendingConnection,
+      provider: publisherSendgridAccount.provider,
+    })
     .from(sendingConnection)
+    .innerJoin(
+      publisherSendgridAccount,
+      eq(publisherSendgridAccount.id, sendingConnection.accountId),
+    )
     .where(eq(sendingConnection.id, input.connectionId))
     .limit(1);
+  const connection = found?.connection;
+  const adapter = sendingAdapterFor(provider);
   if (
     !connection ||
-    !verifyNewsletterWebhookSignature({
-      ...input,
+    found.provider !== provider ||
+    !adapter.inbound.verify({
+      rawBody: input.rawBody,
+      signature: input.signature,
+      timestamp: input.timestamp,
       keys: connection.webhookKeys,
     })
   )
     throw new NewsletterDeliveryError("Invalid callback signature", 401);
-  let parsed: unknown;
+  let payloads: Payload[];
   try {
-    parsed = JSON.parse(input.rawBody.toString("utf8"));
-  } catch {
-    throw new NewsletterDeliveryError("Invalid callback", 400);
-  }
-  if (
-    !Array.isArray(parsed) ||
-    parsed.length > 1000 ||
-    input.rawBody.length > 2_000_000
-  )
-    throw new NewsletterDeliveryError("Invalid callback", 400);
-  for (const value of parsed) {
-    if (
-      !value ||
-      typeof value !== "object" ||
-      typeof value.email !== "string" ||
-      typeof value.event !== "string" ||
-      !Number.isFinite(value.timestamp) ||
-      Math.abs(value.timestamp) > 8_640_000_000_000
-    )
+    payloads = adapter.inbound.parse(input.rawBody);
+  } catch (error) {
+    if (error instanceof InvalidCallbackError)
       throw new NewsletterDeliveryError("Invalid callback", 400);
-    for (const field of [
-      "newsletterSendId",
-      "sg_message_id",
-      "sg_event_id",
-      "smtp-id",
-    ]) {
-      if (
-        value[field] !== undefined &&
-        (typeof value[field] !== "string" || value[field].length > 1024)
-      )
-        throw new NewsletterDeliveryError("Invalid callback", 400);
-    }
+    throw error;
   }
-  for (const event of parsed as CallbackEvent[]) {
-    const hint = await correlate(db(), connection.id, event);
+  for (const payload of payloads) {
+    const classified = adapter.inbound.classify(payload);
+    const message = classified.scope === "message";
+    const hint = message
+      ? await correlate(db(), connection.id, adapter, payload)
+      : undefined;
     await db().transaction(async (tx) => {
       if (hint) await barrier(tx, hint.workspaceId);
-      const matched = await correlate(tx, connection.id, event);
+      const matched = message
+        ? await correlate(tx, connection.id, adapter, payload)
+        : undefined;
       // Newly correlated evidence is rechecked under its erasure lock by the
       // drainer. Callback metadata never assigns a tenant or contact.
       const row = matched?.workspaceId === hint?.workspaceId ? matched : undefined;
-      const mailboxHash = newsletterMailboxHash(event.email);
-      const identity = callbackSendIdentity(event);
+      const identity = message ? adapter.inbound.correlation(payload) : undefined;
       const [erased] = row || !identity
         ? []
         : await tx
@@ -1537,10 +1962,13 @@ export async function receiveNewsletterWebhook(input: {
         .insert(newsletterWebhookReceipt)
         .values({
           connectionId: connection.id,
-          eventId: eventIdentity(event),
+          eventId: classified.eventId,
           sendId: row?.id,
-          mailboxHash,
-          encryptedPayload: erased ? null : encrypt(JSON.stringify(event)),
+          mailboxHash: classified.mailbox
+            ? newsletterMailboxHash(classified.mailbox)
+            : null,
+          negative: classified.negative !== null,
+          encryptedPayload: erased ? null : encrypt(JSON.stringify(payload)),
           processedAt: erased ? new Date() : null,
         })
         .onConflictDoNothing({
@@ -1553,52 +1981,115 @@ export async function receiveNewsletterWebhook(input: {
   }
 }
 
-export function newsletterSuppressionReason(event: {
-  event: string;
-  status?: unknown;
-  type?: unknown;
-  bounce_classification?: unknown;
-}): SuppressionReason | null {
-  if (event.event === "spamreport") return "complaint";
-  // Provider unsubscribe is local to the newsletter of the immutable send.
-  // Explicit publisher opt-outs enter through the authenticated suppression API.
-  if (
-    event.event === "bounce" &&
-    (event.bounce_classification === "Invalid Address" ||
-      event.status === "5.1.1")
-  )
-    return "invalid_mailbox";
-  return null;
+function receiptErrorCode(error: unknown): string {
+  const code =
+    error instanceof Error && "code" in error && typeof error.code === "string"
+      ? error.code
+      : undefined;
+  const value = code ?? (error instanceof Error ? error.name : typeof error);
+  return value.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 64);
 }
-export async function drainNewsletterWebhookReceipts(): Promise<void> {
+async function recordReceiptFailure(id: string, error: unknown): Promise<void> {
+  logger().error(
+    {
+      receiptId: id,
+      errorName: error instanceof Error ? error.name : typeof error,
+      errorCode:
+        error instanceof Error && "code" in error && typeof error.code === "string"
+          ? error.code
+          : undefined,
+    },
+    "Newsletter webhook receipt processing failed",
+  );
+  // fresh statement after rollback
+  try {
+    const errorCode = receiptErrorCode(error);
+    const [failed] = await db()
+      .update(newsletterWebhookReceipt)
+      .set({
+        attempts: sql`${newsletterWebhookReceipt.attempts} + 1`,
+        failedAt: sql`now()`,
+        lastErrorCode: errorCode,
+      })
+      .where(
+        and(
+          eq(newsletterWebhookReceipt.id, id),
+          isNull(newsletterWebhookReceipt.processedAt),
+          isNull(newsletterWebhookReceipt.failedAt),
+          eq(newsletterWebhookReceipt.negative, true),
+          sql`${newsletterWebhookReceipt.receivedAt} <= now() - ${sql.raw(String(RECEIPT_FAILURE_HOURS))} * interval '1 hour'`,
+        ),
+      )
+      .returning({ id: newsletterWebhookReceipt.id });
+    if (failed) {
+      logger().error(
+        { receiptId: id, errorCode },
+        "Newsletter negative receipt marked failed; mailbox remains held",
+      );
+      return;
+    }
+    await db()
+      .update(newsletterWebhookReceipt)
+      .set({
+        attempts: sql`${newsletterWebhookReceipt.attempts} + 1`,
+        lastErrorCode: errorCode,
+        nextAttemptAt: sql`now() + least(3600000, 30000 * power(2, least(${newsletterWebhookReceipt.attempts}, 7))) * interval '1 millisecond'`,
+      })
+      .where(
+        and(
+          eq(newsletterWebhookReceipt.id, id),
+          isNull(newsletterWebhookReceipt.processedAt),
+        ),
+      );
+  } catch (bookkeeping) {
+    logger().error(
+      {
+        receiptId: id,
+        errorName:
+          bookkeeping instanceof Error ? bookkeeping.name : typeof bookkeeping,
+      },
+      "Newsletter webhook receipt retry bookkeeping failed",
+    );
+  }
+}
+async function processNewsletterWebhookReceipts(): Promise<void> {
   const candidates = await db()
     .select({
       id: newsletterWebhookReceipt.id,
       connectionId: newsletterWebhookReceipt.connectionId,
       encryptedPayload: newsletterWebhookReceipt.encryptedPayload,
       publisherId: sendingConnection.publisherId,
+      accountId: sendingConnection.accountId,
+      provider: publisherSendgridAccount.provider,
     })
     .from(newsletterWebhookReceipt)
     .innerJoin(
       sendingConnection,
       eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
     )
+    .innerJoin(
+      publisherSendgridAccount,
+      eq(publisherSendgridAccount.id, sendingConnection.accountId),
+    )
     .where(
       and(
         isNull(newsletterWebhookReceipt.processedAt),
+        isNull(newsletterWebhookReceipt.failedAt),
         sql`${newsletterWebhookReceipt.nextAttemptAt} <= now()`,
       ),
     )
     .orderBy(newsletterWebhookReceipt.nextAttemptAt)
     .limit(100);
-  for (const candidate of candidates) {
-    const hint = candidate.encryptedPayload
-      ? await correlate(
-          db(),
-          candidate.connectionId,
-          unpack<CallbackEvent>(candidate.encryptedPayload),
-        )
+  // per-receipt boundary
+  const processReceipt = async (candidate: (typeof candidates)[number]) => {
+    const adapter = sendingAdapterFor(candidate.provider);
+    const stored = candidate.encryptedPayload
+      ? unpack<Payload>(candidate.encryptedPayload)
       : undefined;
+    const hint =
+      stored && adapter.inbound.classify(stored).scope === "message"
+        ? await correlate(db(), candidate.connectionId, adapter, stored)
+        : undefined;
     await db().transaction(async (tx) => {
       if (hint) await barrier(tx, hint.workspaceId);
       await publisherBarrier(tx, candidate.publisherId);
@@ -1613,8 +2104,37 @@ export async function drainNewsletterWebhookReceipts(): Promise<void> {
         )
         .for("update", { skipLocked: true });
       if (!receipt?.encryptedPayload) return;
-      const event = unpack<CallbackEvent>(receipt.encryptedPayload);
-      const correlation = await correlate(tx, receipt.connectionId, event);
+      const event = unpack<Payload>(receipt.encryptedPayload);
+      const classified = adapter.inbound.classify(event);
+      // domain lifecycle
+      if (classified.scope === "domain") {
+        if (classified.domain)
+          await applyDomainLifecycle(tx, {
+            accountId: candidate.accountId,
+            domain: classified.domain.name,
+            change: classified.domain.change,
+            occurredAt: classified.occurredAt,
+          });
+        await tx
+          .update(newsletterWebhookReceipt)
+          .set({ processedAt: new Date(), attempts: receipt.attempts + 1 })
+          .where(eq(newsletterWebhookReceipt.id, receipt.id));
+        return;
+      }
+      // unattributable recipient
+      if (!classified.mailbox) {
+        await tx
+          .update(newsletterWebhookReceipt)
+          .set({ processedAt: new Date(), attempts: receipt.attempts + 1 })
+          .where(eq(newsletterWebhookReceipt.id, receipt.id));
+        return;
+      }
+      const correlation = await correlate(
+        tx,
+        receipt.connectionId,
+        adapter,
+        event,
+      );
       if (correlation && correlation.workspaceId !== hint?.workspaceId) {
         // Correlation appeared since the hint query. Reacquire locks in
         // workspace -> publisher order on the next drain.
@@ -1625,7 +2145,7 @@ export async function drainNewsletterWebhookReceipts(): Promise<void> {
         return;
       }
       if (!correlation) {
-        const identity = callbackSendIdentity(event);
+        const identity = adapter.inbound.correlation(event);
         const [erased] = !identity ? [] : await tx
           .select({ id: newsletterSend.id })
           .from(newsletterSend)
@@ -1675,199 +2195,741 @@ export async function drainNewsletterWebhookReceipts(): Promise<void> {
         .update(newsletterWebhookReceipt)
         .set({ sendId: row.id })
         .where(eq(newsletterWebhookReceipt.id, receipt.id));
-      try {
-        if (
-          row.providerMessageId &&
-          event.sg_message_id &&
-          providerIdentity(row.providerMessageId) !==
-            providerIdentity(event.sg_message_id)
-        ) {
-          await tx
-            .update(newsletterWebhookReceipt)
-            .set({ processedAt: new Date() })
-            .where(eq(newsletterWebhookReceipt.id, receipt.id));
-          return;
-        }
-        if (
-          event.event === "processed" &&
-          typeof event["smtp-id"] === "string"
-        ) {
-          await tx
-            .update(newsletterSend)
-            .set({ providerSmtpId: event["smtp-id"].replace(/[<>]/g, "") })
-            .where(eq(newsletterSend.id, row.id));
-        }
-        const actualIp = observedSendingIp(event);
-        if (actualIp) {
-          await tx
-            .update(newsletterSend)
-            .set({ actualIp })
-            .where(eq(newsletterSend.id, row.id));
-        }
-        const envelope = unpack<Envelope>(row.encryptedPayload);
-        const reason = newsletterSuppressionReason(event);
-        if (reason)
-          await tx
-            .insert(publisherSuppression)
-            .values({
-              publisherId: row.publisherId,
-              mailboxHash: newsletterMailboxHash(event.email),
-              encryptedMailbox: encrypt(event.email),
-              reason,
-              sourceNewsletterId: row.workspaceId,
-              sourceEventId: receipt.eventId,
-            })
-            .onConflictDoUpdate({
-              target: [
-                publisherSuppression.publisherId,
-                publisherSuppression.mailboxHash,
-                publisherSuppression.reason,
-              ],
-              set: { active: true, updatedAt: new Date() },
-            });
-        const messageId = uuidv5(
-          `newsletter-webhook:${receipt.connectionId}:${receipt.eventId}`,
-          row.workspaceId,
-        );
-        const isPrimary =
-          row.mailboxHash === newsletterMailboxHash(event.email);
-        if (isPrimary) {
-          const timestamp = new Date(event.timestamp * 1000).toISOString();
-          if (
-            ["unsubscribe", "group_unsubscribe", "group_resubscribe"].includes(
-              event.event,
-            ) &&
-            envelope.subscriptionGroupId
-          ) {
+      if (adapter.inbound.mismatch(row, event)) {
+        await tx
+          .update(newsletterWebhookReceipt)
+          .set({ processedAt: new Date() })
+          .where(eq(newsletterWebhookReceipt.id, receipt.id));
+        return;
+      }
+      const learned = adapter.inbound.observed(event);
+      if (Object.keys(learned).length)
+        await tx
+          .update(newsletterSend)
+          .set(learned)
+          .where(eq(newsletterSend.id, row.id));
+      const { actualIp } = learned;
+      const envelope = unpack<Envelope>(row.encryptedPayload);
+      if (classified.suppression)
+        await tx
+          .insert(publisherSuppression)
+          .values({
+            publisherId: row.publisherId,
+            mailboxHash: newsletterMailboxHash(classified.mailbox),
+            encryptedMailbox: encrypt(classified.mailbox),
+            reason: classified.suppression,
+            sourceNewsletterId: row.workspaceId,
+            sourceEventId: receipt.eventId,
+          })
+          .onConflictDoUpdate({
+            target: [
+              publisherSuppression.publisherId,
+              publisherSuppression.mailboxHash,
+              publisherSuppression.reason,
+            ],
+            set: { active: true, updatedAt: new Date() },
+          });
+      const messageId = uuidv5(
+        `newsletter-webhook:${receipt.connectionId}:${receipt.eventId}`,
+        row.workspaceId,
+      );
+      const isPrimary =
+        row.mailboxHash === newsletterMailboxHash(classified.mailbox);
+      if (isPrimary) {
+        const timestamp = classified.occurredAt.toISOString();
+        if (classified.consent && envelope.subscriptionGroupId) {
+          const change = buildSubscriptionChangeEventInner({
+            messageId,
+            userId: row.userId,
+            timestamp,
+            subscriptionGroupId: envelope.subscriptionGroupId,
+            action:
+              classified.consent === "group_resubscribe"
+                ? SubscriptionChange.Subscribe
+                : SubscriptionChange.Unsubscribe,
+          });
+          await submitBatch(
+            {
+              workspaceId: row.workspaceId,
+              data: {
+                batch: [
+                  {
+                    ...change,
+                    properties: {
+                      ...change.properties,
+                      newsletterSendId: row.id,
+                      sendingAccountId: row.accountId,
+                      sendingIpId: row.ipId,
+                      sendingPoolId: row.poolId,
+                    },
+                  },
+                ],
+              },
+            },
+            { writeModeOverride: "ch-sync", workspaceLockHeld: true },
+          );
+        } else {
+          // identity from the stored send only
+          const normalized = adapter.inbound.normalize({
+            payload: event,
+            send: row,
+            tags: envelope.tags,
+            eventId: receipt.eventId,
+            actualIp,
+          });
+          if (normalized)
             await submitBatch(
               {
                 workspaceId: row.workspaceId,
                 data: {
+                  context: {
+                    source: SourceType.Webhook,
+                    provider: adapter.eventProvider,
+                  },
                   batch: [
-                    buildSubscriptionChangeEventInner({
+                    {
+                      ...normalized,
                       messageId,
-                      userId: row.userId,
                       timestamp,
-                      subscriptionGroupId: envelope.subscriptionGroupId,
-                      action:
-                        event.event === "group_resubscribe"
-                          ? SubscriptionChange.Subscribe
-                          : SubscriptionChange.Unsubscribe,
-                    }),
+                      properties: {
+                        ...normalized.properties,
+                        newsletterSendId: row.id,
+                        sendingIpId: row.ipId,
+                        sendingPoolId: row.poolId,
+                        actualIp: actualIp ?? row.actualIp,
+                        accountId: row.accountId,
+                        sendingAccountId: row.accountId,
+                        senderDomain: row.senderDomain,
+                        candidateIpIds: row.candidateIpIds,
+                        connectionId: row.connectionId,
+                      },
+                    },
                   ],
                 },
               },
               { writeModeOverride: "ch-sync", workspaceLockHeld: true },
             );
-          } else {
-            // Build identity ONLY from the stored send. All callback metadata,
-            // including workspaceId/userId/messageId, is discarded.
-            const normalized = sendgridEventToDF({
-              sendgridEvent: {
-                ...event,
-                ...envelope.tags,
-                event: event.event,
-                timestamp: event.timestamp,
-                email: event.email,
-                workspaceId: row.workspaceId,
-                userId: row.userId,
-                messageId: row.logicalMessageId,
-                "smtp-id": `<${row.id}>`,
-                sg_message_id:
-                  event.sg_message_id ?? row.providerMessageId ?? row.id,
-                sg_event_id: receipt.eventId,
-              } as SendgridEvent,
-            });
-            if (normalized.isOk() && normalized.value.type === EventType.Track)
-              await submitBatch(
-                {
-                  workspaceId: row.workspaceId,
-                  data: {
-                    context: {
-                      source: SourceType.Webhook,
-                      provider: EmailProviderType.SendGrid,
-                    },
-                    batch: [
-                      {
-                        ...normalized.value,
-                        messageId,
-                        timestamp,
-                        properties: {
-                          ...normalized.value.properties,
-                          newsletterSendId: row.id,
-                          sendingIpId: row.ipId,
-                          sendingPoolId: row.poolId,
-                          actualIp: actualIp ?? row.actualIp,
-                          accountId: row.accountId,
-                          sendingAccountId: row.accountId,
-                          senderDomain: row.senderDomain,
-                          candidateIpIds: row.candidateIpIds,
-                          connectionId: row.connectionId,
-                        },
-                      },
-                    ],
-                  },
-                },
-                { writeModeOverride: "ch-sync", workspaceLockHeld: true },
-              );
-          }
         }
-        if (
-          ["unsubscribe", "group_unsubscribe", "group_resubscribe"].includes(
-            event.event,
-          )
-        ) {
-          // Native projection finishes before taking this lock: its ingestion
-          // hook uses a separate transaction in the same lock domain.
-          await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtextextended(${`newsletter-optout:${row.workspaceId}`}, 0))`,
-          );
-          const consent = {
-            newsletterId: row.workspaceId,
-            sourceEventId: messageId,
-            occurredAt: new Date(event.timestamp * 1000),
-            active: event.event !== "group_resubscribe",
-          };
+      }
+      if (classified.consent) {
+        // Native projection finishes before taking this lock: its ingestion
+        // hook uses a separate transaction in the same lock domain.
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`newsletter-optout:${row.workspaceId}`}, 0))`,
+        );
+        const consent = {
+          newsletterId: row.workspaceId,
+          sourceEventId: messageId,
+          occurredAt: classified.occurredAt,
+          active: classified.consent !== "group_resubscribe",
+        };
+        await upsertNewsletterConsent(tx, {
+          ...consent,
+          kind: "mailbox",
+          identityHash: newsletterMailboxHash(classified.mailbox),
+        });
+        if (isPrimary)
           await upsertNewsletterConsent(tx, {
             ...consent,
-            kind: "mailbox",
-            identityHash: newsletterMailboxHash(event.email),
+            kind: "contact",
+            identityHash: newsletterContactHash(row.workspaceId, row.userId),
           });
-          if (isPrimary)
-            await upsertNewsletterConsent(tx, {
-              ...consent,
-              kind: "contact",
-              identityHash: newsletterContactHash(row.workspaceId, row.userId),
-            });
-        }
-        if (
-          ["processed", "delivered", "open", "click"].includes(event.event) &&
-          ["unknown", "submitting"].includes(row.state)
-        )
-          await tx
-            .update(newsletterSend)
-            .set({ state: "accepted", updatedAt: new Date() })
-            .where(eq(newsletterSend.id, row.id));
-        await tx
-          .update(newsletterWebhookReceipt)
-          .set({ processedAt: new Date(), attempts: receipt.attempts + 1 })
-          .where(eq(newsletterWebhookReceipt.id, receipt.id));
-      } catch {
-        await tx
-          .update(newsletterWebhookReceipt)
-          .set({
-            attempts: receipt.attempts + 1,
-            nextAttemptAt: new Date(
-              Date.now() +
-                Math.min(
-                  3_600_000,
-                  30_000 * 2 ** Math.min(receipt.attempts, 7),
-                ),
-            ),
-          })
-          .where(eq(newsletterWebhookReceipt.id, receipt.id));
       }
+      if (
+        classified.acceptsSend &&
+        ["unknown", "submitting"].includes(row.state)
+      )
+        await tx
+          .update(newsletterSend)
+          .set({ state: "accepted", updatedAt: new Date() })
+          .where(eq(newsletterSend.id, row.id));
+      await tx
+        .update(newsletterWebhookReceipt)
+        .set({ processedAt: new Date(), attempts: receipt.attempts + 1 })
+        .where(eq(newsletterWebhookReceipt.id, receipt.id));
     });
+  };
+  for (const candidate of candidates) {
+    try {
+      await processReceipt(candidate);
+    } catch (error) {
+      await recordReceiptFailure(candidate.id, error);
+    }
+  }
+}
+
+// held mailboxes
+function maskMailbox(email: string): string {
+  const at = email.lastIndexOf("@");
+  return at < 1 ? "***" : `${email.slice(0, 1)}***${email.slice(at)}`;
+}
+
+// held view of a stored callback
+function heldView(
+  provider: SendingProviderKind,
+  stored: NonNullable<Send["encryptedPayload"]>,
+): InboundClassification | undefined {
+  try {
+    return sendingAdapterFor(provider).inbound.classify(unpack<Payload>(stored));
+  } catch {
+    return undefined;
+  }
+}
+
+// automatic release allowlist
+const AUTO_RELEASE_REASONS: string[] = ["invalid_mailbox"];
+
+function heldStatus(receipt: {
+  failedAt: Date | null;
+  sendId: string | null;
+  attempts: number;
+}) {
+  if (receipt.failedAt) return "failed" as const;
+  if (!receipt.sendId) return "unmatched" as const;
+  return receipt.attempts > 0 ? ("retrying" as const) : ("pending" as const);
+}
+
+export async function listHeldMailboxes(
+  publisherId: string,
+  options: { limit?: number; offset?: number } = {},
+) {
+  const held = await db()
+    .select({
+      receiptId: newsletterWebhookReceipt.id,
+      encryptedPayload: newsletterWebhookReceipt.encryptedPayload,
+      heldSince: newsletterWebhookReceipt.receivedAt,
+      attempts: newsletterWebhookReceipt.attempts,
+      failedAt: newsletterWebhookReceipt.failedAt,
+      lastErrorCode: newsletterWebhookReceipt.lastErrorCode,
+      sendId: newsletterWebhookReceipt.sendId,
+      newsletterId: newsletterSend.workspaceId,
+      newsletterName: workspace.name,
+      provider: publisherSendgridAccount.provider,
+    })
+    .from(newsletterWebhookReceipt)
+    .innerJoin(
+      sendingConnection,
+      eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+    )
+    .innerJoin(
+      publisherSendgridAccount,
+      eq(publisherSendgridAccount.id, sendingConnection.accountId),
+    )
+    .leftJoin(
+      newsletterSend,
+      eq(newsletterSend.id, newsletterWebhookReceipt.sendId),
+    )
+    .leftJoin(workspace, eq(workspace.id, newsletterSend.workspaceId))
+    .where(
+      and(eq(sendingConnection.publisherId, publisherId), holdingReceipt()),
+    )
+    .orderBy(newsletterWebhookReceipt.receivedAt, newsletterWebhookReceipt.id)
+    .limit(Math.max(1, Math.min(options.limit ?? 25, 100)))
+    .offset(Math.max(0, options.offset ?? 0));
+  return held.map((item) => {
+    const view = item.encryptedPayload
+      ? heldView(item.provider, item.encryptedPayload)
+      : undefined;
+    return {
+      receiptId: item.receiptId,
+      mailbox: view?.mailbox ? maskMailbox(view.mailbox) : "***",
+      newsletterId: item.newsletterId,
+      newsletterName: item.newsletterName,
+      reason: view?.negative ?? "unknown",
+      heldSince: item.heldSince.toISOString(),
+      status: heldStatus(item),
+      attempts: item.attempts,
+      failedAt: item.failedAt?.toISOString() ?? null,
+      lastErrorCode: item.lastErrorCode,
+    };
+  });
+}
+
+const resolutions = {
+  release: { manual: "released", automatic: "auto_released" },
+  suppress: { manual: "suppressed", automatic: "auto_suppressed" },
+} as const;
+
+async function resolveHeldMailbox(input: {
+  publisherId: string;
+  receiptId: string;
+  action: "release" | "suppress";
+  actor: string;
+}) {
+  const automatic = input.actor === HELD_MAILBOX_AUTOMATIC_ACTOR;
+  const resolution =
+    resolutions[input.action][automatic ? "automatic" : "manual"];
+  return db().transaction(async (tx) => {
+    await publisherBarrier(tx, input.publisherId);
+    const [found] = await tx
+      .select({
+        receipt: newsletterWebhookReceipt,
+        newsletterId: newsletterSend.workspaceId,
+        provider: publisherSendgridAccount.provider,
+      })
+      .from(newsletterWebhookReceipt)
+      .innerJoin(
+        sendingConnection,
+        eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+      )
+      .innerJoin(
+        publisherSendgridAccount,
+        eq(publisherSendgridAccount.id, sendingConnection.accountId),
+      )
+      .leftJoin(
+        newsletterSend,
+        eq(newsletterSend.id, newsletterWebhookReceipt.sendId),
+      )
+      .where(
+        and(
+          eq(sendingConnection.publisherId, input.publisherId),
+          eq(newsletterWebhookReceipt.id, input.receiptId),
+          holdingReceipt(),
+        ),
+      )
+      .for("update", { of: newsletterWebhookReceipt });
+    if (!found)
+      throw new NewsletterDeliveryError("Held mailbox not found", 404);
+    const { receipt } = found;
+    if (input.action === "suppress") {
+      const mailbox = receipt.encryptedPayload
+        ? heldView(found.provider, receipt.encryptedPayload)?.mailbox
+        : undefined;
+      if (!mailbox)
+        throw new NewsletterDeliveryError("Held mailbox unavailable", 409);
+      await tx
+        .insert(publisherSuppression)
+        .values({
+          publisherId: input.publisherId,
+          mailboxHash: newsletterMailboxHash(mailbox),
+          encryptedMailbox: encrypt(mailbox),
+          reason: "manual",
+          sourceNewsletterId: found.newsletterId ?? undefined,
+          sourceEventId: receipt.eventId,
+        })
+        .onConflictDoUpdate({
+          target: [
+            publisherSuppression.publisherId,
+            publisherSuppression.mailboxHash,
+            publisherSuppression.reason,
+          ],
+          set: { active: true, updatedAt: new Date() },
+        });
+    }
+    const now = new Date();
+    await tx
+      .update(newsletterWebhookReceipt)
+      .set({
+        resolvedAt: now,
+        resolution,
+        resolvedBy: input.actor,
+        ...(receipt.failedAt
+          ? { processedAt: now, encryptedPayload: null }
+          : {}),
+      })
+      .where(eq(newsletterWebhookReceipt.id, receipt.id));
+    await recordPublisherAudit(tx, {
+      publisherId: input.publisherId,
+      newsletterId: found.newsletterId,
+      actor: input.actor,
+      action: `held_mailbox.${automatic ? "auto_" : ""}${input.action}`,
+      targetType: "held_mailbox_receipt",
+      targetId: receipt.id,
+      previous: { status: heldStatus(receipt) },
+      next: { resolution },
+    });
+    logger().info(
+      {
+        publisherId: input.publisherId,
+        receiptId: receipt.id,
+        newsletterId: found.newsletterId,
+        resolution,
+        actor: input.actor,
+      },
+      "Held mailbox resolved",
+    );
+    return {
+      receiptId: receipt.id,
+      resolution,
+      resolvedAt: now.toISOString(),
+    };
+  });
+}
+
+export function releaseHeldMailbox(input: {
+  publisherId: string;
+  receiptId: string;
+  actor: string;
+}) {
+  return resolveHeldMailbox({ ...input, action: "release" });
+}
+
+export function suppressHeldMailbox(input: {
+  publisherId: string;
+  receiptId: string;
+  actor: string;
+}) {
+  return resolveHeldMailbox({ ...input, action: "suppress" });
+}
+
+const HELD_MAILBOX_MODES = ["off", "suppress", "release"] as const;
+type HeldMailboxMode = (typeof HELD_MAILBOX_MODES)[number];
+
+export async function getHeldMailboxSettings(publisherId: string) {
+  const [parent] = await db()
+    .select()
+    .from(publisher)
+    .where(eq(publisher.workspaceId, publisherId))
+    .limit(1);
+  if (!parent) throw new NewsletterDeliveryError("Publisher not found", 404);
+  const children = await db()
+    .select({
+      newsletterId: newsletter.workspaceId,
+      name: workspace.name,
+      mode: newsletter.heldMailboxMode,
+      afterHours: newsletter.heldMailboxAfterHours,
+    })
+    .from(newsletter)
+    .innerJoin(workspace, eq(workspace.id, newsletter.workspaceId))
+    .where(eq(newsletter.publisherId, publisherId))
+    .orderBy(workspace.name, newsletter.workspaceId);
+  return {
+    mode: parent.heldMailboxMode,
+    afterHours: parent.heldMailboxAfterHours,
+    newsletters: children,
+  };
+}
+
+export async function updateHeldMailboxSettings(input: {
+  publisherId: string;
+  newsletterId?: string;
+  mode: HeldMailboxMode | null;
+  afterHours: number | null;
+  actor: string;
+}) {
+  if (input.mode !== null && !HELD_MAILBOX_MODES.includes(input.mode))
+    throw new NewsletterDeliveryError("Invalid held mailbox mode", 400);
+  if (
+    input.afterHours !== null &&
+    (!Number.isInteger(input.afterHours) ||
+      input.afterHours < 1 ||
+      input.afterHours > 720)
+  )
+    throw new NewsletterDeliveryError("Invalid held mailbox hours", 400);
+  if (!input.newsletterId && (input.mode === null || input.afterHours === null))
+    throw new NewsletterDeliveryError(
+      "Workspace settings require a mode and hours",
+      400,
+    );
+  return db().transaction(async (tx) => {
+    const target = input.newsletterId
+      ? await tx
+          .select({
+            mode: newsletter.heldMailboxMode,
+            afterHours: newsletter.heldMailboxAfterHours,
+          })
+          .from(newsletter)
+          .where(
+            and(
+              eq(newsletter.workspaceId, input.newsletterId),
+              eq(newsletter.publisherId, input.publisherId),
+            ),
+          )
+          .for("update")
+      : await tx
+          .select({
+            mode: publisher.heldMailboxMode,
+            afterHours: publisher.heldMailboxAfterHours,
+          })
+          .from(publisher)
+          .where(eq(publisher.workspaceId, input.publisherId))
+          .for("update");
+    const [previous] = target;
+    if (!previous)
+      throw new NewsletterDeliveryError(
+        input.newsletterId ? "Newsletter not found" : "Publisher not found",
+        404,
+      );
+    if (input.newsletterId)
+      await tx
+        .update(newsletter)
+        .set({
+          heldMailboxMode: input.mode,
+          heldMailboxAfterHours: input.afterHours,
+        })
+        .where(eq(newsletter.workspaceId, input.newsletterId));
+    else
+      await tx
+        .update(publisher)
+        .set({
+          heldMailboxMode: input.mode ?? undefined,
+          heldMailboxAfterHours: input.afterHours ?? undefined,
+        })
+        .where(eq(publisher.workspaceId, input.publisherId));
+    await recordPublisherAudit(tx, {
+      publisherId: input.publisherId,
+      newsletterId: input.newsletterId ?? null,
+      actor: input.actor,
+      action: "held_mailbox.settings",
+      targetType: input.newsletterId
+        ? "newsletter_held_mailbox_settings"
+        : "publisher_held_mailbox_settings",
+      targetId: input.newsletterId ?? input.publisherId,
+      previous,
+      next: { mode: input.mode, afterHours: input.afterHours },
+    });
+    logger().info(
+      {
+        publisherId: input.publisherId,
+        newsletterId: input.newsletterId ?? null,
+        actor: input.actor,
+        previous,
+        next: { mode: input.mode, afterHours: input.afterHours },
+      },
+      "Held mailbox settings changed",
+    );
+    return {
+      newsletterId: input.newsletterId ?? null,
+      mode: input.mode,
+      afterHours: input.afterHours,
+    };
+  });
+}
+
+export async function getClickTrackingSettings(publisherId: string) {
+  const [parent] = await db()
+    .select()
+    .from(publisher)
+    .where(eq(publisher.workspaceId, publisherId))
+    .limit(1);
+  if (!parent) throw new NewsletterDeliveryError("Publisher not found", 404);
+  const children = await db()
+    .select({
+      newsletterId: newsletter.workspaceId,
+      name: workspace.name,
+      mode: newsletter.clickTracking,
+    })
+    .from(newsletter)
+    .innerJoin(workspace, eq(workspace.id, newsletter.workspaceId))
+    .where(eq(newsletter.publisherId, publisherId))
+    .orderBy(workspace.name, newsletter.workspaceId);
+  return { mode: parent.clickTracking, newsletters: children };
+}
+
+export async function updateClickTrackingSettings(input: {
+  publisherId: string;
+  newsletterId?: string;
+  mode: ClickTrackingMode | null;
+  actor: string;
+}) {
+  if (input.mode !== null && !CLICK_TRACKING_MODES.includes(input.mode))
+    throw new NewsletterDeliveryError("Invalid click tracking mode", 400);
+  if (!input.newsletterId && input.mode === null)
+    throw new NewsletterDeliveryError(
+      "Workspace settings require a click tracking mode",
+      400,
+    );
+  return db().transaction(async (tx) => {
+    const target = input.newsletterId
+      ? await tx
+          .select({ mode: newsletter.clickTracking })
+          .from(newsletter)
+          .where(
+            and(
+              eq(newsletter.workspaceId, input.newsletterId),
+              eq(newsletter.publisherId, input.publisherId),
+            ),
+          )
+          .for("update")
+      : await tx
+          .select({ mode: publisher.clickTracking })
+          .from(publisher)
+          .where(eq(publisher.workspaceId, input.publisherId))
+          .for("update");
+    const [previous] = target;
+    if (!previous)
+      throw new NewsletterDeliveryError(
+        input.newsletterId ? "Newsletter not found" : "Publisher not found",
+        404,
+      );
+    if (input.newsletterId)
+      await tx
+        .update(newsletter)
+        .set({ clickTracking: input.mode })
+        .where(eq(newsletter.workspaceId, input.newsletterId));
+    else
+      await tx
+        .update(publisher)
+        .set({ clickTracking: input.mode })
+        .where(eq(publisher.workspaceId, input.publisherId));
+    await recordPublisherAudit(tx, {
+      publisherId: input.publisherId,
+      newsletterId: input.newsletterId ?? null,
+      actor: input.actor,
+      action: "click_tracking.settings",
+      targetType: input.newsletterId
+        ? "newsletter_click_tracking_settings"
+        : "publisher_click_tracking_settings",
+      targetId: input.newsletterId ?? input.publisherId,
+      previous,
+      next: { mode: input.mode },
+    });
+    logger().info(
+      {
+        publisherId: input.publisherId,
+        newsletterId: input.newsletterId ?? null,
+        actor: input.actor,
+        previous,
+        next: { mode: input.mode },
+      },
+      "Click tracking settings changed",
+    );
+    return { newsletterId: input.newsletterId ?? null, mode: input.mode };
+  });
+}
+
+export async function applyHeldMailboxAutomation(): Promise<number> {
+  const effectiveMode = sql<HeldMailboxMode>`coalesce(${newsletter.heldMailboxMode}, ${publisher.heldMailboxMode})`;
+  const pageSize = 100;
+  let resolved = 0;
+  // kept holds
+  let kept = 0;
+  while (resolved < pageSize) {
+    // eslint-disable-next-line no-await-in-loop
+    const due = await db()
+      .select({
+        receiptId: newsletterWebhookReceipt.id,
+        publisherId: sendingConnection.publisherId,
+        mode: effectiveMode,
+        encryptedPayload: newsletterWebhookReceipt.encryptedPayload,
+        provider: publisherSendgridAccount.provider,
+      })
+      .from(newsletterWebhookReceipt)
+      .innerJoin(
+        sendingConnection,
+        eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+      )
+      .innerJoin(
+        publisherSendgridAccount,
+        eq(publisherSendgridAccount.id, sendingConnection.accountId),
+      )
+      .innerJoin(
+        publisher,
+        eq(publisher.workspaceId, sendingConnection.publisherId),
+      )
+      .leftJoin(
+        newsletterSend,
+        eq(newsletterSend.id, newsletterWebhookReceipt.sendId),
+      )
+      .leftJoin(
+        newsletter,
+        and(
+          eq(newsletter.workspaceId, newsletterSend.workspaceId),
+          eq(newsletter.publisherId, sendingConnection.publisherId),
+        ),
+      )
+      .where(
+        and(
+          holdingReceipt(),
+          sql`${effectiveMode} <> 'off'`,
+          sql`${newsletterWebhookReceipt.receivedAt} <= now() - coalesce(${newsletter.heldMailboxAfterHours}, ${publisher.heldMailboxAfterHours}) * interval '1 hour'`,
+        ),
+      )
+      .orderBy(newsletterWebhookReceipt.receivedAt, newsletterWebhookReceipt.id)
+      .limit(pageSize)
+      .offset(kept);
+    for (const item of due) {
+      if (
+        item.mode === "release" &&
+        !AUTO_RELEASE_REASONS.includes(
+          (item.encryptedPayload
+            ? heldView(item.provider, item.encryptedPayload)?.negative
+            : undefined) ?? "unknown",
+        )
+      ) {
+        kept += 1;
+        continue;
+      }
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await resolveHeldMailbox({
+          publisherId: item.publisherId,
+          receiptId: item.receiptId,
+          action: item.mode === "suppress" ? "suppress" : "release",
+          actor: HELD_MAILBOX_AUTOMATIC_ACTOR,
+        });
+        resolved += 1;
+      } catch (error) {
+        kept += 1;
+        logger().error(
+          {
+            receiptId: item.receiptId,
+            errorName: error instanceof Error ? error.name : typeof error,
+          },
+          "Held mailbox automatic resolution failed",
+        );
+      }
+    }
+    if (due.length < pageSize) break;
+  }
+  return resolved;
+}
+
+// callback payload retention
+export async function sweepProviderReceiptPayloads(): Promise<number> {
+  const configured = config().telnyxWebhookRetentionDays;
+  const days = Number.isFinite(configured) && configured >= 1 ? configured : 30;
+  const stale = await db()
+    .select({ id: newsletterWebhookReceipt.id })
+    .from(newsletterWebhookReceipt)
+    .innerJoin(
+      sendingConnection,
+      eq(sendingConnection.id, newsletterWebhookReceipt.connectionId),
+    )
+    .innerJoin(
+      publisherSendgridAccount,
+      eq(publisherSendgridAccount.id, sendingConnection.accountId),
+    )
+    .where(
+      and(
+        eq(publisherSendgridAccount.provider, "Telnyx"),
+        isNotNull(newsletterWebhookReceipt.encryptedPayload),
+        isNotNull(newsletterWebhookReceipt.processedAt),
+        sql`${newsletterWebhookReceipt.receivedAt} < now() - ${sql.raw(String(days))} * interval '1 day'`,
+      ),
+    )
+    .orderBy(newsletterWebhookReceipt.receivedAt)
+    .limit(1000);
+  if (!stale.length) return 0;
+  await db()
+    .update(newsletterWebhookReceipt)
+    .set({ encryptedPayload: null })
+    .where(
+      inArray(
+        newsletterWebhookReceipt.id,
+        stale.map((row) => row.id),
+      ),
+    );
+  return stale.length;
+}
+
+export async function drainNewsletterWebhookReceipts(): Promise<void> {
+  await processNewsletterWebhookReceipts();
+  try {
+    await sweepProviderReceiptPayloads();
+  } catch (error) {
+    logger().error(
+      { errorName: error instanceof Error ? error.name : typeof error },
+      "Provider receipt retention sweep failed",
+    );
+  }
+  try {
+    await applyHeldMailboxAutomation();
+  } catch (error) {
+    logger().error(
+      { errorName: error instanceof Error ? error.name : typeof error },
+      "Held mailbox automation failed",
+    );
   }
 }
 
@@ -1941,8 +3003,31 @@ export async function deleteNewsletterDeliveryData(input: {
           ),
         ),
       ];
-      const connectionIds = [...new Set(rows.map((row) => row.connectionId))];
-      for (let offset = 0; offset < mailboxHashes.length; offset += 500) {
+      const connectionIds = [
+        ...new Set(rows.flatMap((row) => (row.connectionId ? [row.connectionId] : []))),
+      ];
+      const providers = new Map(
+        connectionIds.length
+          ? (
+              await tx
+                .select({
+                  id: sendingConnection.id,
+                  provider: publisherSendgridAccount.provider,
+                })
+                .from(sendingConnection)
+                .innerJoin(
+                  publisherSendgridAccount,
+                  eq(publisherSendgridAccount.id, sendingConnection.accountId),
+                )
+                .where(inArray(sendingConnection.id, connectionIds))
+            ).map((entry) => [entry.id, entry.provider] as const)
+          : [],
+      );
+      for (
+        let offset = 0;
+        connectionIds.length > 0 && offset < mailboxHashes.length;
+        offset += 500
+      ) {
         const pending = await tx
           .select()
           .from(newsletterWebhookReceipt)
@@ -1959,8 +3044,10 @@ export async function deleteNewsletterDeliveryData(input: {
           );
         for (const receipt of pending) {
           if (!receipt.encryptedPayload) continue;
-          const identity = callbackSendIdentity(
-            unpack<CallbackEvent>(receipt.encryptedPayload),
+          const provider = providers.get(receipt.connectionId);
+          if (!provider) continue;
+          const identity = sendingAdapterFor(provider).inbound.correlation(
+            unpack<Payload>(receipt.encryptedPayload),
           );
           if (!identity) continue;
           const [owned] = await tx

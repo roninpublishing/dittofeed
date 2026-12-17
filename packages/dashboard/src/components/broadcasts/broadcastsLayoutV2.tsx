@@ -25,6 +25,7 @@ import Stepper from "@mui/material/Stepper";
 import {
   BroadcastStepKey,
   BroadcastStepKeys,
+  ChannelType,
   CompletionStatus,
 } from "isomorphic-lib/src/types";
 import React, { useCallback, useMemo, useState } from "react";
@@ -143,7 +144,10 @@ function StatusButton({ broadcastId }: { broadcastId: string }) {
     }
     // Check required conditions from configuration
     return Boolean(
-      broadcast.messageTemplateId && broadcast.subscriptionGroupId,
+      broadcast.messageTemplateId &&
+        (broadcast.subscriptionGroupId ||
+          (broadcast.config.message.type === ChannelType.Email &&
+            broadcast.config.message.alwaysSend === true)),
     );
   }, [broadcast]);
 

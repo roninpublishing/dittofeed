@@ -32,11 +32,22 @@ import TrackingDomains, {
   NewsletterDomainSetup,
 } from "../publications/trackingDomains";
 import {
+  canAuthenticateDomain,
+  canCheckDomainAccount,
+  domainAuthenticationAccounts,
+  offersDomainAuthentication,
+} from "./capabilityState";
+import { DomainCapacity, useCapacityScopes } from "./capacityScopes";
+import {
   DeliveryMetricCards,
   deliveryMetricValue,
   domainDeliverySummary,
   useDeliveryHealth,
 } from "./deliveryMetrics";
+import DnsConnections from "./dnsConnections";
+import PublishDns from "./dnsPublish";
+import { targetForAccountDomain, targetForDomain } from "./dnsState";
+import DomainMatrix from "./domainMatrix";
 import {
   buildDomainTableRows,
   DomainSortKey,
@@ -145,11 +156,7 @@ function SendingDomainDetails({
         result,
       ]
     : authentications;
-  const providerAllowed =
-    account.provider === "SendGrid" &&
-    account.allowProviderWrites === true &&
-    account.hasManagementKey === true &&
-    typeof account.connectionId === "string";
+  const providerAllowed = canAuthenticateDomain(account);
   const check = async () => {
     setChecking(true);
     setError(null);
@@ -176,21 +183,23 @@ function SendingDomainDetails({
           </Link>
         </Typography>
         <Button
-          disabled={account.provider !== "SendGrid"}
+          disabled={!offersDomainAuthentication(account)}
           onClick={() => setRegistration(true)}
         >
           Edit registration
         </Button>
         <Button
-          disabled={
-            checking ||
-            account.provider !== "SendGrid" ||
-            account.hasManagementKey !== true
-          }
+          disabled={checking || !canCheckDomainAccount(account)}
           onClick={() => void check()}
         >
           {checking ? "Checking…" : "Check account"}
         </Button>
+        <PublishDns
+          apiBase={props.apiBase}
+          workspaceId={props.workspaceId}
+          target={targetForAccountDomain(text(account.id), domain.hostname)}
+          onComplete={props.onComplete}
+        />
         {!observations.length && (
           <Button
             disabled={!providerAllowed}
@@ -200,6 +209,13 @@ function SendingDomainDetails({
           </Button>
         )}
       </Stack>
+      <DomainCapacity
+        workspaceId={props.workspaceId}
+        apiBase={props.apiBase}
+        onComplete={props.onComplete}
+        account={account}
+        hostname={domain.hostname}
+      />
       {error && <Alert severity="error">{error}</Alert>}
       {domain.evidence.inspectedAt !== undefined && (
         <Typography variant="body2" color="text.secondary">
@@ -262,6 +278,7 @@ const domainColumns: {
   { key: "sends", label: "Attempts (30d)", numeric: true },
   { key: "delivered", label: "Delivered", numeric: true },
   { key: "deliverabilityRate", label: "Deliverability", numeric: true },
+  { key: "capacity", label: "Capacity" },
 ];
 
 export default function Domains({
@@ -274,9 +291,14 @@ export default function Domains({
   const [sort, setSort] = useState<DomainSortKey>("hostname");
   const [direction, setDirection] = useState<InventorySortDirection>("asc");
   const health = useDeliveryHealth(props.apiBase, props.workspaceId);
+  const capacity = useCapacityScopes(props.apiBase, props.workspaceId);
   let healthState: "loading" | "unavailable" | "ready" = "ready";
   if (health.isPending) healthState = "loading";
   if (health.isError) healthState = "unavailable";
+  const capacityText = (label: string) => {
+    if (capacity.isError) return "Unavailable";
+    return capacity.isPending ? "Loading" : label;
+  };
   const accounts = useMemo(
     () => rows(props.infrastructure.accounts),
     [props.infrastructure.accounts],
@@ -296,8 +318,9 @@ export default function Domains({
     [accounts, newsletterRows],
   );
   const tableRows = useMemo(
-    () => buildDomainTableRows(domains, owners, health.data),
-    [domains, owners, health.data],
+    () =>
+      buildDomainTableRows(domains, owners, health.data, capacity.data?.scopes),
+    [domains, owners, health.data, capacity.data?.scopes],
   );
   const visibleRows = useMemo(
     () => selectDomainTableRows(tableRows, filters, sort, direction),
@@ -352,7 +375,7 @@ export default function Domains({
         {!props.resourceId && (
           <Stack direction="row" spacing={1}>
             <Button
-              disabled={!accounts.some((item) => item.provider === "SendGrid")}
+              disabled={!domainAuthenticationAccounts(accounts).length}
               onClick={() => setAdding("sending")}
             >
               Sending domain
@@ -368,6 +391,12 @@ export default function Domains({
           </Stack>
         )}
       </Stack>
+      {!props.resourceId && (
+        <DnsConnections
+          apiBase={props.apiBase}
+          workspaceId={props.workspaceId}
+        />
+      )}
       <DeliveryMetricCards
         summary={
           selected
@@ -388,6 +417,14 @@ export default function Domains({
                 size="small"
                 variant="outlined"
                 label={selected.isCurrent ? "Current" : "Historical"}
+              />
+            )}
+            {selected.kind === "tracking" && (
+              <PublishDns
+                apiBase={props.apiBase}
+                workspaceId={props.workspaceId}
+                target={targetForDomain(selected)}
+                onComplete={props.onComplete}
               />
             )}
           </Stack>
@@ -522,7 +559,9 @@ export default function Domains({
                       </TableSortLabel>
                     </TableCell>
                   ))}
+                  <TableCell>DMARC</TableCell>
                   <TableCell>Reputation</TableCell>
+                  <TableCell>DNS</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -570,12 +609,26 @@ export default function Domains({
                         </TableCell>
                       ),
                     )}
+                    <TableCell>
+                      {item.capacity ? capacityText(item.capacity.label) : ""}
+                    </TableCell>
+                    <TableCell>{item.dmarc}</TableCell>
                     <TableCell aria-label="Reputation not available" />
+                    <TableCell>
+                      {item.domain && (
+                        <PublishDns
+                          apiBase={props.apiBase}
+                          workspaceId={props.workspaceId}
+                          target={targetForDomain(item.domain)}
+                          onComplete={props.onComplete}
+                        />
+                      )}
+                    </TableCell>
                   </TableRow>
                 ))}
                 {!visibleRows.length && (
                   <TableRow>
-                    <TableCell colSpan={9}>
+                    <TableCell colSpan={12}>
                       {tableRows.length ? "No matching domains" : "No domains"}
                     </TableCell>
                   </TableRow>
@@ -583,12 +636,21 @@ export default function Domains({
               </TableBody>
             </Table>
           </TableContainer>
+          <Typography variant="caption" color="text.secondary">
+            Change this in your domain&apos;s DNS settings, then re-verify in
+            each provider.
+          </Typography>
+          <DomainMatrix
+            apiBase={props.apiBase}
+            workspaceId={props.workspaceId}
+            onComplete={props.onComplete}
+          />
         </>
       )}
       {adding === "sending" && (
         <SendingRegistration
           {...props}
-          accounts={accounts.filter((item) => item.provider === "SendGrid")}
+          accounts={domainAuthenticationAccounts(accounts)}
           onClose={() => setAdding(null)}
         />
       )}

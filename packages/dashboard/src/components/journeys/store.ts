@@ -787,6 +787,9 @@ function journeyDefinitionFromStateBranch(
           type: JourneyNodeType.MessageNode,
           name: uiNode.name,
           subscriptionGroupId: uiNode.subscriptionGroupId,
+          ...(uiNode.channel === ChannelType.Email && uiNode.alwaysSend
+            ? { alwaysSend: true }
+            : {}),
           syncProperties: uiNode.syncProperties,
           skipOnFailure: uiNode.skipOnFailure,
           variant,
@@ -1627,6 +1630,7 @@ export function journeyBranchToState(
           templateId: node.variant.templateId,
           name: node.name ?? "",
           subscriptionGroupId: node.subscriptionGroupId,
+          ...(node.alwaysSend ? { alwaysSend: true } : {}),
           syncProperties: node.syncProperties,
           skipOnFailure: node.skipOnFailure,
         };

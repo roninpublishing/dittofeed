@@ -3,6 +3,7 @@ import { sortBy } from "remeda";
 import { getUnsafe } from "./maps";
 import { assertUnreachable } from "./typeAssertions";
 import {
+  ChannelType,
   JourneyBodyNode,
   JourneyConstraintViolation,
   JourneyConstraintViolationType,
@@ -49,6 +50,22 @@ export function getJourneyConstraintViolations({
   const constraintViolations: JourneyConstraintViolation[] = [];
 
   if (definition) {
+    // always send conflicts
+    const hasAlwaysSendConflict = definition.nodes.some(
+      (n) =>
+        n.type === JourneyNodeType.MessageNode &&
+        n.alwaysSend === true &&
+        (n.subscriptionGroupId !== undefined ||
+          n.variant.type !== ChannelType.Email),
+    );
+    if (hasAlwaysSendConflict) {
+      constraintViolations.push({
+        type: JourneyConstraintViolationType.AlwaysSendConflict,
+        message:
+          "An always send message must be an email without a subscription group",
+      });
+    }
+
     const segmentsById = new Map(segments.map((s) => [s.id, s]));
     const hasEventEntry =
       definition.entryNode.type === JourneyNodeType.EventEntryNode;

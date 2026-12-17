@@ -15,22 +15,28 @@ describe("newsletter durable secret encryption", () => {
     else process.env.SECRET_KEY = initialEnvironmentKey;
   });
 
-  it("rejects missing, inherited public development and mismatched keys", () => {
-    delete process.env.SECRET_KEY;
-    expect(() => encryptNewsletterSecret("fixture-private-key")).toThrow(
-      "explicit stable",
-    );
-    process.env.SECRET_KEY = DEFAULT_BACKEND_CONFIG.secretKey;
-    config().secretKey = DEFAULT_BACKEND_CONFIG.secretKey;
-    expect(() => encryptNewsletterSecret("fixture-private-key")).toThrow(
-      "explicit stable",
-    );
-    process.env.SECRET_KEY = randomBytes(32).toString("base64");
-    config().secretKey = randomBytes(32).toString("base64");
-    expect(() => encryptNewsletterSecret("fixture-private-key")).toThrow(
-      "explicit stable",
-    );
-  });
+  it.each([
+    DEFAULT_BACKEND_CONFIG.secretKey,
+    "GEGL1RHjFVOxIO80Dp8+ODlZPOjm2IDBJB/UunHlf3c=",
+  ])(
+    "rejects missing, inherited public and mismatched keys (%s)",
+    (published) => {
+      delete process.env.SECRET_KEY;
+      expect(() => encryptNewsletterSecret("fixture-private-key")).toThrow(
+        "explicit stable",
+      );
+      process.env.SECRET_KEY = published;
+      config().secretKey = published;
+      expect(() => encryptNewsletterSecret("fixture-private-key")).toThrow(
+        "explicit stable",
+      );
+      process.env.SECRET_KEY = randomBytes(32).toString("base64");
+      config().secretKey = randomBytes(32).toString("base64");
+      expect(() => encryptNewsletterSecret("fixture-private-key")).toThrow(
+        "explicit stable",
+      );
+    },
+  );
 
   it("stores randomized authenticated ciphertext and rejects modified data", () => {
     const key = randomBytes(32).toString("base64");

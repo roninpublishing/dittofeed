@@ -406,16 +406,29 @@ export async function broadcastWorkflowV2({
         startToCloseTimeout: "2 minutes",
       });
       let queue = await getNewsletterBroadcastQueueStatus({ workspaceId, broadcastId });
+      // pause wait
+      const pauseAware = wf.patched("broadcast-queue-pause-wait-v1");
+      const isRunning = async (refresh: boolean) => {
+        if (refresh) await refreshStatus();
+        if (pauseAware && status === "Paused") {
+          logger.info("waiting for broadcast to be resumed", {
+            status,
+            workspaceId,
+            broadcastId,
+          });
+          await wf.condition(() => status !== "Paused");
+        }
+        return status === "Running";
+      };
       while (queue.pending > 0) {
         await sleep("15 seconds");
-        if (await refreshStatus() !== "Running") return;
+        if (!(await isRunning(true))) return;
         queue = await getNewsletterBroadcastQueueStatus({ workspaceId, broadcastId });
       }
       if (queue.unknown > 0 || (queue.rejected > 0 && broadcast.config.errorHandling === "PauseOnError")) {
         await updateStatus("Paused");
-        return;
-      }
-      if (await refreshStatus() !== "Running") return;
+        if (!pauseAware || !(await isRunning(false))) return;
+      } else if (!(await isRunning(true))) return;
     }
 
     await updateStatus("Completed");

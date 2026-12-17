@@ -68,6 +68,9 @@ describe("Google browser authorization boundaries", () => {
       expect(
         requiredGoogleApiRole(method, "/api/deliveries/opens/evidence"),
       ).toBe(RoleEnum.WorkspaceManager);
+      expect(
+        requiredGoogleApiRole(method, "/api/deliveries/development-opens"),
+      ).toBe(RoleEnum.WorkspaceManager);
     },
   );
 
@@ -138,18 +141,123 @@ describe("Google browser authorization boundaries", () => {
     expect(requiredGoogleDashboardRole(path)).toBe(RoleEnum.Viewer);
   });
 
-  it("keeps account mutations privileged while allowing read-only inspection", () => {
-    expect(
-      requiredGoogleApiRole(
-        "POST",
-        "/api/publications/infrastructure/accounts/inspect",
-      ),
-    ).toBe(RoleEnum.Viewer);
+  it.each([
+    "/api/publications/infrastructure/accounts/inspect",
+    "/api/publications/infrastructure/connections/inspect",
+  ])("requires a manager for persisting inspection %s", (path) => {
+    expect(requiredGoogleApiRole("POST", path)).toBe(RoleEnum.WorkspaceManager);
+  });
+
+  it("keeps account mutations privileged", () => {
     expect(
       requiredGoogleApiRole("PUT", "/api/publications/infrastructure/accounts"),
     ).toBe(RoleEnum.WorkspaceManager);
     expect(
-      requiredGoogleApiRole("PUT", "/api/publications/infrastructure/defaults"),
+      requiredGoogleApiRole("PUT", "/api/publications/infrastructure/routing"),
+    ).toBe(RoleEnum.WorkspaceManager);
+    expect(
+      requiredGoogleApiRole(
+        "PUT",
+        "/api/publications/infrastructure/routing/fairness",
+      ),
+    ).toBe(RoleEnum.WorkspaceManager);
+    expect(
+      requiredGoogleApiRole("GET", "/api/publications/infrastructure/routing"),
+    ).toBe(RoleEnum.Viewer);
+    expect(
+      requiredGoogleApiRole(
+        "POST",
+        "/api/publications/infrastructure/routing/preview",
+      ),
+    ).toBe(RoleEnum.Viewer);
+    for (const path of [
+      "/api/publications/infrastructure/accounts/state",
+      "/api/publications/infrastructure/fleet/state",
+    ])
+      expect(requiredGoogleApiRole("PUT", path)).toBe(
+        RoleEnum.WorkspaceManager,
+      );
+    expect(
+      requiredGoogleApiRole("GET", "/api/publications/infrastructure/fleet"),
+    ).toBe(RoleEnum.Viewer);
+    for (const path of [
+      "/api/publications/infrastructure/domains/matrix",
+      "/api/publications/infrastructure/routing/eligibility",
+    ])
+      expect(requiredGoogleApiRole("GET", path)).toBe(RoleEnum.Viewer);
+    expect(
+      requiredGoogleApiRole(
+        "PUT",
+        "/api/publications/infrastructure/capacity/scopes",
+      ),
+    ).toBe(RoleEnum.WorkspaceManager);
+    expect(
+      requiredGoogleApiRole(
+        "GET",
+        "/api/publications/infrastructure/capacity/scopes",
+      ),
+    ).toBe(RoleEnum.Viewer);
+    for (const [method, path] of [
+      ["PUT", "/api/publications/infrastructure/accounts/settings"],
+      ["PUT", "/api/publications/infrastructure/accounts/provider-writes"],
+      ["PUT", "/api/publications/infrastructure/accounts/webhook-mode"],
+      ["POST", "/api/publications/infrastructure/accounts/settings/plan"],
+      ["POST", "/api/publications/infrastructure/accounts/webhook-mode/plan"],
+      ["POST", "/api/publications/infrastructure/dns/connections"],
+      ["PUT", "/api/publications/infrastructure/dns/connections"],
+      ["POST", "/api/publications/infrastructure/dns/connections/test"],
+      ["POST", "/api/publications/infrastructure/dns/connections/disconnect"],
+      ["POST", "/api/publications/infrastructure/dns/oauth/start"],
+      ["POST", "/api/publications/infrastructure/dns/plan"],
+      ["PUT", "/api/publications/infrastructure/dns"],
+      ["DELETE", "/api/publications/infrastructure/capacity/scopes"],
+    ] as const)
+      expect(requiredGoogleApiRole(method, path)).toBe(
+        RoleEnum.WorkspaceManager,
+      );
+    // the manager permission is an Admin action
+    expect(
+      requiredGoogleApiRole(
+        "PUT",
+        "/api/publications/infrastructure/publisher-settings",
+      ),
+    ).toBe(RoleEnum.Admin);
+    for (const path of [
+      "/api/publications/infrastructure/publisher-settings",
+      "/api/publications/infrastructure/accounts/settings",
+      "/api/publications/infrastructure/dns/connections",
+      "/api/publications/infrastructure/dns/records",
+    ])
+      expect(requiredGoogleApiRole("GET", path)).toBe(RoleEnum.Viewer);
+  });
+
+  it("lets Viewers read held mailboxes while requiring a manager to release, suppress or configure them", () => {
+    for (const path of [
+      "/api/publications/held-mailboxes",
+      "/api/publications/held-mailboxes/settings",
+      "/api/publications/click-tracking/settings",
+    ])
+      expect(requiredGoogleApiRole("GET", path)).toBe(RoleEnum.Viewer);
+    for (const [method, path] of [
+      ["POST", "/api/publications/held-mailboxes/release"],
+      ["POST", "/api/publications/held-mailboxes/suppress"],
+      ["PUT", "/api/publications/held-mailboxes/settings"],
+      ["PUT", "/api/publications/click-tracking/settings"],
+    ] as const)
+      expect(requiredGoogleApiRole(method, path)).toBe(
+        RoleEnum.WorkspaceManager,
+      );
+  });
+
+  it("requires a manager to read the publisher change history", () => {
+    expect(requiredGoogleApiRole("GET", "/api/publications/history")).toBe(
+      RoleEnum.WorkspaceManager,
+    );
+    expect(
+      requiredGoogleApiRole(
+        "GET",
+        "/dashboard/api/publications/history?workspaceId=a",
+      ),
     ).toBe(RoleEnum.WorkspaceManager);
   });
 
@@ -182,7 +290,12 @@ test("account control validation rejects invisible ASCII controls without reject
   expect(containsAccountControlCharacters("Ronin Publishing")).toBe(false);
 });
 
-test.each(["", "short-key", DEFAULT_BACKEND_CONFIG.secretKey])(
+test.each([
+  "",
+  "short-key",
+  DEFAULT_BACKEND_CONFIG.secretKey,
+  "GEGL1RHjFVOxIO80Dp8+ODlZPOjm2IDBJB/UunHlf3c=",
+])(
   "Google mode rejects missing, short, or publicly known signing keys",
   (secretKey) => {
     expect(() =>

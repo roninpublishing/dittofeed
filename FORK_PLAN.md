@@ -970,9 +970,11 @@ SendGrid is the first managed-account adapter; native non-newsletter providers r
 
 - The send composer selects an ESP account and, where supported, an IP or pool;
   an explicit provider-managed/automatic IP choice is also allowed.
-- Newsletter defaults are optional prefill preferences, never exclusive bindings
-  or a lock. Every campaign/send can override them without moving its audience or
-  changing newsletter identity. Do not require pre-created routing edges.
+- Newsletter defaults are optional preferences, never exclusive bindings or a lock.
+  A send without an explicit pin resolves the newsletter's current default when it
+  is claimed; an explicit choice is stored as a pin and routes only to that account.
+  Every campaign/send can pin without moving its audience or changing newsletter
+  identity. Do not require pre-created routing edges.
 - Present only capabilities the provider supports. If its API selects a pool
   rather than a raw IP, say Pool; do not pretend a particular IP was selected.
 - A newsletter's messages may use several IPs during one campaign when the chosen
@@ -980,12 +982,17 @@ SendGrid is the first managed-account adapter; native non-newsletter providers r
   outbound IP; this does not duplicate a message across every IP.
 - Validate account ownership, permissions, sender/domain readiness and the chosen
   resources when confirming a send. Saved credentials alone do not prove readiness.
-- Persist the confirmed selection on the scheduled campaign/send, and snapshot
-  account/credential revision, sender, IP/pool selection and rendered payload on
-  each durable attempt. Record the provider-reported actual IP separately when
-  available; unknown stays unknown. Later default edits do not retarget queued
-  attempts. Retries retain their attempt identity and selection; unknown acceptance
-  never triggers blind resubmission or automatic ESP failover.
+- Confirmation validates ownership, sender/domain readiness and routability and
+  stores a selection only when the operator chose one. The ESP account is chosen
+  when the send is claimed. Each durable attempt (`NewsletterSendAttempt`)
+  snapshots account/credential revision, IP/pool selection, potential IPs and its
+  capacity reservation; the pinned columns on the send mirror the attempt that may
+  have been accepted and are cleared while the send is unrouted. Record the
+  provider-reported actual IP separately when available; unknown stays unknown.
+  Later default edits apply to queued sends that are not yet claimed. A refusal
+  before acceptance or a release before the provider call returns the send to the
+  queue and the next claim routes again; unknown acceptance never triggers blind
+  resubmission or automatic ESP failover.
 - Replace the current single-IP admission assumptions deliberately. For provider-
   managed or multi-IP distribution, enforce conservative account/pool limits where
   exact pre-send IP selection is unavailable; never claim a hard per-IP guarantee

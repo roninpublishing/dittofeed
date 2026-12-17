@@ -457,6 +457,25 @@ function MessageNodeFields({
 
         props.channel = channel;
         props.subscriptionGroupId = defaultSubscriptionGroup?.id;
+        props.alwaysSend = undefined;
+      }
+    });
+  };
+
+  const onAlwaysSendChangeHandler = (checked: boolean) => {
+    updateJourneyNodeData(nodeId, (node) => {
+      const props = node.data.nodeTypeProps;
+      if (props.type === JourneyNodeType.MessageNode) {
+        if (checked) {
+          props.alwaysSend = true;
+          props.subscriptionGroupId = undefined;
+        } else {
+          props.alwaysSend = undefined;
+          props.subscriptionGroupId = getDefaultSubscriptionGroup({
+            channel: props.channel,
+            subscriptionGroups: subscriptionGroups ?? [],
+          })?.id;
+        }
       }
     });
   };
@@ -527,22 +546,40 @@ function MessageNodeFields({
           <MenuItem value={ChannelType.Webhook}>Webhook</MenuItem>
         </Select>
       </FormControl>
-      <ResourceSelect
-        resourceType={ResourceType.SubscriptionGroup}
-        value={nodeProps.subscriptionGroupId ?? null}
-        onChange={(resourceId) => {
-          updateJourneyNodeData(nodeId, (node) => {
-            const props = node.data.nodeTypeProps;
-            if (props.type === JourneyNodeType.MessageNode) {
-              props.subscriptionGroupId = resourceId ?? undefined;
-            }
-          });
-        }}
-        channel={nodeProps.channel}
-        disabled={disabled}
-        label="Subscription Group"
-        currentPageLabel={journeyName || "Journey"}
-      />
+      {nodeProps.channel === ChannelType.Email ? (
+        <FormControlLabel
+          control={
+            <Checkbox
+              checked={nodeProps.alwaysSend ?? false}
+              onChange={(event) =>
+                onAlwaysSendChangeHandler(event.target.checked)
+              }
+              name="alwaysSend"
+              color="primary"
+            />
+          }
+          label="None, always send"
+          disabled={disabled}
+        />
+      ) : null}
+      {nodeProps.alwaysSend ? null : (
+        <ResourceSelect
+          resourceType={ResourceType.SubscriptionGroup}
+          value={nodeProps.subscriptionGroupId ?? null}
+          onChange={(resourceId) => {
+            updateJourneyNodeData(nodeId, (node) => {
+              const props = node.data.nodeTypeProps;
+              if (props.type === JourneyNodeType.MessageNode) {
+                props.subscriptionGroupId = resourceId ?? undefined;
+              }
+            });
+          }}
+          channel={nodeProps.channel}
+          disabled={disabled}
+          label="Subscription Group"
+          currentPageLabel={journeyName || "Journey"}
+        />
+      )}
       <ResourceSelect
         resourceType={ResourceType.MessageTemplate}
         value={nodeProps.templateId ?? null}

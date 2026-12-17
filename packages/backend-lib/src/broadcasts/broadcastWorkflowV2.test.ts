@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { TestWorkflowEnvironment } from "@temporalio/testing";
 import { Worker } from "@temporalio/worker";
 import { zonedTimeToUtc } from "date-fns-tz";
+import { eq } from "drizzle-orm";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import { err, ok } from "neverthrow";
 import { times } from "remeda";
@@ -13,7 +14,7 @@ import { times } from "remeda";
 import { createWorker } from "../../test/temporal";
 import { broadcastV2ToResource } from "../broadcasts";
 import config, { Config } from "../config";
-import { insert } from "../db";
+import { db, insert } from "../db";
 import * as schema from "../db/schema";
 import { searchDeliveries } from "../deliveries";
 import { SendMessageParameters } from "../messaging";
@@ -199,11 +200,13 @@ describe("broadcastWorkflowV2", () => {
   async function createTestEnvAndWorker({
     sendMessageOverride,
     configOverride,
+    extraActivities,
   }: {
     sendMessageOverride?: (
       params: SendMessageParameters,
     ) => Promise<BackendMessageSendResult>;
     configOverride?: Partial<Config>;
+    extraActivities?: Record<string, (...args: never[]) => Promise<unknown>>;
   } = {}) {
     const sendMessageImplementation =
       sendMessageOverride ??
@@ -214,6 +217,7 @@ describe("broadcastWorkflowV2", () => {
       config: configOverride
         ? () => Promise.resolve({ ...config(), ...configOverride })
         : () => Promise.resolve(config()),
+      ...extraActivities,
     };
 
     worker = await createWorker({
@@ -351,6 +355,79 @@ describe("broadcastWorkflowV2", () => {
           isAnonymous: true,
         }),
       );
+    });
+  });
+  describe("when a broadcast is paused while waiting on its newsletter send queue", () => {
+    let pending: number;
+    let userId: string;
+
+    beforeEach(async () => {
+      pending = 1;
+      await createTestEnvAndWorker({
+        extraActivities: {
+          getNewsletterBroadcastQueueStatus: () =>
+            Promise.resolve({
+              pending,
+              unknown: 0,
+              rejected: 0,
+              suppressed: 0,
+            }),
+        },
+      });
+      userId = randomUUID();
+      await createBroadcast({
+        config: {
+          type: "V2",
+          message: { type: ChannelType.Email },
+        },
+      });
+      await insertUserPropertyAssignments([
+        {
+          workspaceId: workspace.id,
+          userId,
+          userPropertyId: idUserProperty.id,
+          value: userId,
+        },
+        {
+          workspaceId: workspace.id,
+          userId,
+          userPropertyId: emailUserProperty.id,
+          value: "test@test.com",
+        },
+      ]);
+      await updateUserSubscriptions({
+        workspaceId: workspace.id,
+        userUpdates: [{ userId, changes: { [subscriptionGroupId]: true } }],
+      });
+    });
+
+    it("stays open while paused and completes after resume", async () => {
+      const handle = await testEnv.client.workflow.start(broadcastWorkflowV2, {
+        workflowId: generateBroadcastWorkflowV2Id({
+          workspaceId: workspace.id,
+          broadcastId: broadcast.id,
+        }),
+        taskQueue: "default",
+        args: [
+          {
+            workspaceId: workspace.id,
+            broadcastId: broadcast.id,
+          } satisfies BroadcastWorkflowV2Params,
+        ],
+      });
+      await testEnv.sleep(40_000);
+      expect(senderMock).toHaveBeenCalledTimes(1);
+      await handle.signal(pauseBroadcastSignal);
+      pending = 0;
+      await testEnv.sleep(120_000);
+      expect((await handle.describe()).status.name).toBe("RUNNING");
+      await handle.signal(resumeBroadcastSignal);
+      await handle.result();
+      const dbBroadcast = await db()
+        .select()
+        .from(schema.broadcast)
+        .where(eq(schema.broadcast.id, broadcast.id));
+      expect(dbBroadcast[0]?.statusV2).toBe("Completed");
     });
   });
   describe("when sending a broadcast immediately with a rate limit", () => {

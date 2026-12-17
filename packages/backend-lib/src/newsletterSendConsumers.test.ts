@@ -54,6 +54,7 @@ jest.mock("./messaging/email", () => ({
 }));
 jest.mock("./subscriptionGroups", () => ({
   getSubscriptionGroupsWithAssignments: jest.fn(async () => []),
+  getNewsletterSubscriptionGroupDetails: jest.fn(async () => undefined),
 }));
 jest.mock("./openTelemetry", () => ({
   withSpan: async (_options: unknown, callback: (span: unknown) => unknown) =>
@@ -135,7 +136,7 @@ describe("newsletter send consumers", () => {
     expect(legacyProvider).not.toHaveBeenCalled();
   });
 
-  it("resolves a batch default once and retains it when the default changes between recipients", async () => {
+  it("validates a batch default once and stores no selection, so each recipient floats with the default", async () => {
     jest.mocked(sendNewsletterEmail).mockImplementation(async () => {
       defaultSelection = selectionB;
       return ok(queued);
@@ -148,7 +149,7 @@ describe("newsletter send consumers", () => {
       BatchMessageUsersResultTypeEnum.Queued, BatchMessageUsersResultTypeEnum.Queued,
     ]);
     expect(jest.mocked(sendNewsletterEmail).mock.calls.map(([input]) => input.espSelection))
-      .toEqual([selectionA, selectionA]);
+      .toEqual([undefined, undefined]);
     expect(jest.mocked(resolveNewsletterSelection).mock.calls.filter(([input]) => input.selection === undefined))
       .toHaveLength(1);
   });

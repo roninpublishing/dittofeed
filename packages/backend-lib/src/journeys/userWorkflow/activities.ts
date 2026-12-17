@@ -33,6 +33,7 @@ import {
 import {
   BackendMessageSendResult,
   BadWorkspaceConfigurationType,
+  ChannelType,
   InternalEventType,
   JourneyDefinition,
   JourneyNodeType,
@@ -144,6 +145,7 @@ type BaseSendParams = {
   journeyId: string;
   messageId: string;
   subscriptionGroupId?: string;
+  alwaysSend?: boolean;
   triggeringMessageId?: string;
 } & RenameKey<MessageVariant, "type", "channel">;
 
@@ -180,6 +182,7 @@ async function sendMessageInner({
   journeyId,
   messageId,
   subscriptionGroupId,
+  alwaysSend,
   context: deprecatedContext,
   events,
   sender,
@@ -267,6 +270,9 @@ async function sendMessageInner({
       userPropertyAssignments,
       subscriptionGroupDetails,
       messageTags,
+      ...(alwaysSend && rest.channel === ChannelType.Email
+        ? { alwaysSend }
+        : {}),
       ...rest,
     });
     return result;

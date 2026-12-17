@@ -262,6 +262,37 @@ describe("user workflows activity test", () => {
           "should have sent a message with the AnyOf user property calculated from the events",
         ).toHaveLength(1);
       });
+      it("forwards always send for email without resolving a subscription group", async () => {
+        const sendMessage = sendMessageFactory(senderMock);
+        const base = {
+          journeyId,
+          workspaceId,
+          userId: user1Id,
+          runId: randomUUID(),
+          nodeId: randomUUID(),
+          templateId,
+        };
+        await sendMessage({
+          ...base,
+          messageId: randomUUID(),
+          channel: ChannelType.Email,
+          alwaysSend: true,
+        });
+        expect(senderMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            alwaysSend: true,
+            subscriptionGroupDetails: undefined,
+          }),
+        );
+        await sendMessage({
+          ...base,
+          messageId: randomUUID(),
+          channel: ChannelType.Email,
+        });
+        expect(senderMock).not.toHaveBeenLastCalledWith(
+          expect.objectContaining({ alwaysSend: true }),
+        );
+      });
     });
   });
 });

@@ -1227,6 +1227,7 @@ function SubscriptionManagementSettings() {
               if (fromSubscriptionChange && actualSelectedId) {
                 iframeParams.set("s", actualSelectedId);
                 iframeParams.set("sub", fromSubscribe ? "1" : "0");
+                iframeParams.set("success", "true");
               }
 
               return (

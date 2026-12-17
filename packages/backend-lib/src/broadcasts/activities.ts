@@ -245,7 +245,15 @@ export function sendMessagesFactory(sender: Sender) {
         templateId: broadcast.messageTemplateId,
       });
 
-      if (!broadcast.subscriptionGroupId) {
+      const alwaysSend =
+        config.message.type === ChannelType.Email &&
+        config.message.alwaysSend === true;
+      if (alwaysSend && broadcast.subscriptionGroupId) {
+        throw new Error(
+          "Broadcast always send conflicts with subscription group",
+        );
+      }
+      if (!alwaysSend && !broadcast.subscriptionGroupId) {
         throw new Error("Broadcast subscription group is null");
       }
 
@@ -262,11 +270,13 @@ export function sendMessagesFactory(sender: Sender) {
         now: params.now,
       });
 
-      const subscriptionGroup = await getSubscriptionGroupsWithAssignments({
-        subscriptionGroupIds: [broadcast.subscriptionGroupId],
-        userIds: users.map((user) => user.id),
-        workspaceId: params.workspaceId,
-      });
+      const subscriptionGroup = broadcast.subscriptionGroupId
+        ? await getSubscriptionGroupsWithAssignments({
+            subscriptionGroupIds: [broadcast.subscriptionGroupId],
+            userIds: users.map((user) => user.id),
+            workspaceId: params.workspaceId,
+          })
+        : [];
 
       const subscriptionGroupDetailsByUserId = subscriptionGroup.reduce(
         (acc, sg) => {

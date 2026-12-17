@@ -54,6 +54,7 @@ jest.mock("./messaging/email", () => ({
 }));
 jest.mock("./subscriptionGroups", () => ({
   getSubscriptionGroupsWithAssignments: jest.fn(async () => []),
+  getNewsletterSubscriptionGroupDetails: jest.fn(async () => undefined),
 }));
 jest.mock("./openTelemetry", () => ({
   withSpan: async (_options: unknown, callback: (span: unknown) => unknown) =>

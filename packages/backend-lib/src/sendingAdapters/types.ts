@@ -73,6 +73,7 @@ export interface EnvelopeV2 {
   tags: Record<string, string>;
   recipients: string[];
   subscriptionGroupId?: string;
+  alwaysSend?: true;
   lane?: EnvelopeLane;
   clickTracking?: ClickTrackingMode;
 }

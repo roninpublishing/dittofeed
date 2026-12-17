@@ -10,10 +10,13 @@ import { UpdateAccountProfileRequest } from "isomorphic-lib/src/accounts";
 import { API_OPERATION_SCOPES, requiredApiScopes } from "isomorphic-lib/src/apiOperations";
 import {
   ChannelType,
+  JourneyNodeType,
   GetMessageTemplatesRequest,
   LowCodeEmailJsonBody,
   RenderMessageTemplateRequest,
   RenderMessageTemplateType,
+  UpsertBroadcastV2Request,
+  UpsertJourneyResource,
   UpsertMessageTemplateResource,
 } from "isomorphic-lib/src/types";
 import { ApiBridge, ApiDocument, createOperations } from "../src/api";
@@ -37,6 +40,8 @@ const document = JSON.parse(JSON.stringify({
     "/api/admin/account": { get: {}, patch: { requestBody: body(UpdateAccountProfileRequest) } },
     "/api/admin/account/logout": { post: {} },
     "/api/admin/account/team": { get: {} },
+    "/api/admin/broadcasts/v2": { put: { requestBody: body(UpsertBroadcastV2Request) } },
+    "/api/admin/journeys": { put: { requestBody: body(UpsertJourneyResource) } },
   },
   components: { schemas: { LowCodeEmailJsonBody } },
 }, (name, value: unknown) => name === "$ref" && typeof value === "string" && !value.startsWith("#/")
@@ -134,6 +139,8 @@ async function fixture() {
     } else if (url.pathname === "/api/admin/account/logout") {
       keyRevoked = true;
       send(200, { success: true });
+    } else if (["/api/admin/broadcasts/v2", "/api/admin/journeys"].includes(url.pathname) && request.method === "PUT") {
+      send(200, { ...input, id: "fixture-resource" });
     } else if (url.pathname === "/api/admin/account" && request.method === "GET") {
       send(200, { currentKeyId: "fixture-key", member: { name: "Owner" } });
     } else if (url.pathname === "/api/admin/account" && request.method === "PATCH") {
@@ -209,6 +216,40 @@ test("full-control stdio discovers every declared operation and creates, edits, 
     assert.equal(revoked.isError, true);
     assert.equal(JSON.parse(revoked.content[0]!.text).status, 401);
     assert.equal(api.requests.filter(({ path }) => path.endsWith("/logout")).length, 1, "no automatic mutation retry");
+  } finally { await client.close(); await api.close(); }
+});
+
+test("journey and broadcast always send flags round trip through the typed consumer and reject malformed input before HTTP", async () => {
+  const api = await fixture();
+  const client = await consumer(api.baseUrl, API_OPERATION_SCOPES.join(","));
+  try {
+    const broadcast = tool(client.listed, "PUT", "/api/admin/broadcasts/v2");
+    const journey = tool(client.listed, "PUT", "/api/admin/journeys");
+    const message = { type: ChannelType.Email, alwaysSend: true };
+    const savedBroadcast = payload(await client.rpc<ToolReply>("tools/call", { name: broadcast.name, arguments: {
+      body: { name: "Receipts", config: { type: "V2", message }, subscriptionGroupId: null },
+    } }));
+    assert.deepEqual((savedBroadcast.config as Json).message, message);
+    assert.equal(savedBroadcast.subscriptionGroupId, null);
+    const definition = {
+      entryNode: { type: JourneyNodeType.SegmentEntryNode, segment: "6d38dd4e-781f-4ca0-8ee4-cf671721656c", child: "receipt" },
+      exitNode: { type: JourneyNodeType.ExitNode },
+      nodes: [{ id: "receipt", type: JourneyNodeType.MessageNode, child: JourneyNodeType.ExitNode, alwaysSend: true, variant: { type: ChannelType.Email, templateId: "fixture-template" } }],
+    };
+    const savedJourney = payload(await client.rpc<ToolReply>("tools/call", { name: journey.name, arguments: {
+      body: { name: "Receipt journey", definition },
+    } }));
+    assert.deepEqual(savedJourney.definition, definition);
+    const before = api.requests.length;
+    const badBroadcast = await client.rpc<ToolReply>("tools/call", { name: broadcast.name, arguments: {
+      body: { name: "Bad", config: { type: "V2", message: { type: ChannelType.Email, alwaysSend: "yes" } } },
+    } });
+    assert.equal(badBroadcast.isError, true);
+    const badJourney = await client.rpc<ToolReply>("tools/call", { name: journey.name, arguments: {
+      body: { name: "Bad", definition: { ...definition, nodes: [{ ...definition.nodes[0], alwaysSend: "yes" }] } },
+    } });
+    assert.equal(badJourney.isError, true);
+    assert.equal(api.requests.length, before, "malformed always send input must not reach HTTP");
   } finally { await client.close(); await api.close(); }
 });
 

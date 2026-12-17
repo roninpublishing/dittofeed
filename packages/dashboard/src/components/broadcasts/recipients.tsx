@@ -1,5 +1,7 @@
 import {
   Box,
+  Checkbox,
+  FormControlLabel,
   Stack,
   ToggleButton,
   ToggleButtonGroup,
@@ -9,8 +11,10 @@ import {
   getBroadcastSegmentId,
   getBroadcastSegmentName,
 } from "isomorphic-lib/src/broadcasts";
+import { getDefaultSubscriptionGroup } from "isomorphic-lib/src/subscriptionGroups";
 import { assertUnreachable } from "isomorphic-lib/src/typeAssertions";
 import {
+  ChannelType,
   CompletionStatus,
   SegmentDefinition,
   SegmentNode,
@@ -24,6 +28,7 @@ import { ResourceType } from "../../lib/types";
 import { useBroadcastMutation } from "../../lib/useBroadcastMutation";
 import { useBroadcastQuery } from "../../lib/useBroadcastQuery";
 import { useRecomputeBroadcastSegmentMutation } from "../../lib/useRecomputeBroadcastSegmentMutation";
+import { useSubscriptionGroupsQuery } from "../../lib/useSubscriptionGroupsQuery";
 import { useUpdateSegmentsMutation } from "../../lib/useUpdateSegmentsMutation";
 import ResourceSelect from "../resourceSelect";
 import SegmentEditor, { SegmentEditorProps } from "../segments/editor";
@@ -129,6 +134,7 @@ export default function Recipients({ state }: { state: BroadcastState }) {
   const { workspace } = useAppStorePick(["workspace"]);
   const broadcastQuery = useBroadcastQuery(state.id);
   const broadcastMutation = useBroadcastMutation(state.id);
+  const { data: subscriptionGroups } = useSubscriptionGroupsQuery();
   const [selectExistingSegment, setSelectExistingSegment] = useState<
     "existing" | "new" | null
   >(null);
@@ -191,9 +197,30 @@ export default function Recipients({ state }: { state: BroadcastState }) {
 
   const currentSegmentId = broadcast.segmentId ?? undefined;
   const currentSubscriptionGroupId = broadcast.subscriptionGroupId ?? undefined;
+  const { message } = broadcast.config;
+  const alwaysSend =
+    message.type === ChannelType.Email && message.alwaysSend === true;
+  const handleAlwaysSendChange = (checked: boolean) => {
+    if (message.type !== ChannelType.Email) {
+      return;
+    }
+    const { alwaysSend: _previous, ...rest } = message;
+    broadcastMutation.mutate({
+      config: {
+        ...broadcast.config,
+        message: checked ? { ...rest, alwaysSend: true } : rest,
+      },
+      subscriptionGroupId: checked
+        ? null
+        : getDefaultSubscriptionGroup({
+            channel: ChannelType.Email,
+            subscriptionGroups: subscriptionGroups ?? [],
+          })?.id ?? null,
+    });
+  };
 
   let subscriptionGroupSelect: React.ReactNode = null;
-  if (channel) {
+  if (channel && !alwaysSend) {
     subscriptionGroupSelect = (
       <ResourceSelect
         resourceType={ResourceType.SubscriptionGroup}
@@ -236,13 +263,29 @@ export default function Recipients({ state }: { state: BroadcastState }) {
   return (
     <Stack spacing={2}>
       <Typography variant="caption" sx={{ mb: -1 }}>
-        Subscription Group (Required)
+        {alwaysSend
+          ? "Subscription Group (None)"
+          : "Subscription Group (Required)"}
       </Typography>
       <Box sx={{ maxWidth: 600 }}>{subscriptionGroupSelect}</Box>
+      {channel === ChannelType.Email ? (
+        <FormControlLabel
+          control={
+            <Checkbox
+              checked={alwaysSend}
+              onChange={(event) => handleAlwaysSendChange(event.target.checked)}
+              name="alwaysSend"
+              color="primary"
+            />
+          }
+          label="None, always send"
+          disabled={disabled}
+        />
+      ) : null}
       <Typography variant="body2" sx={{ mt: 1, maxWidth: 600 }}>
-        Select a Subscription Group (required). Optionally, you can select an
-        additional segment which will further restrict the set of messaged users
-        to those both in the selected subscription group and the segment.
+        {alwaysSend
+          ? "Optionally, you can select a segment to restrict the set of messaged users."
+          : "Select a Subscription Group (required). Optionally, you can select an additional segment which will further restrict the set of messaged users to those both in the selected subscription group and the segment."}
       </Typography>
       <Typography variant="caption" sx={{ mb: -1 }}>
         Segment (Optional)

@@ -22,6 +22,7 @@ import {
   txQueryResult,
   upsert,
 } from "./db";
+import { newsletter as dbNewsletter } from "./db/publisherSchema";
 import {
   secret as dbSecret,
   segment as dbSegment,
@@ -197,6 +198,35 @@ export async function getSubscriptionGroupWithAssignment({
     userIds: [userId],
   });
   return results[0] ?? null;
+}
+
+export async function getNewsletterSubscriptionGroupDetails({
+  workspaceId,
+  userId,
+}: {
+  workspaceId: string;
+  userId: string;
+}): Promise<(SubscriptionGroupDetails & { name: string }) | undefined> {
+  const [publication] = await db()
+    .select({ subscriptionGroupId: dbNewsletter.subscriptionGroupId })
+    .from(dbNewsletter)
+    .where(eq(dbNewsletter.workspaceId, workspaceId))
+    .limit(1);
+  if (!publication?.subscriptionGroupId) {
+    return undefined;
+  }
+  const subscriptionGroup = await getSubscriptionGroupWithAssignment({
+    workspaceId,
+    userId,
+    subscriptionGroupId: publication.subscriptionGroupId,
+  });
+  if (!subscriptionGroup) {
+    return undefined;
+  }
+  return {
+    ...getSubscriptionGroupDetails(subscriptionGroup),
+    name: subscriptionGroup.name,
+  };
 }
 
 export function getSubscriptionGroupSegmentName(id: string) {
@@ -456,6 +486,8 @@ export function generateSubscriptionHash({
   return hash;
 }
 
+const PREVIEW_SUBSCRIPTION_HASH = "preview";
+
 export function generateSubscriptionChangeUrl({
   workspaceId,
   subscriptionSecret,
@@ -477,13 +509,16 @@ export function generateSubscriptionChangeUrl({
   isPreview?: boolean;
   showAllChannels?: boolean;
 }): string {
-  const hash = generateSubscriptionHash({
-    workspaceId,
-    userId,
-    identifierKey,
-    identifier,
-    subscriptionSecret,
-  });
+  // preview links carry no live signature
+  const hash = isPreview
+    ? PREVIEW_SUBSCRIPTION_HASH
+    : generateSubscriptionHash({
+        workspaceId,
+        userId,
+        identifierKey,
+        identifier,
+        subscriptionSecret,
+      });
 
   const params: SubscriptionParams = {
     w: workspaceId,

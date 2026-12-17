@@ -20,7 +20,11 @@ import Stack from "@mui/material/Stack";
 import Step from "@mui/material/Step";
 import StepButton from "@mui/material/StepButton";
 import Stepper from "@mui/material/Stepper";
-import { BroadcastStepKey, CompletionStatus } from "isomorphic-lib/src/types";
+import {
+  BroadcastStepKey,
+  ChannelType,
+  CompletionStatus,
+} from "isomorphic-lib/src/types";
 import React, { useCallback, useMemo, useState } from "react";
 
 import { useAppStorePick } from "../../lib/appStore";
@@ -130,7 +134,10 @@ function StatusButton({ broadcastId }: { broadcastId: string }) {
     }
     // Check required conditions from configuration
     return Boolean(
-      broadcast.messageTemplateId && broadcast.subscriptionGroupId,
+      broadcast.messageTemplateId &&
+        (broadcast.subscriptionGroupId ||
+          (broadcast.config.message.type === ChannelType.Email &&
+            broadcast.config.message.alwaysSend === true)),
     );
   }, [broadcast]);
 

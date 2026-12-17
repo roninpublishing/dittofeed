@@ -188,8 +188,6 @@ export function SubscriptionManagement({
 
     if (subscriptionChange === SubscriptionChange.Subscribe) {
       message = `You have subscribed to ${changedSubscriptionName}`;
-    } else if (changedSubscriptionChannel) {
-      message = `You have unsubscribed from all ${changedSubscriptionChannel} messages`;
     } else {
       message = `You have unsubscribed from ${changedSubscriptionName}`;
     }

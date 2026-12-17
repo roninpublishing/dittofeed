@@ -4,7 +4,14 @@ import {
 } from "../../lib/tableSorting";
 import { WorkspaceDomain } from "../../lib/workspaceDomains";
 import { RecordValue, rows, text } from "../publications/settingsShared";
+import {
+  domainCapacityLabel,
+  domainCapacitySortValue,
+  findScope,
+  ScopePolicy,
+} from "./capacityScopesState";
 import { domainDeliverySummary } from "./deliveryMetrics";
+import { domainDmarcLabel } from "./providerSettingsState";
 
 export interface DomainTableRow {
   id: string;
@@ -16,6 +23,8 @@ export interface DomainTableRow {
   status: string;
   use: string;
   metrics?: RecordValue;
+  capacity: { label: string; value: number | null } | null;
+  dmarc: string;
 }
 export type DomainSortKey =
   | "hostname"
@@ -25,7 +34,8 @@ export type DomainSortKey =
   | "use"
   | "sends"
   | "delivered"
-  | "deliverabilityRate";
+  | "deliverabilityRate"
+  | "capacity";
 export interface DomainTableFilters {
   search: string;
   kind: string;
@@ -39,10 +49,23 @@ export const emptyDomainFilters: DomainTableFilters = {
   status: "",
 };
 
+function domainCapacity(
+  scopes: ScopePolicy[],
+  accountId: string,
+  hostname: string,
+): { label: string; value: number | null } {
+  const policy = findScope(scopes, accountId, "domain", hostname);
+  return {
+    label: domainCapacityLabel(policy),
+    value: domainCapacitySortValue(policy),
+  };
+}
+
 export function buildDomainTableRows(
   domains: WorkspaceDomain[],
   owners: ReadonlyMap<string, string>,
   health?: RecordValue,
+  capacityScopes: ScopePolicy[] = [],
 ): DomainTableRow[] {
   const result: DomainTableRow[] = domains.map((domain) => {
     let use = "—";
@@ -58,6 +81,11 @@ export function buildDomainTableRows(
       status: domain.status,
       use,
       metrics: domainDeliverySummary(domain, health),
+      capacity:
+        domain.kind === "sending"
+          ? domainCapacity(capacityScopes, domain.ownerId, domain.hostname)
+          : null,
+      dmarc: domainDmarcLabel(domain),
     };
   });
   for (const cohort of rows(health?.domains)) {
@@ -78,6 +106,8 @@ export function buildDomainTableRows(
       status: "unknown",
       use: "—",
       metrics: cohort,
+      capacity: null,
+      dmarc: "",
     });
   }
   return result;
@@ -91,6 +121,7 @@ export function selectDomainTableRows(
 ): DomainTableRow[] {
   const search = filters.search.trim().toLowerCase();
   const value = (row: DomainTableRow) => {
+    if (sort === "capacity") return row.capacity?.value ?? null;
     if (
       sort === "sends" ||
       sort === "delivered" ||

@@ -9,8 +9,10 @@ import { PUBLISHED_NETWORKS, publishedNetworkLookup } from "isomorphic-lib/src/t
 import { clickhouseClient } from "../clickhouse";
 import config from "../config";
 import { Db } from "../db";
-import { newsletterSend, newsletterWebhookReceipt } from "../db/schema";
+import { newsletterSend, newsletterWebhookReceipt, publisherSendgridAccount } from "../db/schema";
 import { decrypt, encrypt } from "../secrets";
+// eslint-disable-next-line import/no-cycle
+import { sendingAdapterFor } from "../sendingAdapters/registry";
 import { InternalEventType } from "../types";
 import type { OpenTrackingRequest } from "./openTracking";
 
@@ -37,9 +39,6 @@ const StoredEmailOpenEnvelope = Type.Object({
       networkSetVersion: Type.Optional(Type.Union([Type.String(), Type.Null()])),
     })),
   }),
-});
-const StoredDeliveryEvent = Type.Object({
-  event: Type.String(), timestamp: Type.Number(), sg_message_id: Type.Optional(Type.String()),
 });
 
 export interface TrackingEvent {
@@ -143,6 +142,11 @@ async function deliveryTimes(
   const times = new Map<string, number>();
   if (!mappings.length) return times;
   const sends = new Map(mappings.map((mapping) => [mapping.id, mapping]));
+  const accountIds = [...new Set(mappings.flatMap((mapping) => mapping.accountId ? [mapping.accountId] : []))];
+  const providers = new Map((accountIds.length ? await tx.select({
+    id: publisherSendgridAccount.id, provider: publisherSendgridAccount.provider,
+  }).from(publisherSendgridAccount).where(inArray(publisherSendgridAccount.id, accountIds)) : [])
+    .map((account) => [account.id, account.provider] as const));
   const byMessage = new Map(mappings.map((mapping) => [mapping.logicalMessageId, mapping]));
   const result = await clickhouseClient().query({
     query: `SELECT origin_message_id AS messageId, user_id AS userId,
@@ -169,14 +173,10 @@ async function deliveryTimes(
           callback.mailboxHash !== mapping.mailboxHash) continue;
       const raw = decrypt({ ...callback.encryptedPayload, secretKey: key });
       if (!raw) throw new Error("Invalid delivery evidence");
-      const parsed = jsonParseSafeWithSchema(raw, StoredDeliveryEvent, { method: "standard" });
-      if (parsed.isErr()) throw new Error("Invalid delivery evidence");
-      const event = parsed.value;
-      if (event.event !== "delivered" || !Number.isFinite(event.timestamp) ||
-          Math.abs(event.timestamp * 1000) > 8_640_000_000_000_000) continue;
-      if (mapping.providerMessageId && event.sg_message_id &&
-          mapping.providerMessageId.split(".")[0] !== event.sg_message_id.split(".")[0]) continue;
-      const at = event.timestamp * 1000;
+      const provider = mapping.accountId ? providers.get(mapping.accountId) : undefined;
+      if (!provider) continue;
+      const at = sendingAdapterFor(provider).inbound.deliveredAt(raw, mapping);
+      if (at === null) continue;
       times.set(mapping.id, Math.min(times.get(mapping.id) ?? at, at));
     }
     if (callbacks.length < 100) break;

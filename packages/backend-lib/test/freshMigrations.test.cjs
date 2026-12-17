@@ -30,7 +30,7 @@ test("fresh bootstrap applies every original migration hash atomically and remai
     }
     const history = (await client.query("SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY created_at")).rows;
     assert.deepEqual(history, expected, "Execution normalization must never rewrite historical hashes");
-    assert.equal((await client.query("SELECT to_regclass('public.\"NewsletterDefault\"') AS account_defaults")).rows[0].account_defaults, '"NewsletterDefault"');
+    assert.equal((await client.query("SELECT to_regclass('public.\"NewsletterDefault\"') AS account_defaults")).rows[0].account_defaults, null);
     await run(process.execPath, ["-r", "ts-node/register", "-e", command], options);
     assert.deepEqual((await client.query("SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY created_at")).rows, history, "Restart must not reapply or duplicate migrations");
   } finally { await client.end(); }

@@ -12,8 +12,7 @@ const readPostPaths = new Set([
   "/api/deliveries/opens",
   "/api/publications/contacts/search",
   "/api/publications/suppressions/search",
-  "/api/publications/infrastructure/accounts/inspect",
-  "/api/publications/infrastructure/connections/inspect",
+  "/api/publications/infrastructure/routing/preview",
 ]);
 const dashboardReadPaths = new Set([
   "/",
@@ -51,8 +50,14 @@ export function requiredGoogleApiRole(method: string, url: string): Role {
     .replace(/\/$/, "");
   const path = normalized.length === 0 ? "/" : normalized;
   if (path.startsWith("/api/admin-keys")) return RoleEnum.Admin;
+  if (path === "/api/publications/history") return RoleEnum.WorkspaceManager;
   if (
-    /^\/api\/publications(?:\/(?:publisher|adopt|infrastructure(?:\/.*)?|tracking-domains(?:\/(?:provision|verify))?|suppressions(?:\/.*)?))?$/.test(
+    path === "/api/publications/infrastructure/publisher-settings" &&
+    !readMethods.has(method)
+  )
+    return RoleEnum.Admin;
+  if (
+    /^\/api\/publications(?:\/(?:publisher|adopt|infrastructure(?:\/.*)?|tracking-domains(?:\/(?:provision|verify))?|suppressions(?:\/.*)?|held-mailboxes(?:\/.*)?|click-tracking\/settings))?$/.test(
       path,
     ) &&
     !readMethods.has(method) &&
@@ -65,7 +70,8 @@ export function requiredGoogleApiRole(method: string, url: string): Role {
     path.startsWith("/api/integrations") ||
     path.startsWith("/api/permissions") ||
     path.startsWith("/api/oauth") ||
-    path === "/api/deliveries/opens/evidence"
+    path === "/api/deliveries/opens/evidence" ||
+    path === "/api/deliveries/development-opens"
   )
     return RoleEnum.WorkspaceManager;
   if (readMethods.has(method) || (method === "POST" && readPostPaths.has(path)))

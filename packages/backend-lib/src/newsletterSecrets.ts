@@ -1,4 +1,4 @@
-import config, { DEFAULT_BACKEND_CONFIG } from "./config";
+import config, { PUBLISHED_SECRET_KEYS } from "./config";
 import { decrypt, encrypt } from "./secrets";
 
 export interface NewsletterEncryptedSecret {
@@ -13,7 +13,7 @@ export function requireNewsletterSecretKey(): string {
   if (
     !process.env.SECRET_KEY ||
     !key ||
-    key === DEFAULT_BACKEND_CONFIG.secretKey ||
+    PUBLISHED_SECRET_KEYS.has(key) ||
     key !== process.env.SECRET_KEY ||
     Buffer.from(key, "base64").length !== 32
   ) {

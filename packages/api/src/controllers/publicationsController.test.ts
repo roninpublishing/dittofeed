@@ -2,15 +2,23 @@ import { fastifyRequestContext } from "@fastify/request-context";
 import { createAdminApiKey } from "backend-lib/src/adminApiKeys";
 import config from "backend-lib/src/config";
 import { db } from "backend-lib/src/db";
-import { publisherSendgridAccount } from "backend-lib/src/db/publisherSchema";
+import {
+  newsletterWebhookReceipt,
+  publisher,
+  publisherSendgridAccount,
+  publisherSuppression,
+  sendingConnection,
+} from "backend-lib/src/db/publisherSchema";
 import {
   journey,
   workspace,
   workspaceMember,
   workspaceMemberRole,
 } from "backend-lib/src/db/schema";
+import { newsletterMailboxHash } from "backend-lib/src/newsletterDelivery";
 import { createNewsletter, createPublisher } from "backend-lib/src/newsletters";
-import { JourneyNodeType } from "backend-lib/src/types";
+import { encrypt } from "backend-lib/src/secrets";
+import { AuthMode, JourneyNodeType } from "backend-lib/src/types";
 import { randomUUID } from "crypto";
 import { eq, inArray } from "drizzle-orm";
 import fastify, { FastifyInstance } from "fastify";
@@ -403,41 +411,53 @@ describe("publication management API", () => {
     const unconfigured = await choices();
     expect(unconfigured.statusCode).toBe(200);
     const { data: unconfiguredData } = unconfigured.json<{
-      data: { selection: unknown; accounts: unknown[] };
+      data: { routed: boolean; accounts: unknown[] };
     }>();
-    expect(unconfiguredData.selection).toBeNull();
+    expect(unconfiguredData.routed).toBe(false);
     expect(unconfiguredData.accounts).toEqual(expect.any(Array));
     expect(unconfigured.body).not.toMatch(
       /fixture_secret|allowRealSends|hasManagementKey|encrypted|callbackBaseUrl/,
     );
-    const save = await app.inject({
-      method: "PUT",
-      url: "/api/admin/publications/infrastructure/defaults",
-      headers: headers(apiKey),
-      payload: {
-        workspaceId: publisherId,
-        newsletterId: child.workspaceId,
-        selection: { accountId: second.id, mode: "automatic" },
-      },
-    });
+    const route = (entries: unknown[]) =>
+      app.inject({
+        method: "PUT",
+        url: "/api/admin/publications/infrastructure/routing",
+        headers: headers(apiKey),
+        payload: {
+          workspaceId: publisherId,
+          newsletterId: child.workspaceId,
+          replaceInherited: true,
+          entries,
+        },
+      });
+    const save = await route([
+      { accountId: second.id, lane: { mode: "automatic" } },
+    ]);
     expect(save.statusCode).toBe(200);
     expect(
-      (await choices()).json<{ data: { selection: unknown } }>().data.selection,
-    ).toEqual({ accountId: second.id, mode: "automatic" });
+      (await choices()).json<{ data: { routed: boolean } }>().data.routed,
+    ).toBe(true);
     const clear = await app.inject({
       method: "PUT",
-      url: "/api/admin/publications/infrastructure/defaults",
+      url: "/api/admin/publications/infrastructure/routing",
       headers: headers(apiKey),
       payload: {
         workspaceId: publisherId,
         newsletterId: child.workspaceId,
-        selection: null,
+        entries: [],
       },
     });
     expect(clear.statusCode).toBe(200);
     expect(
-      (await choices()).json<{ data: { selection: unknown } }>().data.selection,
-    ).toBeNull();
+      (await choices()).json<{ data: { routed: boolean } }>().data.routed,
+    ).toBe(false);
+    const removed = await app.inject({
+      method: "PUT",
+      url: "/api/admin/publications/infrastructure/defaults",
+      headers: headers(apiKey),
+      payload: { workspaceId: publisherId },
+    });
+    expect(removed.statusCode).toBe(404);
     const inventory = await app.inject({
       method: "GET",
       url: `/api/admin/publications/infrastructure?workspaceId=${publisherId}`,
@@ -751,4 +771,587 @@ describe("publication management API", () => {
       },
     });
   });
+
+  describe("held mailbox routes", () => {
+    const route = "/api/admin/publications/held-mailboxes";
+    let accountId: string;
+    let connectionId: string;
+    beforeEach(async () => {
+      accountId = randomUUID();
+      connectionId = randomUUID();
+      await db()
+        .insert(publisherSendgridAccount)
+        .values({ id: accountId, publisherId, name: "Held account" });
+      await db().insert(sendingConnection).values({
+        id: connectionId,
+        publisherId,
+        accountId,
+        username: "held",
+        administrativeEmail: "admin@example.com",
+      });
+    });
+    afterEach(async () => {
+      await db()
+        .delete(newsletterWebhookReceipt)
+        .where(eq(newsletterWebhookReceipt.connectionId, connectionId));
+      await db()
+        .delete(sendingConnection)
+        .where(eq(sendingConnection.id, connectionId));
+      await db()
+        .delete(publisherSendgridAccount)
+        .where(eq(publisherSendgridAccount.id, accountId));
+    });
+    async function hold() {
+      const [row] = await db()
+        .insert(newsletterWebhookReceipt)
+        .values({
+          connectionId,
+          eventId: randomUUID(),
+          mailboxHash: newsletterMailboxHash("reader@example.com"),
+          negative: true,
+          encryptedPayload: encrypt(
+            JSON.stringify({
+              event: "unsubscribe",
+              email: "reader@example.com",
+              timestamp: 1,
+            }),
+          ),
+        })
+        .returning();
+      return row!.id;
+    }
+    const receiptState = async (id: string) =>
+      (
+        await db()
+          .select()
+          .from(newsletterWebhookReceipt)
+          .where(eq(newsletterWebhookReceipt.id, id))
+      )[0]!;
+    const actions = (receiptId: string) =>
+      [
+        ["POST", `${route}/release`, { workspaceId: publisherId, receiptId }],
+        ["POST", `${route}/suppress`, { workspaceId: publisherId, receiptId }],
+        [
+          "PUT",
+          `${route}/settings`,
+          { workspaceId: publisherId, mode: "suppress", afterHours: 24 },
+        ],
+      ] as const;
+    const statuses = (apiKey: string, receiptId: string) =>
+      Promise.all(
+        actions(receiptId).map(
+          async ([method, url, payload]) =>
+            (
+              await app.inject({
+                method,
+                url,
+                headers: headers(apiKey),
+                payload,
+              })
+            ).statusCode,
+        ),
+      );
+
+    it("lists held mailboxes with a read key and never returns the address", async () => {
+      const receiptId = await hold();
+      const result = await app.inject({
+        method: "GET",
+        url: `${route}?workspaceId=${publisherId}`,
+        headers: headers(await key(["read"])),
+      });
+      expect(result.statusCode).toBe(200);
+      expect(result.json<{ data: unknown[] }>().data).toEqual([
+        expect.objectContaining({
+          receiptId,
+          mailbox: "r***@example.com",
+          reason: "unsubscribe",
+          status: "unmatched",
+          newsletterId: null,
+        }),
+      ]);
+      expect(result.body).not.toContain("reader@example.com");
+      const settings = await app.inject({
+        method: "GET",
+        url: `${route}/settings?workspaceId=${publisherId}`,
+        headers: headers(await key(["read"])),
+      });
+      expect(settings.json()).toMatchObject({
+        data: { mode: "off", afterHours: 24, newsletters: [] },
+      });
+    });
+
+    it("requires the destructive grant for release, suppress and the setting, and the read grant for reads", async () => {
+      const receiptId = await hold();
+      const insufficient: (typeof API_OPERATION_SCOPES)[number][][] = [
+        ["read"],
+        ["write"],
+        ["read", "write", "sensitive"],
+      ];
+      const results = await Promise.all(
+        insufficient.map(async (scopes) =>
+          statuses(await key(scopes), receiptId),
+        ),
+      );
+      expect(results).toEqual(insufficient.map(() => [403, 403, 403]));
+      expect((await receiptState(receiptId)).resolvedAt).toBeNull();
+      const destructive = await key(["destructive"]);
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: `${route}?workspaceId=${publisherId}`,
+            headers: headers(destructive),
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: `${route}/settings?workspaceId=${publisherId}`,
+            headers: headers(destructive),
+          })
+        ).statusCode,
+      ).toBe(403);
+    });
+
+    it("releases, suppresses and configures with a destructive key and records the key as the actor", async () => {
+      const released = await hold();
+      const suppressed = await hold();
+      const apiKey = await key(["destructive"]);
+      const [releaseAction, suppressAction, settingsAction] = actions(released);
+      const release = await app.inject({
+        method: releaseAction[0],
+        url: releaseAction[1],
+        headers: headers(apiKey),
+        payload: releaseAction[2],
+      });
+      expect(release.statusCode).toBe(200);
+      expect(release.json()).toMatchObject({
+        data: { receiptId: released, resolution: "released" },
+      });
+      expect(await receiptState(released)).toMatchObject({
+        resolution: "released",
+      });
+      expect((await receiptState(released)).resolvedBy).toMatch(/^api-key:/);
+      const suppress = await app.inject({
+        method: suppressAction[0],
+        url: suppressAction[1],
+        headers: headers(apiKey),
+        payload: { ...suppressAction[2], receiptId: suppressed },
+      });
+      expect(suppress.statusCode).toBe(200);
+      expect(
+        await db()
+          .select()
+          .from(publisherSuppression)
+          .where(eq(publisherSuppression.publisherId, publisherId)),
+      ).toEqual([
+        expect.objectContaining({
+          reason: "manual",
+          active: true,
+          mailboxHash: newsletterMailboxHash("reader@example.com"),
+        }),
+      ]);
+      const settings = await app.inject({
+        method: settingsAction[0],
+        url: settingsAction[1],
+        headers: headers(apiKey),
+        payload: settingsAction[2],
+      });
+      expect(settings.statusCode).toBe(200);
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: `${route}/settings?workspaceId=${publisherId}`,
+            headers: headers(await key(["read"])),
+          })
+        ).json(),
+      ).toMatchObject({ data: { mode: "suppress", afterHours: 24 } });
+      const repeat = await app.inject({
+        method: releaseAction[0],
+        url: releaseAction[1],
+        headers: headers(apiKey),
+        payload: releaseAction[2],
+      });
+      expect(repeat.statusCode).toBe(404);
+    });
+
+    it("rejects out-of-range settings and refuses foreign publisher keys", async () => {
+      const receiptId = await hold();
+      const apiKey = await key(["destructive"]);
+      const invalidHours = await Promise.all(
+        [0, 721].map(
+          async (afterHours) =>
+            (
+              await app.inject({
+                method: "PUT",
+                url: `${route}/settings`,
+                headers: headers(apiKey),
+                payload: {
+                  workspaceId: publisherId,
+                  mode: "release",
+                  afterHours,
+                },
+              })
+            ).statusCode,
+        ),
+      );
+      expect(invalidHours).toEqual([400, 400]);
+      const foreign = await createPublisher({
+        name: `foreign-held-${randomUUID()}`,
+      });
+      workspaceIds.push(foreign.id);
+      const foreignKey = await key(["read", "destructive"], foreign.id);
+      expect(await statuses(foreignKey, receiptId)).toEqual([401, 401, 401]);
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: `${route}?workspaceId=${publisherId}`,
+            headers: headers(foreignKey),
+          })
+        ).statusCode,
+      ).toBe(401);
+      expect((await receiptState(receiptId)).resolvedAt).toBeNull();
+    });
+
+    it.each([
+      ["Viewer", 403],
+      ["Author", 403],
+      ["WorkspaceManager", 200],
+      ["Admin", 200],
+    ] as const)(
+      "applies the %s browser role to a mutation made with a destructive key",
+      async (role, status) => {
+        const receiptId = await hold();
+        app.addHook("onRequest", (request, _reply, done) => {
+          request.requestContext.set("member", {
+            id: randomUUID(),
+            email: "role@example.test",
+            createdAt: new Date().toISOString(),
+            emailVerified: true,
+          });
+          request.requestContext.set("memberRoles", [
+            {
+              workspaceId: publisherId,
+              workspaceMemberId: randomUUID(),
+              workspaceName: "Held workspace",
+              role,
+            },
+          ]);
+          done();
+        });
+        const result = await app.inject({
+          method: "POST",
+          url: `${route}/release`,
+          headers: headers(await key(["destructive"])),
+          payload: { workspaceId: publisherId, receiptId },
+        });
+        expect(result.statusCode).toBe(status);
+        expect((await receiptState(receiptId)).resolvedAt !== null).toBe(
+          status === 200,
+        );
+      },
+    );
+
+    describe("history route", () => {
+      const history = "/api/admin/publications/history";
+      const read = async (apiKey: string, query = "") =>
+        app.inject({
+          method: "GET",
+          url: `${history}?workspaceId=${publisherId}${query}`,
+          headers: headers(apiKey),
+        });
+      async function change() {
+        const receiptId = await hold();
+        const apiKey = await key(["destructive"]);
+        const [release, , settings] = actions(receiptId);
+        const first = await app.inject({
+          method: release[0],
+          url: release[1],
+          headers: headers(apiKey),
+          payload: release[2],
+        });
+        const second = await app.inject({
+          method: settings[0],
+          url: settings[1],
+          headers: headers(apiKey),
+          payload: settings[2],
+        });
+        expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
+        return receiptId;
+      }
+
+      it("returns recorded changes to a read key, newest first, without the mailbox address", async () => {
+        const receiptId = await change();
+        const result = await read(await key(["read"]));
+        expect(result.statusCode).toBe(200);
+        const { items, nextCursor } = result.json<{
+          data: {
+            items: { action: string; actor: string; targetId: string }[];
+            nextCursor: string | null;
+          };
+        }>().data;
+        expect(nextCursor).toBeNull();
+        expect(items.map((item) => item.action)).toEqual([
+          "held_mailbox.settings",
+          "held_mailbox.release",
+        ]);
+        expect(items[1]).toMatchObject({ targetId: receiptId });
+        expect(items.every((item) => item.actor.startsWith("api-key:"))).toBe(
+          true,
+        );
+        expect(result.body).not.toContain("reader@example.com");
+        const filtered = await read(
+          await key(["read"]),
+          "&action=held_mailbox.rel&limit=1",
+        );
+        expect(
+          filtered.json<{ data: { items: unknown[] } }>().data.items,
+        ).toHaveLength(1);
+      });
+
+      it("requires the read grant and rejects other grants", async () => {
+        await change();
+        const insufficient: (typeof API_OPERATION_SCOPES)[number][][] = [
+          ["write"],
+          ["sensitive"],
+          ["destructive"],
+          ["write", "sensitive", "destructive"],
+        ];
+        const statusesFor = await Promise.all(
+          insufficient.map(
+            async (scopes) => (await read(await key(scopes))).statusCode,
+          ),
+        );
+        expect(statusesFor).toEqual([403, 403, 403, 403]);
+        expect((await read(await key(["read"]))).statusCode).toBe(200);
+      });
+
+      it("rejects malformed filters and refuses a foreign publisher key", async () => {
+        const apiKey = await key(["read"]);
+        const malformed = await Promise.all(
+          ["&action=Bad Action", "&before=nope", "&limit=101", "&limit=0"].map(
+            async (query) => (await read(apiKey, query)).statusCode,
+          ),
+        );
+        expect(malformed).toEqual([400, 400, 400, 400]);
+        const foreign = await createPublisher({
+          name: `foreign-history-${randomUUID()}`,
+        });
+        workspaceIds.push(foreign.id);
+        expect((await read(await key(["read"], foreign.id))).statusCode).toBe(
+          401,
+        );
+      });
+
+      it.each([
+        ["Viewer", 403],
+        ["Author", 403],
+        ["WorkspaceManager", 200],
+        ["Admin", 200],
+      ] as const)("applies the %s browser role", async (role, status) => {
+        app.addHook("onRequest", (request, _reply, done) => {
+          request.requestContext.set("member", {
+            id: randomUUID(),
+            email: "role@example.test",
+            createdAt: new Date().toISOString(),
+            emailVerified: true,
+          });
+          request.requestContext.set("memberRoles", [
+            {
+              workspaceId: publisherId,
+              workspaceMemberId: randomUUID(),
+              workspaceName: "Held workspace",
+              role,
+            },
+          ]);
+          done();
+        });
+        expect((await read(await key(["read"]))).statusCode).toBe(status);
+      });
+    });
+  });
+});
+
+interface SessionUser {
+  id: string;
+  email: string;
+  emailVerified: boolean;
+  createdAt: string;
+}
+
+describe("publisher setup by browser session", () => {
+  let sessionApp: FastifyInstance;
+  let sessionMember: SessionUser | undefined;
+  let originalAuthMode: AuthMode;
+
+  beforeEach(async () => {
+    originalAuthMode = config().authMode;
+    sessionMember = undefined;
+    sessionApp = fastify();
+    TYPE_REFS.forEach((definition) => sessionApp.addSchema(definition));
+    await sessionApp.register(fastifyRequestContext);
+    // session member
+    sessionApp.addHook("preHandler", (request, _reply, done) => {
+      if (sessionMember) request.requestContext.set("member", sessionMember);
+      done();
+    });
+    await sessionApp.register(publicationsController, {
+      prefix: "/api/publications",
+    });
+  });
+  afterEach(async () => {
+    config().authMode = originalAuthMode;
+    await sessionApp.close();
+  });
+
+  async function plainWorkspace() {
+    const [row] = await db()
+      .insert(workspace)
+      .values({ name: `session-${randomUUID()}` })
+      .returning();
+    if (!row) throw new Error("Missing workspace");
+    workspaceIds.push(row.id);
+    return row;
+  }
+
+  async function memberWithRole(
+    workspaceId: string,
+    role?: "Admin" | "WorkspaceManager" | "Author" | "Viewer",
+  ) {
+    const [member] = await db()
+      .insert(workspaceMember)
+      .values({ email: `${randomUUID()}@example.test` })
+      .returning();
+    if (!member) throw new Error("Missing member");
+    if (role)
+      await db()
+        .insert(workspaceMemberRole)
+        .values({ workspaceId, workspaceMemberId: member.id, role });
+    return member;
+  }
+
+  function sessionUser(id: string): SessionUser {
+    return {
+      id,
+      email: `${id}@example.test`,
+      emailVerified: true,
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  function setup(payload: Record<string, unknown>) {
+    return sessionApp.inject({
+      method: "POST",
+      url: "/api/publications/publisher",
+      payload,
+    });
+  }
+
+  it("lets the single-tenant session opt in an existing workspace and create a new one", async () => {
+    config().authMode = "single-tenant";
+    sessionMember = sessionUser("anonymous");
+    const existing = await plainWorkspace();
+    const optIn = await setup({
+      workspaceId: existing.id,
+      name: existing.name,
+    });
+    expect(optIn.statusCode).toBe(200);
+    expect(optIn.json()).toMatchObject({
+      data: { workspaceId: existing.id, type: "Parent" },
+    });
+    const name = `single-tenant-new-${randomUUID()}`;
+    const created = await setup({
+      workspaceId: publisherId,
+      name,
+      createNewWorkspace: true,
+    });
+    expect(created.statusCode).toBe(200);
+    const createdId = created.json<{ data: { id: string } }>().data.id;
+    workspaceIds.push(createdId);
+    expect(createdId).not.toBe(publisherId);
+    expect(
+      await db()
+        .select()
+        .from(workspaceMemberRole)
+        .where(eq(workspaceMemberRole.workspaceId, createdId)),
+    ).toHaveLength(0);
+  });
+
+  it("maps publisher setup rejections to their HTTP status", async () => {
+    config().authMode = "single-tenant";
+    sessionMember = sessionUser("anonymous");
+    const existing = await plainWorkspace();
+    const missing = await setup({ workspaceId: randomUUID(), name: "Missing" });
+    expect(missing.statusCode).toBe(404);
+    const taken = await setup({
+      workspaceId: existing.id,
+      name: existing.name,
+      createNewWorkspace: true,
+    });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json()).toMatchObject({ code: "workspace_name_taken" });
+    const blank = await setup({ workspaceId: existing.id, name: "   " });
+    expect(blank.statusCode).toBe(400);
+  });
+
+  it.each([undefined, "Viewer", "Author"] as const)(
+    "refuses a google member with role %s with 403",
+    async (role) => {
+      config().authMode = "google";
+      const target = await plainWorkspace();
+      sessionMember = sessionUser((await memberWithRole(target.id, role)).id);
+      const optIn = await setup({ workspaceId: target.id, name: target.name });
+      expect(optIn.statusCode).toBe(403);
+      const created = await setup({
+        workspaceId: target.id,
+        name: `denied-${randomUUID()}`,
+        createNewWorkspace: true,
+      });
+      expect(created.statusCode).toBe(403);
+      expect(
+        await db()
+          .select()
+          .from(publisher)
+          .where(eq(publisher.workspaceId, target.id)),
+      ).toHaveLength(0);
+    },
+  );
+
+  it.each(["Admin", "WorkspaceManager"] as const)(
+    "lets a google %s member set up a publisher",
+    async (role) => {
+      config().authMode = "google";
+      const target = await plainWorkspace();
+      sessionMember = sessionUser((await memberWithRole(target.id, role)).id);
+      const response = await setup({
+        workspaceId: target.id,
+        name: target.name,
+      });
+      expect(response.statusCode).toBe(200);
+    },
+  );
+
+  it.each(["google", "multi-tenant", "anonymous"] as const)(
+    "does not let the single-tenant member id bypass the check in %s mode",
+    async (mode) => {
+      config().authMode = mode;
+      sessionMember = sessionUser("anonymous");
+      const target = await plainWorkspace();
+      const response = await setup({
+        workspaceId: target.id,
+        name: target.name,
+      });
+      expect(response.statusCode).toBe(403);
+      expect(
+        await db()
+          .select()
+          .from(publisher)
+          .where(eq(publisher.workspaceId, target.id)),
+      ).toHaveLength(0);
+    },
+  );
 });

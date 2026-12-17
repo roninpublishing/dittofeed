@@ -12,6 +12,7 @@ import computedPropertiesController from "../controllers/computedPropertiesContr
 import contentController from "../controllers/contentController";
 import debugController from "../controllers/debugController";
 import deliveriesController from "../controllers/deliveriesController";
+import dnsOauthController from "../controllers/dnsOauthController";
 import eventsController from "../controllers/eventsController";
 import groupsController from "../controllers/groupsController";
 import indexController from "../controllers/indexController";
@@ -117,6 +118,7 @@ export default async function router(
         f.register(webhooksController, { prefix: "/webhooks" }),
         f.register(viewInBrowserController, { prefix: "/view-in-browser" }),
         f.register(openTrackingController),
+        f.register(dnsOauthController),
         ["single-tenant", "anonymous"].includes(backendConfig().authMode)
           ? f.register(authController, { prefix: "/single-tenant" })
           : null,
